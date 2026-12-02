@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { CalendarClock, Check, NotebookPen, TriangleAlert } from "lucide-react";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Rating, type Grade } from "ts-fsrs";
+import { DailyPlan } from "@/components/daily-plan";
 import { MathPreview } from "@/components/math";
 import { useAccount } from "@/lib/account-sync";
 import { prepareSavedDiagnosticPractice, useDiagnosticReports, withDiagnosticPracticeLock } from "@/lib/diagnostics";
@@ -319,6 +320,7 @@ function ReviewDesk({ owner, workspaceReady }: { owner: string | null; workspace
   return <main id="main-content" className="journal-page">
     <div className="journal-heading"><CalendarClock aria-hidden="true" /><h1>今日复习</h1></div>
     {notice && <p className="journal-notice" role="status"><Check size={17} aria-hidden="true" />{notice}</p>}
+    {!(opened && requested) && <DailyPlan />}
     {opened && requested ? <ReviewPractice key={opened.id} owner={owner} card={requested} initial={opened}
       onClose={() => replaceModuleQuery({ attempt: "" })}
       onRated={next => {

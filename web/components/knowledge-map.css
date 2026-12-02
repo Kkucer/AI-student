@@ -270,3 +270,16 @@
   .atlas-search input, .atlas-filter select, .atlas-course-groups button, .atlas-list button, .atlas-map-link { min-height: 44px; }
   .atlas-edge-target { stroke-width: 24px; }
 }
+
+/* 布局算出的高度：图随层数向下延伸，视口内可滚动。 */
+.atlas-full[style*="--atlas-height-scale"] { height: calc(clamp(385px, 38vw, 555px) * var(--zoom) * var(--atlas-height-scale)); }
+.atlas-full.atlas-has-materials[style*="--atlas-height-scale"] {
+  height: calc((clamp(385px, 38vw, 555px) * var(--atlas-base) * var(--atlas-height-scale) + var(--atlas-extra)) * var(--zoom));
+}
+@media (max-width: 650px) {
+  .atlas-full[style*="--atlas-height-scale"] { height: calc(520px * var(--zoom) * var(--atlas-mobile-height-scale)); }
+  .atlas-full.atlas-has-materials[style*="--atlas-height-scale"] {
+    height: calc((520px * var(--atlas-base) * var(--atlas-mobile-height-scale) + var(--atlas-mobile-extra)) * var(--zoom));
+  }
+}
+.atlas-mini { height: auto; min-height: 190px; }

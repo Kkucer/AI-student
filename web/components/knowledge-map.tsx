@@ -4,6 +4,7 @@ import { Activity, Atom, BookOpen, Check, ChevronDown, FileText, Circle, Compass
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useSearchParams } from "next/navigation";
+import { forceLayout, neighborhood, type EdgeKind, type LayoutOptions } from "@/lib/graph-layout";
 import { activeConceptLinks, conceptIncludes, conceptLessonHref, conceptLinkId, courseNames, crossRelations, currentEvidenceTurn, mapHref, concepts, evidenceFor, getConcept,
   historyHref, isCrossSubject, links, neighbors, relationEdit, statusLabel, stepNeedsExplanation,
   type Concept, type ConceptLink, type MapStatus, type RelationEdits } from "@/lib/knowledge";
@@ -65,6 +66,33 @@ type MaterialLayer = {
 
 const materialNodeId = (key: string) => "map-material-" + encodeURIComponent(key);
 
+function edgeKind(edge: ConceptLink, edits?: RelationEdits): EdgeKind {
+  if (relationEdit(edits, edge)?.kind === "related") return "related";
+  const from = getConcept(edge.from);
+  const to = getConcept(edge.to);
+  return from && to && isCrossSubject(from, to) ? "cross" : "prerequisite";
+}
+
+/**
+ * 用分层力导向算法排布节点：不同关系有不同引力，节点之间有斥力。
+ * 桌面和手机各算一次，图的高度随层数增长。
+ */
+function arrangeConcepts(nodes: readonly Concept[], edges: readonly ConceptLink[], edits: RelationEdits | undefined,
+  desktopOptions: LayoutOptions, mobileOptions?: LayoutOptions) {
+  const ids = nodes.map(node => ({ id: node.id }));
+  const known = new Set(nodes.map(node => node.id));
+  const layoutEdges = edges.filter(edge => known.has(edge.from) && known.has(edge.to))
+    .map(edge => ({ from: edge.from, to: edge.to, kind: edgeKind(edge, edits) }));
+  const desktop = forceLayout(ids, layoutEdges, desktopOptions);
+  const mobile = mobileOptions ? forceLayout(ids, layoutEdges, mobileOptions) : desktop;
+  const points = new Map(nodes.map(node => {
+    const a = desktop.points.get(node.id)!;
+    const b = mobile.points.get(node.id)!;
+    return [node.id, { x: a.x, y: a.y, mobileX: b.x, mobileY: b.y }] as const;
+  }));
+  return { points, desktop, mobile };
+}
+
 function revealNode(board: HTMLDivElement, id: string) {
   const item = document.getElementById(id);
   if (!item) return;
@@ -83,7 +111,7 @@ function chartPositionStyle(point: Position, desktop: Dimensions, mobile: Dimens
 }
 
 export function Diagram({ items, selected, onSelect, compact = false, route = [], labels = statusLabel,
-  edges = links, edits, relation, onRelation, materials }: {
+  edges = links, edits, relation, onRelation, materials, desktopHeight, mobileHeight, compactHeight }: {
   items: ChartNode[];
   selected: string;
   onSelect: (node: Concept) => void;
@@ -95,14 +123,18 @@ export function Diagram({ items, selected, onSelect, compact = false, route = []
   relation?: string;
   onRelation?: (edge: ConceptLink) => void;
   materials?: MaterialLayer;
+  /** 布局算出的画布高度（与 840 / 300 宽度同一单位）。 */
+  desktopHeight?: number;
+  mobileHeight?: number;
+  compactHeight?: number;
 }) {
   const marker = useId().replace(/[^a-zA-Z0-9]/g, "");
-  const desktopBase = items.length ? 550 : 0;
-  const mobileBase = items.length ? 584 : 0;
+  const desktopBase = items.length ? desktopHeight ?? 550 : 0;
+  const mobileBase = items.length ? mobileHeight ?? 584 : 0;
   const materialCount = materials?.items.length ?? 0;
   const desktopExtra = materialCount ? 50 + Math.ceil(materialCount / 4) * 88 : 0;
   const mobileExtra = materialCount ? 46 + Math.ceil(materialCount / 2) * 78 : 0;
-  const desktop = compact ? { width: 240, height: 250 } : { width: 840, height: desktopBase + desktopExtra };
+  const desktop = compact ? { width: 240, height: compactHeight ?? 250 } : { width: 840, height: desktopBase + desktopExtra };
   const mobile = compact ? desktop : { width: 300, height: mobileBase + mobileExtra };
   const nodeById = new Map(items.map(item => [item.node.id, item]));
   const materialNodes = materials?.items.map((item, index) => ({
@@ -178,9 +210,12 @@ export function Diagram({ items, selected, onSelect, compact = false, route = []
   };
   return (
     <div className={compact ? "atlas-diagram atlas-mini" : "atlas-diagram atlas-full" + (materialCount ? " atlas-has-materials" : "")}
-      style={materialCount ? { "--atlas-base": items.length ? 1 : 0, "--atlas-extra": desktopExtra + "px",
-        "--atlas-mobile-extra": mobileExtra + "px", "--atlas-band-start": desktopBase / desktop.height * 100 + "%",
-        "--atlas-mobile-band-start": mobileBase / mobile.height * 100 + "%" } as CSSProperties : undefined}
+      style={compact ? { height: "auto", aspectRatio: desktop.width + " / " + desktop.height } as CSSProperties : {
+        "--atlas-height-scale": desktopBase / 550, "--atlas-mobile-height-scale": mobileBase / 584,
+        ...(materialCount ? { "--atlas-base": items.length ? 1 : 0, "--atlas-extra": desktopExtra + "px",
+          "--atlas-mobile-extra": mobileExtra + "px", "--atlas-band-start": desktopBase / desktop.height * 100 + "%",
+          "--atlas-mobile-band-start": mobileBase / mobile.height * 100 + "%" } : {}),
+      } as CSSProperties}
       role="group" aria-label={compact ? "本节关联节点" : "知识图谱节点"}>
       {!!materialCount && <div className="atlas-material-band">导入讲义</div>}
       {drawEdges(false, desktop)}
@@ -222,20 +257,15 @@ export function LessonGraph({ lesson, nodeId, returnMap, knowledge, onJump, onSe
   const materialIndex = useMemo(() => indexMaterials(materials), [materials]);
   const root = getConcept(lesson.id)!;
   const edges = activeConceptLinks(data.crossRelationEdits);
-  const nearby = neighbors(root.id, edges);
-  const parents = nearby.filter(item => item.upstream).map(item => item.node);
-  const children = nearby.filter(item => !item.upstream).map(item => item.node);
   const requested = nodeId ? getConcept(nodeId) : undefined;
   const [choice, setChoice] = useState<string>();
-  const place = (nodes: Concept[], firstRow: number, columns = 2) => nodes.map((node, index) => {
-    const row = Math.floor(index / columns);
-    const rowSize = Math.min(columns, nodes.length - row * columns);
-    return { node, x: 240 * ((index % columns) + .5) / rowSize, y: firstRow + 52 * row };
-  });
-  const local = [...parents, root, ...children];
-  const extra = requested && !local.includes(requested) ? [requested] : [];
-  const layout = [...place(parents, 24, 3), { node: root, x: 120, y: 139 }, ...place([...children, ...extra], 207)];
-  const selected = layout.find(({ node }) => node.id === (choice ?? nodeId))?.node ?? root;
+  const selected = (choice ? getConcept(choice) : undefined) ?? requested ?? root;
+  // 显示与选中知识点相连的整张图，图会随层数向下延伸。
+  // 若想只看附近几级，把深度从 concepts.length 改成对应层数即可。
+  const shown = neighborhood(selected.id, edges, concepts.length);
+  const shownNodes = concepts.filter(node => shown.has(node.id));
+  const arrangement = arrangeConcepts(shownNodes, edges, data.crossRelationEdits,
+    { width: 240, layerGap: 78, nodeGap: 76, padding: 34, minHeight: 190, focus: selected.id });
   const selectedStatus = status(selected);
   const sources = linkedMaterialReferences(materialIndex, selected.name, 2, selected.id);
   const prerequisites = conceptPrerequisiteGuide(selected, status, data.crossRelationEdits);
@@ -245,8 +275,8 @@ export function LessonGraph({ lesson, nodeId, returnMap, knowledge, onJump, onSe
   const originalMap = returnMap && moduleLocation(returnMap);
   const mapLink = originalMap && originalMap.area === "/map" ? new URL(originalMap.href, "https://local.invalid") : undefined;
   return <section className="atlas-side" aria-label="本节知识图谱">
-    <Diagram compact selected={selected.id} onSelect={node => onSelectNode ? onSelectNode(node.id) : setChoice(node.id)} edges={edges} edits={data.crossRelationEdits} items={layout.map(({ node, x, y }) =>
-      ({ node, point: { x, y, mobileX: x, mobileY: y }, status: status(node) }))} />
+    <Diagram compact selected={selected.id} onSelect={node => onSelectNode ? onSelectNode(node.id) : setChoice(node.id)} edges={edges} edits={data.crossRelationEdits}
+      compactHeight={arrangement.desktop.height} items={shownNodes.map(node => ({ node, point: arrangement.points.get(node.id)!, status: status(node) }))} />
     <div className="atlas-side-detail" aria-live="polite">
       <strong>{selected.name}</strong><Status value={selectedStatus} />
       <p>{selected.description}</p>
@@ -436,6 +466,9 @@ function ConceptMap() {
   const materialMatches = matchingMaterials.filter(({ material }) => !hidden.has(materialPortfolioGroup(material)));
   const selected = visible.find(node => node.id === params.get("node"));
   const atlasMaterials = materialAtlasPage(materialIndex, materialMatches, params.get("material"), params.get("point"), Number(params.get("page")));
+  const arrangement = arrangeConcepts(visible, edges, data.crossRelationEdits,
+    { width: 840, layerGap: 124, nodeGap: 124, padding: 62, minHeight: 360 },
+    { width: 300, layerGap: 104, nodeGap: 88, padding: 44, minHeight: 380 });
   const visibleConcepts = new Map(visible.map(node => [node.id, node]));
   const visibleAssociations = atlasMaterials.items.flatMap(item => item.connections.flatMap(connection => {
     const node = visibleConcepts.get(connection.conceptId);
@@ -626,7 +659,8 @@ function ConceptMap() {
             event.currentTarget.scrollTo(drag.left + drag.x - event.clientX, drag.top + drag.y - event.clientY);
           }} onLostPointerCapture={() => { pointer.current = null; }}>
             <div className="atlas-zoom-layer" style={{ "--zoom": zoomLevels[zoom] } as CSSProperties}>
-              <Diagram items={visible.map(node => ({ node, point: node, status: status(node) }))} route={route}
+              <Diagram items={visible.map(node => ({ node, point: arrangement.points.get(node.id)!, status: status(node) }))} route={route}
+                desktopHeight={arrangement.desktop.height} mobileHeight={arrangement.mobile.height}
                 selected={activeMaterial ? "" : selected?.id ?? ""} onSelect={choose}
                 edges={edges} edits={data.crossRelationEdits} relation={selectedRelation && conceptLinkId(selectedRelation)} onRelation={chooseRelation}
                 materials={{ items: atlasMaterials.items, edges: atlasMaterials.edges, selected: activeMaterial?.key, status: importedStatus,

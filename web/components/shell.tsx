@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useAccountSync } from "@/lib/account-sync";
+import { applyAppearance, normalizeAppearance, useBackground } from "@/lib/appearance";
 import { featuredLesson, lessonPath } from "@/lib/lessons";
 import { retrySave, useStudy } from "@/lib/study";
 import { studyInboxPath } from "@/lib/study-groups";
@@ -31,9 +32,11 @@ export function Shell({ children }: { children: ReactNode }) {
     { name: "设置", href: "/settings", prefix: "/settings", Icon: Settings },
   ] satisfies { name: string; href: string; prefix: keyof ModuleLocations; Icon: typeof BookOpen }[];
   const active = moduleArea(pathname);
+  const background = useBackground();
   useEffect(() => {
     document.documentElement.dataset.theme = data.theme;
-  }, [data.theme]);
+    applyAppearance(data.theme, normalizeAppearance(data.appearance), !!background);
+  }, [data.theme, data.appearance, background]);
   useEffect(() => {
     const desktop = matchMedia("(min-width: 851px)");
     const resize = () => { if (desktop.matches) drawer.current?.close(); };
@@ -58,6 +61,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-shell">
+      {background && <><div className="app-backdrop" style={{ backgroundImage: `url("${background}")` }} aria-hidden="true" /><div className="app-veil" aria-hidden="true" /></>}
       <Suspense fallback={null}><ObserveModuleLocation remember={rememberLocation} /></Suspense>
       <a className="skip-link" href="#main-content">跳至正文</a>
       <aside className="feature-rail">

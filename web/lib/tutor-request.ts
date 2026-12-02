@@ -28,7 +28,7 @@ export async function runTutorRequest(owner: string, namespace: string, requestI
   const fingerprint = createHash("sha256").update(raw).digest("hex");
   const existing = replay.get(key);
   if (existing && existing.fingerprint !== fingerprint) return privateResponse({ message: "该请求已关联另一版本，请重新发送。" }, 409);
-  if (!existing && (inFlight.has(owner) || inFlight.size >= 12 || (usage.get(owner)?.count ?? 0) >= 30)) {
+  if (!existing && (inFlight.has(owner) || inFlight.size >= 12 || (usage.get(owner)?.count ?? 0) >= 120)) {
     return privateResponse({ message: "联网评估暂时繁忙，请稍后重试。" }, 429);
   }
   const task = existing?.result ?? Promise.resolve().then(respond).finally(() => inFlight.delete(owner));

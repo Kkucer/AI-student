@@ -1,7 +1,8 @@
 "use client";
 
-import { ChevronDown, MessageCircle, Send, Sparkles, X } from "lucide-react";
+import { Bot, ChevronDown, MessageCircle, Send, Sparkles, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type RefObject } from "react";
+import type { AgentRun } from "@/lib/agent-client";
 import type { BoardSelection } from "@/lib/board-selection";
 import { chatDraftKey, findBoardSource, type Message, type Session, type Step } from "@/lib/study";
 import { MathPreview } from "./math";
@@ -52,10 +53,18 @@ type Props = {
   onSeen: (replyId: string) => void;
   onRole: (role: StudentRole) => void;
   onRetry: (local?: boolean) => void;
+  onAgent?: (instruction: string, local?: boolean) => Promise<AgentRun>;
 };
 
+type AgentEntry = { id: string; instruction: string; run?: AgentRun; error?: string; undone?: boolean };
+const agentExamples = ["整理我的笔记", "制定今日复习计划", "把“动能定理要先确认合力和质量恒定”加入笔记"];
+
 export function StudentChat({ session, opened, target, anchor, role, mode, sketch, launcherRef, onOpen, onClose,
-  onJump, onJumpBoard, onRemoveSketch, onWrite, onDraft, onSend, onSeen, onRole, onRetry }: Props) {
+  onJump, onJumpBoard, onRemoveSketch, onWrite, onDraft, onSend, onSeen, onRole, onRetry, onAgent }: Props) {
+  const [agentMode, setAgentMode] = useState(false);
+  const [agentInput, setAgentInput] = useState("");
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [agentRuns, setAgentRuns] = useState<AgentEntry[]>([]);
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -137,6 +146,26 @@ export function StudentChat({ session, opened, target, anchor, role, mode, sketc
       atBottom.current = true;
       setNewMessage(false);
       onSend(draft.trim());
+    }
+  }
+
+  async function submitAgent(event: FormEvent<HTMLFormElement>, local = false, retry?: string) {
+    event.preventDefault();
+    const instruction = (retry ?? agentInput).trim();
+    if (!onAgent || !instruction || agentBusy) return;
+    const id = crypto.randomUUID();
+    setAgentBusy(true);
+    setAgentInput("");
+    try {
+      const run = await onAgent(instruction, local);
+      setAgentRuns(items => [...items, { id, instruction, run }]);
+    } catch (error) {
+      const message = error instanceof Error && error.name === "TimeoutError" ? "Agent 超时。" :
+        error instanceof Error && !/fetch|load failed|network/i.test(error.message) ? error.message : "暂时无法连接 Agent 服务。";
+      setAgentRuns(items => [...items, { id, instruction, error: message }]);
+    } finally {
+      setAgentBusy(false);
+      requestAnimationFrame(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; });
     }
   }
 
@@ -222,6 +251,25 @@ export function StudentChat({ session, opened, target, anchor, role, mode, sketc
                 </article>
               );
             })}
+            {agentRuns.map(entry => <article className="message message-student agent-run" key={entry.id}>
+              <span className="message-author"><Bot size={13} aria-hidden="true" /> Agent{entry.run ? entry.run.mode === "model" ? " · 联网" : " · 本地规则" : ""}</span>
+              <div className="message-bubble">
+                <p className="agent-ask">你：{entry.instruction}</p>
+                {entry.error ? <>
+                  <p role="alert">{entry.error}</p>
+                  <button type="button" className="text-button" onClick={event => void submitAgent(event as unknown as FormEvent<HTMLFormElement>, true, entry.instruction)}>改用本地规则重试</button>
+                </> : <>
+                  <p>{entry.run?.reply}</p>
+                  {!!entry.run?.applied.length && <ul className="agent-actions">{entry.run.applied.map((item, index) => <li key={index}>{item}</li>)}</ul>}
+                  {!!entry.run?.applied.length && !entry.undone && <button type="button" className="text-button" onClick={() => {
+                    entry.run?.undo();
+                    setAgentRuns(items => items.map(item => item.id === entry.id ? { ...item, undone: true } : item));
+                  }}><Undo2 size={13} aria-hidden="true" /> 撤销笔记、计划和关系的修改</button>}
+                  {entry.undone && <p className="tutor-feedback">已撤销。加入复习的记录不会被撤销。</p>}
+                </>}
+              </div>
+            </article>)}
+            {agentBusy && <p className="thinking" role="status">Agent 正在处理…</p>}
             {session.pending && !session.pending.error && <p className="thinking" role="status">AI 学生正在思考…</p>}
           </div>
           {newMessage && <button type="button" className="text-button new-message" onClick={() => {
@@ -241,7 +289,27 @@ export function StudentChat({ session, opened, target, anchor, role, mode, sketc
               <span>{(session.pending?.tutor?.mode ?? mode) === "model" ? "联网评估" : "本地演示"}</span>
               <button type="button" className="icon-button chat-close" aria-label="收起对话" ref={closeButton} onClick={() => leave(onClose)}><ChevronDown size={17} aria-hidden="true" /></button>
             </header>
-            {session.pending?.error ? <div className="tutor-retry">
+            {onAgent && <div className="chat-modes" role="group" aria-label="对话模式">
+              <button type="button" aria-pressed={!agentMode} onClick={() => setAgentMode(false)}><MessageCircle size={14} aria-hidden="true" />向 AI 学生提问</button>
+              <button type="button" aria-pressed={agentMode} onClick={() => setAgentMode(true)}><Bot size={14} aria-hidden="true" />全体 Agent</button>
+            </div>}
+            {agentMode && onAgent ? <form className="chat-form" onSubmit={event => void submitAgent(event)}>
+              <label className="sr-only" htmlFor="agent-input">给 Agent 的指令</label>
+              <div className="chat-input-row">
+                <textarea id="agent-input" rows={1} value={agentInput} placeholder="告诉 Agent 要做什么，例如：整理我的笔记" onChange={event => setAgentInput(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }} />
+                <button className="primary-button" type="submit" disabled={!agentInput.trim() || agentBusy}><Bot size={16} aria-hidden="true" />执行</button>
+              </div>
+              <div className="agent-examples">{agentExamples.map(example => <button key={example} type="button" className="text-button" onClick={() => {
+                setAgentInput(example);
+                document.getElementById("agent-input")?.focus({ preventScroll: true });
+              }}>{example.length > 16 ? example.slice(0, 16) + "…" : example}</button>)}</div>
+            </form> : session.pending?.error ? <div className="tutor-retry">
               <p role="alert">{session.pending.error} 本次讲解已保留。</p>
               <button className="primary-button" type="button" onClick={() => onRetry()}>重试联网评估</button>
               <button className="secondary-button" type="button" onClick={() => onRetry(true)}>本地回放本次讲解</button>

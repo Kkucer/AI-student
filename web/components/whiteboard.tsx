@@ -1,6 +1,6 @@
 "use client";
 
-import { Eraser, Pencil, SquareDashed, Undo2 } from "lucide-react";
+import { ArrowDownToLine, Eraser, Pencil, SquareDashed, Undo2 } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { boardSelectionMessages, createBoardSelection, selectionBounds, type BoardBounds, type BoardSelection } from "@/lib/board-selection";
 import type { Board, Point, Stroke } from "@/lib/study";
@@ -25,6 +25,11 @@ export function BoardSelectionPreview({ snapshot, highlight }: { snapshot: Board
       strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
   </svg>;
 }
+
+const extendStep = 800;
+const extendMargin = 160;
+const maxBoardHeight = 12000;
+function extendedHeight(height: number) { return Math.min(maxBoardHeight, height + extendStep); }
 
 type WhiteboardProps = {
   board: Board;
@@ -133,7 +138,13 @@ export function Whiteboard({ board, onChange, onSelection, highlight, attachment
     if (cancelled || (current.strokes.length === current.before.length && current.strokes.every((stroke, index) => stroke === current.before[index]))) return;
     setUndo((history) => [...history.slice(-29), current.before]);
     if (region || regionPreview) clearSelection();
-    onChange({ ...board, strokes: current.strokes });
+    const lowest = current.strokes.reduce((max, stroke) => Math.max(max, ...stroke.points.map(point => point.y)), 0);
+    onChange({ ...board, height: lowest > board.height - extendMargin ? extendedHeight(board.height) : board.height, strokes: current.strokes });
+  }
+
+  function extendBoard() {
+    if (gesture.current || regionGesture.current) return;
+    onChange({ ...board, height: extendedHeight(board.height) });
   }
 
   function undoLast() {
@@ -202,6 +213,7 @@ export function Whiteboard({ board, onChange, onSelection, highlight, attachment
           <button type="button" className="secondary-button" aria-pressed={tool === "pen"} onClick={() => selectTool("pen")}><Pencil size={16} aria-hidden="true" />画笔</button>
           <button type="button" className="secondary-button" aria-pressed={tool === "eraser"} onClick={() => selectTool("eraser")}><Eraser size={16} aria-hidden="true" />橡皮</button>
           <button type="button" className="secondary-button" disabled={!undo.length} onClick={undoLast}><Undo2 size={16} aria-hidden="true" />撤销</button>
+          <button type="button" className="secondary-button" disabled={board.height >= maxBoardHeight} onClick={extendBoard}><ArrowDownToLine size={16} aria-hidden="true" />向下扩展</button>
         </div>
         {(onSelection || tool === "select" || region) && <div className="board-tools-group">
           {onSelection && <button type="button" className="secondary-button" aria-pressed={tool === "select"} onClick={() => selectTool("select")}><SquareDashed size={16} aria-hidden="true" />圈选</button>}
