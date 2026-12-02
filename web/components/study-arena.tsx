@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { syncedWorkbenchRevision } from "@/lib/account-sync";
 import { arenaLessons, type ArenaDuel, type ArenaMode } from "@/lib/arena";
+import { buildDebate } from "@/lib/arena-debate";
 import { getConcept, mapHref } from "@/lib/knowledge";
 import { lessonPath, lessons } from "@/lib/lessons";
 import { addReviews, reviewHref } from "@/lib/review-store";
@@ -38,9 +39,19 @@ function ArenaResult({ duel }: { duel: ArenaDuel }) {
   if (!result || duel.otherScore === null) return null;
   const rank = result.score === duel.otherScore ? "平局" : result.score > duel.otherScore ? "本场获胜" : "本场落后";
   const missing = arenaLessons[duel.lesson].criteria.filter(point => !result.citations.some(citation => citation.criterion === point.id));
+  const debate = buildDebate(duel);
   return <>
     <div className="arena-score"><div><strong>{result.score}</strong><span>我的 AI 学生</span></div><div><strong>{duel.otherScore}</strong><span>对方 AI 学生</span></div><p>{rank}</p></div>
     {result.abstained && <p>这次没有可引用的本人讲解，AI 学生留空作答。</p>}
+    {!!debate.length && <details open className="arena-debate"><summary>两个 AI 的论证</summary>
+      <ol className="arena-debate-lines" aria-label="双方 AI 学生基于各自主人的讲解展开的论证">
+        {debate.map((line, index) => <li key={index} className={"arena-line arena-" + line.side}>
+          <p>{line.text}</p>
+          {line.quote && <blockquote>{line.quote}</blockquote>}
+          {line.turn && line.step && <Link className="text-button" href={lessonPath(duel.lesson) + "?turn=" + encodeURIComponent(line.turn) + "#step-" + encodeURIComponent(line.step)}>回到当时的讲解 · 第 {line.revision} 版</Link>}
+        </li>)}
+      </ol>
+    </details>}
     {!!result.citations.length && <details><summary>我的学生引用了哪些讲解</summary>
       <ul className="community-items arena-feedback">{result.citations.map(citation => {
         const label = arenaLessons[duel.lesson].criteria.find(point => point.id === citation.criterion)?.label;
@@ -86,7 +97,7 @@ function DuelCard({ duel, group, send, busy, enabled, dawn }: {
     </div>}
     {canSubmit && (confirmed ? <div className="community-preview arena-confirm">
       <p>{duel.mode === "model" ? "交卷时，用同课已同步且通过评估的本人讲解，供 OpenAI 选取和核对引文。" : "交卷时，规则裁判会核对同课已同步且通过评估的本人讲解。"}
-        对手只能看到比分。交卷后，本轮使用的讲解版本会固定。</p>
+        结算后，对手能看到你的 AI 学生在论证中引用的那几句原话和对应评分点，看不到步骤、对话和笔记全文。交卷后，本轮使用的讲解版本会固定。</p>
       <div className="community-actions">
         <button type="button" className="primary-button" disabled={busy || !enabled} onClick={() => send({ action: "submit", duel: duel.id })}>确认交卷</button>
         <button type="button" className="text-button" onClick={() => setConfirmed(false)}>返回</button>

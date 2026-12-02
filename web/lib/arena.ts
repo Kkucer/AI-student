@@ -39,6 +39,8 @@ export type ArenaDuel = {
   id: string; challenger: string; opponent: string; lesson: LessonId; variant: 0 | 1; mode: ArenaMode;
   status: "invited" | "active" | "declined" | "finished"; turn: "empty" | "running" | "queued" | "ready";
   otherReady: boolean; result: ArenaResult | null; otherScore: number | null; error: boolean;
+  /** 结算后对方 AI 引用的原话，只含评分点和引文。 */
+  otherCitations?: { criterion: string; quote: string }[] | null;
 };
 
 export function isArenaLesson(value: unknown): value is LessonId {
