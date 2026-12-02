@@ -1,0 +1,25 @@
+.prerequisite-guide {
+  margin-block: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+
+.prerequisite-guide > h3 { margin: 0 0 8px; }
+.atlas-inspector .prerequisite-guide > h3 { margin-block: 0 8px; }
+.prerequisite-guide ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.prerequisite-guide li + li { border-top: 1px solid var(--line); padding-top: 9px; }
+.prerequisite-guide-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.prerequisite-guide-title .text-button { font-weight: 650; }
+.prerequisite-guide p { margin: 3px 0 0; color: var(--muted); font-size: .8rem; line-height: 1.5; }
+.prerequisite-guide details { margin-top: 5px; font-size: .8rem; }
+.prerequisite-guide summary { cursor: pointer; }
+.prerequisite-reason { margin-top: 6px; }
+.prerequisite-reason blockquote {
+  margin: 4px 0;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--line);
+  line-height: 1.5;
+}

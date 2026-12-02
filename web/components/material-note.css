@@ -1,0 +1,25 @@
+.material-note-card { overflow-wrap: anywhere; }
+.material-note-details {
+  flex: 1 0 100%;
+  min-width: 0;
+  border-block-start: 1px solid var(--line);
+  margin-block-start: 2px;
+  padding-block-start: 10px;
+}
+.material-note-details summary, .material-note-listening summary { color: var(--primary); font-size: .9rem; font-weight: 650; }
+.material-note-preview, .material-note-entries { display: grid; gap: 16px; margin-block-start: 14px; }
+.material-note-preview section, .material-note-turn, .material-note-entries > div { min-width: 0; overflow-wrap: anywhere; }
+.material-note-preview h3, .material-note-turn h3 { margin-block: 0 6px; font-size: .94rem; font-weight: 720; }
+.material-note-preview p, .material-note-turn p { white-space: pre-wrap; }
+.material-note-preview blockquote, .material-note-turn blockquote {
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--muted);
+  padding-inline-start: 10px;
+  margin-block: 7px 10px;
+  white-space: pre-wrap;
+}
+.material-note-entries > div { border-block-start: 1px solid var(--line); padding-block-start: 9px; }
+.material-note-listening > button { margin-block-start: 14px; }
+.material-note-turn { margin-block: 12px 18px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); scroll-margin-block: 15px; }
+.journal-material-notes > details { margin-block-start: 18px; color: var(--muted); }
+.journal-material-notes > details > summary { margin-block-end: 12px; color: var(--primary); font-weight: 650; }

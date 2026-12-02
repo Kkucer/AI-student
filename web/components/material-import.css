@@ -1,0 +1,402 @@
+.material-import-page {
+  max-width: 1320px;
+}
+
+.material-import-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.material-import-heading {
+  margin-bottom: 22px;
+}
+
+.material-import-heading h1 {
+  color: var(--ink);
+  font-size: clamp(1.7rem, 3.4vw, 2.35rem);
+  line-height: 1.15;
+  font-weight: 730;
+}
+
+.material-import-heading p,
+.material-upload p {
+  margin-top: 7px;
+  color: var(--muted);
+}
+
+.material-import-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--panel-gap);
+}
+
+.material-import-sidebar,
+.material-job-list ul,
+.material-formulas,
+.material-relation-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.material-import-sidebar {
+  gap: 14px;
+}
+
+.material-import-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: var(--panel-padding);
+}
+
+.material-import-card h2,
+.material-import-section h3,
+.material-import-section h4 {
+  color: var(--ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.material-import-card h2 {
+  font-size: 1.1rem;
+}
+
+.material-upload > svg,
+.material-import-empty > svg,
+.material-import-current > svg {
+  color: var(--primary);
+}
+
+.material-upload h2 {
+  margin-top: 8px;
+}
+
+.material-upload .primary-button {
+  margin-top: 14px;
+}
+
+.material-upload .validation {
+  margin-top: 9px;
+}
+
+.material-muted,
+.material-job-meta {
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.material-job-list .material-muted {
+  margin-top: 6px;
+}
+
+.material-job-list ul {
+  margin-top: 11px;
+}
+
+.material-job-list button {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  text-align: left;
+}
+
+.material-job-list button:hover,
+.material-job-list button[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: var(--selected);
+}
+
+.material-job-list button[aria-pressed="true"] {
+  box-shadow: inset 2px 0 var(--primary);
+}
+
+.material-job-name,
+.material-import-current p {
+  overflow-wrap: anywhere;
+}
+
+.material-job-name {
+  color: var(--ink);
+  font-size: .925rem;
+  font-weight: 650;
+}
+
+.material-job-meta,
+.material-import-current,
+.material-import-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.material-job-meta,
+.material-import-section-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.material-import-current {
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.material-import-current > svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.material-import-current + .validation {
+  margin-top: 10px;
+}
+
+.material-review {
+  container: material-review / inline-size;
+  min-height: 160px;
+}
+
+.material-import-empty {
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.material-import-empty h2 {
+  margin-top: 10px;
+}
+
+.material-job-result,
+.material-import-fields {
+  margin-top: 16px;
+}
+
+.material-job-result .validation {
+  margin-bottom: 10px;
+}
+
+.material-import-fields {
+  min-width: 0;
+}
+
+.material-import-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+}
+
+.material-import-fields > .material-import-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  justify-content: flex-end;
+  gap: 10px 24px;
+  padding-block: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.material-import-actions > .material-muted {
+  margin-inline-end: auto;
+}
+
+.material-import-save-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.material-title-field {
+  max-width: 36rem;
+}
+.material-import-metadata {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: end;
+  gap: 10px 18px;
+}
+@container material-review (max-width: 440px) {
+  .material-import-metadata { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .material-import-fields > .material-import-actions { justify-content: flex-start; }
+}
+
+.material-review-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+  margin-block: 20px;
+}
+
+.material-source-region {
+  min-width: 0;
+  scroll-margin-top: 64px;
+}
+
+.material-import-section {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  padding: clamp(13px, 1.35vw, 18px);
+}
+
+.material-import-section-head > span {
+  color: var(--muted);
+  font-size: .82rem;
+}
+
+.material-import-source-preview {
+  margin-top: 10px;
+}
+
+.material-transcript { margin-block-start: 16px; }
+.material-source-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 14px; }
+.material-recognition { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-start: 14px; }
+.material-recognition-result, .material-recognition .validation { min-width: 0; flex: 1 1 100%; }
+.material-recognition-progress { flex-basis: 100%; margin: 0; font-size: .86rem; }
+.material-recognition-result summary { color: var(--primary); font-size: .9rem; }
+.material-photo-model p { margin-block: 8px; overflow-wrap: anywhere; }
+.material-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.material-recognition-result pre {
+  max-height: 170px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: 10px 12px; margin-block: 8px; background: var(--surface); border-radius: 7px;
+}
+.material-connections > summary { color: var(--primary); font-weight: 680; }
+.material-connections > p { margin-block: 7px; }
+.material-connection-excerpts { margin-block: 12px; }
+.material-connection-excerpts pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; margin-top: 8px; }
+.material-connection-card { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 13px; overflow-wrap: anywhere; }
+.material-connection-card blockquote { padding-inline-start: 10px; border-inline-start: 2px solid var(--line-strong); margin-top: 6px; color: var(--muted); white-space: pre-wrap; }
+.material-outline { margin-top: 16px; }
+.material-outline-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 8px 12px;
+}
+.material-outline-results, .material-outline-links { margin-top: 16px; }
+.material-outline-results > button { margin-top: 16px; }
+.material-outline-results article p { margin-top: 8px; }
+.material-outline-choice { display: flex; align-items: baseline; gap: 8px; }
+.material-outline-choice input { flex: none; accent-color: var(--primary); }
+.material-outline-quote {
+  margin-block: 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.material-remove-point { margin-top: 15px; }
+
+.material-source-locations {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.material-formulas {
+  margin-top: 12px;
+}
+
+.material-formula-entry {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.material-formula-entry .material-field {
+  margin-top: 0;
+}
+
+.material-relation-list {
+  margin-top: 8px;
+}
+
+.material-relation-list li,
+.material-relation-description > span {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+}
+
+.material-relation-list li {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  padding-block: 5px;
+  font-size: .9rem;
+}
+
+.material-relation-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.material-relation-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.material-merge {
+  margin-top: 12px;
+  color: var(--primary);
+}
+
+.material-merge + .validation {
+  margin-top: 8px;
+}
+
+@container material-review (max-width: 660px) {
+  .material-review-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container material-review (max-width: 530px) {
+  .material-relation-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .material-relation-form > button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
+
+@media (max-width: 700px) {
+  .material-import-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .material-import-fields > .material-import-actions {
+    position: static;
+  }
+}
+
+@media (pointer: coarse) {
+  .material-field input,
+  .material-field select {
+    min-height: 44px;
+  }
+}

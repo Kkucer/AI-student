@@ -1,0 +1,84 @@
+.tool-page { width:min(1160px, calc(100% - 64px)); margin:0 auto; padding:32px 0 72px; }
+.tool-page-title, .tool-card-heading, .exam-summary, .tool-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.tool-page-title, .tool-card-heading, .exam-summary { justify-content:space-between; }
+.tool-page-title { margin-bottom:24px; }
+.tool-page-title h1 { color:var(--ink); font-family:var(--serif); font-size:clamp(1.8rem,4vw,2.6rem); line-height:1.25; font-weight:700; }
+.tool-page-title p, .tool-description, .tool-hint, .exam-path p { color:var(--muted); }
+.tool-page-title p, .tool-description { margin-top:8px; }
+.tool-surface { min-width:0; align-self:start; padding:var(--panel-padding); background:var(--surface); border:1px solid var(--line); border-radius:16px; }
+.tool-surface h2, .tool-meta, .exam-summary .text-button { display:inline-flex; align-items:center; gap:8px; }
+.tool-surface h2 { font-size:1.1rem; font-weight:730; color:var(--ink); overflow-wrap:anywhere; }
+.tool-surface h2 svg { flex:none; color:var(--primary); }
+.tool-meta, .tool-hint { font-size:.875rem; }
+.tool-meta { color:var(--muted); }
+.tool-hint { margin-top:16px; }
+.diagnostic-layout { display:grid; grid-template-columns:minmax(0,2.1fr) minmax(210px,1fr); gap:var(--panel-gap); }
+.tool-modes { display:flex; gap:7px 10px; flex-wrap:wrap; margin-top:19px; }
+.tool-modes button { min-height:34px; border-radius:7px; padding:4px 10px; color:var(--muted); }
+.tool-modes button[aria-pressed=true], .diagnostic-history button[aria-current=true] { background:var(--selected); color:var(--primary); }
+.tool-field { display:grid; min-width:0; gap:7px; margin:17px 0; color:var(--muted); font-size:.91rem; font-weight:640; }
+.tool-field input, .tool-field textarea { min-width:0; width:100%; border:1px solid var(--line-strong); border-radius:9px; background:var(--surface-soft); color:var(--ink); padding:6px 9px; font:400 1rem/1.45 var(--family); }
+.tool-field textarea { font-family:ui-monospace, monospace; resize:vertical; }
+.tool-error { margin-bottom:15px; color:var(--badge-ink); }
+.diagnostic-history ul, .findings, .exam-path { list-style:none; padding:0; margin:14px 0; }
+.diagnostic-history li + li { margin-top:4px; }
+.diagnostic-history button { display:grid; width:100%; padding:10px; text-align:start; color:var(--ink); border-radius:8px; }
+.diagnostic-history button:hover { background:var(--surface-soft); }
+.diagnostic-history strong { overflow-wrap:anywhere; }
+.diagnostic-history button span { color:var(--muted); font-size:.85rem; }
+.findings { display:grid; gap:14px; }
+.finding { border-left:3px solid var(--badge-ink); padding:8px 0 12px 14px; scroll-margin:15vh; }
+.finding.checked { border-color:var(--ok); }
+.finding pre, .tool-source pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.925rem; color:var(--ink); padding:10px 12px; background:var(--surface-soft); border-radius:8px; margin:9px 0; }
+.finding p { margin:8px 0 12px; }
+.tool-source { margin:10px 0 16px; color:var(--primary); }
+.tool-source pre { max-height:360px; overflow:auto; }
+.diagnostic-compare { margin-top:19px; padding:15px 17px; border:1px solid var(--line); border-radius:10px; }
+.diagnostic-compare > summary, .diagnostic-compare-preview > summary { color:var(--primary); font-weight:640; font-size:.91rem; }
+.diagnostic-compare-fields {
+  display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); gap:12px 20px;
+}
+.diagnostic-compare-preview { margin-block:9px 13px; min-width:0; }
+.diagnostic-compare-preview h3 { margin-top:10px; font-size:.87rem; font-weight:670; }
+.diagnostic-compare-preview pre {
+  max-height:155px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:6px 0 9px; padding:8px 10px;
+  background:var(--surface-soft); border-radius:7px; color:var(--ink); font-size:.86rem;
+}
+.diagnostic-compare > button { margin-top:11px; }
+.diagnostic-quote {
+  margin:10px 0 14px; padding-inline-start:9px; border-inline-start:2px solid var(--line-strong); color:var(--muted);
+  white-space:pre-wrap; overflow-wrap:anywhere;
+}
+@media(max-width:540px) {
+  .diagnostic-compare-fields { grid-template-columns:minmax(0,1fr); gap:0; }
+}
+.exam-layout { display:grid; grid-template-columns:minmax(235px,.85fr) minmax(0,1.9fr); gap:var(--panel-gap); }
+.exam-input .primary-button { margin-top:4px; }
+.exam-budget { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-block: 10px 14px; color: var(--muted); font-size: .84rem; }
+.exam-budget progress { flex: 1 1 140px; max-width: 270px; height: 7px; accent-color: var(--primary); }
+.exam-summary { margin:16px 0; border-bottom:1px solid var(--line); padding:0 0 14px; }
+.exam-path { margin-bottom:0; }
+.exam-path > li { display:grid; grid-template-columns:34px minmax(0,1fr); gap:12px; position:relative; padding:0 0 20px; }
+.exam-path > li:last-child { padding-bottom:0; }
+.exam-node-number { width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:var(--selected); color:var(--primary); font-weight:700; z-index:1; }
+.exam-path > li:not(:last-child)::before { content:""; position:absolute; inset:30px auto 0 14px; border-left:2px solid var(--line-strong); }
+.exam-path h3 { font-weight:700; overflow-wrap:anywhere; }
+.exam-path p { font-size:.9rem; margin:2px 0 4px; }
+.exam-step-basis { margin-block: 5px; font-size: .85rem; color: var(--muted); }
+.exam-step-basis summary { width: fit-content; cursor: pointer; color: var(--primary); }
+.exam-step-basis ul { display: grid; gap: 3px; padding-inline-start: 17px; margin-block: 5px 8px; list-style: disc; overflow-wrap: anywhere; }
+.exam-omitted { margin-block-start: 16px; padding-top: 13px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: .9rem; }
+.exam-omitted summary { color: var(--primary); }
+.exam-omitted ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 9px 16px; margin: 9px 0 0; }
+.exam-omitted li { overflow-wrap: anywhere; }
+.exam-omitted strong { color: var(--ink); font-weight: 650; }
+.exam-omitted p { font-size: .84rem; }
+@media(max-width:850px) {
+  .tool-page { width:calc(100% - 32px); padding-top:20px; }
+  .exam-layout, .diagnostic-layout { grid-template-columns:minmax(0,1fr); }
+}
+.tool-field select { min-width: 0; min-height: 34px; max-width: 100%; padding: 6px 10px; color: var(--ink); background: var(--surface-soft); border: 1px solid var(--line-strong); border-radius: 9px; }
+
+@media (pointer: coarse), (max-width: 650px) {
+  .tool-field select, .tool-modes button { min-height: 44px; }
+}
