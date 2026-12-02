@@ -11,17 +11,19 @@ type ProviderInfo = {
 
 export const modelProviders: Record<ModelProvider, ProviderInfo> = {
   openai: {
-    label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5-mini",
+    label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-6-luna",
     models: [
-      { id: "gpt-5-mini", label: "GPT-5 mini", vision: true },
-      { id: "gpt-4.1-mini", label: "GPT-4.1 mini", vision: true },
+      { id: "gpt-6-luna", label: "GPT-6 Luna（高性价比，推荐）", vision: true },
+      { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", vision: true },
+      { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", vision: true },
+      { id: "gpt-6.2-astra", label: "GPT-6.2 Astra（旗舰）", vision: true },
     ],
   },
   deepseek: {
     label: "DeepSeek", baseUrl: "https://api.deepseek.com", defaultModel: "deepseek-flash",
     models: [
-      { id: "deepseek-flash", label: "DeepSeek Flash", vision: true },
-      { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", vision: false },
+      { id: "deepseek-flash", label: "DeepSeek Flash（V4.1，支持图片）", vision: true },
+      { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro（仅文本）", vision: false },
     ],
   },
   anthropic: {
@@ -29,6 +31,8 @@ export const modelProviders: Record<ModelProvider, ProviderInfo> = {
     models: [
       { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", vision: true },
       { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", vision: true },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5", vision: true },
+      { id: "claude-fable-5-2", label: "Claude Fable 5.2（最强推理）", vision: true },
     ],
   },
 };
