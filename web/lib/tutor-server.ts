@@ -5,8 +5,9 @@ import type { BoardObservation } from "./board-selection";
 import { boardJudgeSchema, rasterTutorSketch, readBoardJudgment } from "./tutor-board-server";
 import { supportsModelImages, type ModelCredential } from "./tutor-provider";
 import { ModelProviderError, requestStructuredModel } from "./tutor-provider-server";
+import { personaPrompt } from "./tutor-personas";
 
-const rubrics = {
+export const rubrics = {
   work: "必须区分合力与单个力。接受使用位移方向分量、点积，或垂直的反例。明确适用条件。",
   "kinetic-energy": "须解释质量不变时动能正比于速率平方，速率翻倍动能变为四倍。只背数值或写公式没有依据时追问。",
   "kinetic-energy-theorem": "force 对应质量恒定、惯性参考系和沿运动轴的合力分量。substitution 对应用同一时间微元证明 dx=v dt 与 dv=a dt，或在 v 可写为位置的可微函数的区间使用链式法则。integration 对应将两侧在始末状态之间积分，并解释末动能减初动能。只认可当前步骤已陈述的理由。量纲相同不足以证明等式。检查初速度为零但末速度非零的情形。可接受等价表达。",
@@ -141,7 +142,7 @@ export async function getModelReply(turn: TutorTurn, credential?: ModelCredentia
   try {
     const selection = await requestStructuredModel(config.student, {
       name: "tutor_student", schema: studentSchema,
-      instructions: "你扮演 AI 学生。从两个已审查的表述中选择一项。追问应聚焦一个疑问。你只能返回候选 ID。",
+      instructions: personaPrompt(turn.role, { lesson: lesson.title }) + "\n现在只做一件事：从两个已审查的表述中选择更符合你人设的一项，只能返回候选 ID。",
       input: { role: turn.role, direction: assessment.hint, first: standard.text, second: alternate.text },
       maxOutputTokens: 600, timeoutMs: 5000,
     }, fetcher) as { choice?: string };

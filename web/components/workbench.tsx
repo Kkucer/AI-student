@@ -12,10 +12,14 @@ import { useKnowledgeView } from "@/lib/knowledge-view";
 import { featuredLesson, lessonPath, lessons, type Lesson } from "@/lib/lessons";
 import { replaceModuleQuery } from "@/lib/module-location";
 import { stepQuestion } from "@/lib/notebook";
-import { acknowledgeStudentReply, chatDraftKey, changeStep, emptySession, findBoardSource, newStep, retryTurn, submitTurn, updateChatDraft, updateSession, updateStudy, type Message, type Step } from "@/lib/study";
+import { acknowledgeStudentReply, askAboutMark, chatDraftKey, changeStepMarkdown, emptySession, findBoardSource, newStep, retryTurn, submitTurn, syncNotesSteps, updateChatDraft, updateSession, updateStudy, type Message, type Step } from "@/lib/study";
 import { getHistoricalTopic, type StudentRole } from "@/lib/tutor";
 import { workspaceScopeChanged } from "@/lib/workspace-storage";
+import { runAgent } from "@/lib/agent-client";
 import { LessonGraph } from "./knowledge-map";
+import { emptyNotes, stepMarkdown, type NoteMark } from "@/lib/derivation-notes";
+import { DerivationNotes } from "./derivation-notes";
+import { MarkdownView } from "./markdown";
 import { MathPreview, renderFormula } from "./math";
 import { Hero } from "./shell";
 import { restoreChatFocus, StudentChat } from "./student-chat";
@@ -236,11 +240,17 @@ export function Workbench({ lesson, nodeId, returnMap, historyTopic, linkedTurn 
     }
     if (step.formula.trim() && renderFormula(step.formula) === null) {
       setValidation({ stepId: step.id, text: "请修正公式格式，再讲给 AI 听。" });
-      requestAnimationFrame(() => document.getElementById("step-formula-" + step.id)?.focus());
+      requestAnimationFrame(() => document.getElementById("step-text-" + step.id)?.focus());
       return;
     }
     selectStep(step);
     submitTurn(lesson.id, step, step.text.trim() || "我写下了这一步。", tutor);
+    openChat(button, step);
+  }
+
+  function askMark(mark: NoteMark, button: HTMLElement) {
+    if (session.pending) return;
+    const step = askAboutMark(lesson.id, mark, tutor);
     openChat(button, step);
   }
 
@@ -254,6 +264,7 @@ export function Workbench({ lesson, nodeId, returnMap, historyTopic, linkedTurn 
 
   async function finishLesson() {
     try {
+      syncNotesSteps(lesson.id);
       await finishLessonReview(lesson.id);
       setReviewError(false);
     } catch {
@@ -300,11 +311,6 @@ export function Workbench({ lesson, nodeId, returnMap, historyTopic, linkedTurn 
                     <strong>为什么发明{historical.title}？</strong>
                     <p>历史学者的设问　{historical.setting}</p>
                   </div>}
-                  {!session.steps.length && (
-                    <div className="start-row">
-                      <button type="button" className="primary-button" onClick={addStep}><PenLine size={17} aria-hidden="true" />开始讲解</button>
-                    </div>
-                  )}
                   <details className="example">
                     <summary><BookOpen size={16} aria-hidden="true" />{featured ? "看一段示例" : "查看本节公式"}</summary>
                     <div className="example-body">
@@ -314,6 +320,13 @@ export function Workbench({ lesson, nodeId, returnMap, historyTopic, linkedTurn 
                     </div>
                   </details>
                 </div>
+                <DerivationNotes lessonId={lesson.id} notes={session.notes ?? emptyNotes} tutor={tutor} busy={!!session.pending}
+                  placeholder={featured ? "把你对「动能定理」的全部理解写在这里：它是什么、怎么推出来、每一步为什么成立。例如：质量恒定时 $F=ma$，所以……"
+                    : "把你对「" + lesson.title + "」的全部理解写在这里：它是什么、怎么得到、每一步为什么成立。"}
+                  onAsk={askMark} />
+                {!session.steps.length && (session.notes?.text.trim() ?? "") !== "" && <div className="lesson-finish">
+                  <button type="button" className="secondary-button" disabled={!!session.pending} onClick={() => void finishLesson()}>结束本次讲解</button>
+                </div>}
                 {stepSnapshot && <aside className="step-snapshot" id="lesson-step-snapshot" tabIndex={-1} aria-labelledby="lesson-step-snapshot-title">
                   <div className="step-snapshot-header">
                     <h3 id="lesson-step-snapshot-title">第 {stepSnapshot.index + 1} 步 · 第 {stepSnapshot.step.revision} 版推导</h3>
@@ -350,13 +363,11 @@ export function Workbench({ lesson, nodeId, returnMap, historyTopic, linkedTurn 
                                 ? <span className="outcome-passed"><Check size={15} aria-hidden="true" />已讲清</span>
                                 : (step.text || step.formula) && <span className="outcome-pending">待验证</span>}
                           </div>
-                          <label htmlFor={"step-text-" + step.id}>推导说明</label>
-                          <textarea id={"step-text-" + step.id} rows={2} value={step.text} placeholder={index === 0 ? "写下你的第一步，也可以只输入公式。" : "写下这一步的理由…"}
-                            onFocus={() => selectStep(step)} onChange={(event) => changeStep(lesson.id, step.id, "text", event.target.value)} />
-                          <label htmlFor={"step-formula-" + step.id}>LaTeX 公式（可选）</label>
-                          <input id={"step-formula-" + step.id} value={step.formula} placeholder={index === 0 ? String.raw`例如 dW = F\,dx` : "输入 LaTeX 源码"}
-                            spellCheck={false} onFocus={() => selectStep(step)} onChange={(event) => changeStep(lesson.id, step.id, "formula", event.target.value)} />
-                          <MathPreview source={step.formula} />
+                          <label htmlFor={"step-text-" + step.id}>推导说明（Markdown，公式用 $ 包裹）</label>
+                          <textarea id={"step-text-" + step.id} rows={3} value={stepMarkdown(step)} spellCheck={false}
+                            placeholder={index === 0 ? String.raw`写下你的第一步，例如：由 $dW = F\,dx$，再代入 $F=ma$。` : "写下这一步和它的理由…"}
+                            onFocus={() => selectStep(step)} onChange={(event) => changeStepMarkdown(lesson.id, step.id, event.target.value)} />
+                          <MarkdownView source={stepMarkdown(step)} />
                           {validation?.stepId === step.id && <p role="alert" className="validation">{validation.text}</p>}
                           <div className="step-actions">
                             <button type="button" className={selected ? "primary-button" : "secondary-button"} disabled={!!session.pending}
@@ -438,7 +449,8 @@ export function Workbench({ lesson, nodeId, returnMap, historyTopic, linkedTurn 
         onDraft={(value, onlyIfEmpty) => {
           updateSession(lesson.id, saved => updateChatDraft(saved, target || null, value, onlyIfEmpty));
         }}
-        onSend={sendChat} onSeen={markSeen} />
+        onSend={sendChat} onSeen={markSeen}
+        onAgent={(instruction, local) => runAgent(lesson.id, instruction, tutor, id => { const node = getConcept(id); return node ? status(node) : "untested"; }, local)} />
     </>
   );
 }

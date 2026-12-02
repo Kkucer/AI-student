@@ -30,7 +30,7 @@ export const boardSelectionMessages = {
 
 const maxStrokes = 12;
 const maxPoints = 160;
-const maxExtent = 4096;
+const maxExtent = 12000;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const samePoint = (left: Point, right: Point) => left.x === right.x && left.y === right.y;

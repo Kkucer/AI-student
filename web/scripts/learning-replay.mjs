@@ -27,6 +27,13 @@ const { createBoardSelection } = loadSource("../lib/board-selection.ts");
 const { acknowledgeStudentReply, chatDraftKey, emptySession, newStep, submitTurn, changeStep, updateChatDraft, updateSession } = loadSource("../lib/study.ts");
 const { addReviews, finishLessonReview, reviewCards, rateReview } = loadSource("../lib/review-store.ts");
 const { reviewRepairs } = loadSource("../lib/review-repairs.ts");
+const { forceLayout, neighborhood } = loadSource("../lib/graph-layout.ts");
+const { formulaAt, analyzeNotesLocal, locateMarks, validateModelMarks, notesToSteps, stepMarkdown } = loadSource("../lib/derivation-notes.ts");
+const { normalizeActions, localAgent, organizeNotesLocal } = loadSource("../lib/agent.ts");
+const { buildDailyPlan, localDateKey } = loadSource("../lib/review-plan.ts");
+const { personas, personaPrompt } = loadSource("../lib/tutor-personas.ts");
+const { modelProviders } = loadSource("../lib/tutor-provider.ts");
+const { buildDebate } = loadSource("../lib/arena-debate.ts");
 
 const lesson = featuredLesson;
 const correctDefinitions = "在同一时间微元里，位移微分是 v dt，速度微分是 a dt，所以两边都等于 av dt。";
@@ -50,8 +57,8 @@ test("识别前只读取模型元数据，正确区分图片模型、纯文字�
     assert.equal(options.body, undefined);
     return Response.json(payload, { status });
   });
-  const visual = await inspect({ modelEnabled: true, provider: "openai", model: "gpt-5-mini" });
-  assert.deepEqual(visual, { provider: "openai", model: "gpt-5-mini" });
+  const visual = await inspect({ modelEnabled: true, provider: "openai", model: "gpt-6-luna" });
+  assert.deepEqual(visual, { provider: "openai", model: "gpt-6-luna" });
   assert.equal(supportsModelImages(visual.provider, visual.model), true);
   const textOnly = await inspect({ modelEnabled: true, provider: "deepseek", model: "deepseek-v4-pro" });
   assert.equal(supportsModelImages(textOnly.provider, textOnly.model), false);
@@ -534,4 +541,104 @@ test("笔记草稿按账户恢复，外部文件在提交前变化时取消写�
   assert.equal(disk, unfinished.text);
   assert.ok(persistNotebookEdit(guest));
   assert.equal(readNotebookEdit(guest), undefined);
+});
+
+
+test("graph layout is deterministic, layered and free of overlaps", () => {
+  const nodes = ["a", "b", "c", "d", "e", "f"].map(id => ({ id }));
+  const edges = [{ from: "a", to: "d" }, { from: "b", to: "d" }, { from: "c", to: "d", kind: "cross" }, { from: "d", to: "e" }, { from: "d", to: "f", kind: "related" }];
+  const options = { width: 240, layerGap: 78, nodeGap: 76, padding: 34 };
+  const first = forceLayout(nodes, edges, options);
+  const second = forceLayout(nodes, edges, options);
+  assert.deepEqual([...first.points], [...second.points]);
+  for (const edge of edges.filter(item => item.kind !== "related")) {
+    assert.ok(first.points.get(edge.from).y < first.points.get(edge.to).y, "先修节点应在后继之上");
+  }
+  const list = [...first.points.values()];
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    if (list[i].y === list[j].y) assert.ok(Math.abs(list[i].x - list[j].x) >= 75, "同一行节点间距不足");
+    assert.ok(list[i].x >= 34 && list[i].x <= 206);
+  }
+  const tall = forceLayout(["a", "b", "c", "d", "e", "f", "g"].map(id => ({ id })), [], options);
+  assert.ok(new Set([...tall.points.values()].map(point => point.y)).size > 1, "一行放不下时应折行");
+  assert.ok(tall.height > forceLayout([{ id: "a" }], [], options).height - 1);
+  assert.deepEqual([...neighborhood("d", edges, 1)].sort(), ["a", "b", "c", "d", "e", "f"]);
+  assert.deepEqual([...neighborhood("a", edges, 1)].sort(), ["a", "d"]);
+  assert.deepEqual([...neighborhood("a", edges, 2)].sort(), ["a", "b", "c", "d", "e", "f"]);
+});
+
+test("free-writing notes flag unsupported steps and drop marks when the sentence changes", () => {
+  const text = "质量恒定的物体沿直线运动。\n$dW = F\\,dx = ma\\,dx = mv\\,dv$\n因为在同一时间微元里 $dx=v\\,dt$，$dv=a\\,dt$，所以 $a\\,dx=v\\,dv$。";
+  const marks = analyzeNotesLocal(lesson.id, text, "strict");
+  assert.equal(marks.length, 1);
+  assert.ok(marks[0].quote.includes("mv"));
+  assert.ok(marks[0].question.length > 4);
+  assert.equal(locateMarks(text, marks).length, 1);
+  assert.equal(locateMarks(text.replace("mv\\,dv", "mv\\,dv，因为链式法则"), marks).length, 0);
+  assert.deepEqual(validateModelMarks(text, [{ quote: "不存在的句子", question: "为什么？" }, { quote: "质量恒定的物体沿直线运动。", question: "质量为什么恒定？", hint: "assumptions" }]).map(mark => mark.quote), ["质量恒定的物体沿直线运动。"]);
+  assert.equal(notesToSteps("第一段\n第二行\n\n$$x=1$$").length, 2);
+  assert.equal(stepMarkdown({ text: "说明", formula: "x=1" }), "说明\n\n$$x=1$$");
+  assert.equal(stepMarkdown({ text: "说明 $x=1$", formula: "x=1" }), "说明 $x=1$");
+});
+
+test("agent actions are validated and local tools work offline", () => {
+  const actions = normalizeActions([
+    { tool: "add_review", conceptId: "force" },
+    { tool: "add_review", conceptId: "nope" },
+    { tool: "delete_everything", text: "x" },
+    { tool: "edit_relation", from: "chain-rule", to: "substitution", kind: "related", note: "" },
+    { tool: "edit_relation", from: "force", to: "work", kind: "related" },
+    { tool: "append_note", text: "  " },
+  ]);
+  assert.deepEqual(actions.map(action => action.tool), ["add_review", "edit_relation"]);
+  const context = { lessonId: lesson.id, notes: "质量恒定。\n质量恒定。\n$F=ma$", role: "strict", now: Date.now(), concepts: [{ id: "force", title: "合力分量", status: "gap" }], relations: [] };
+  const plan = localAgent("请制定今日复习计划", context);
+  assert.equal(plan.actions[0].tool, "plan_item");
+  assert.equal(plan.actions[0].conceptId, "force");
+  const organized = organizeNotesLocal(context.notes, lesson.id, "strict");
+  assert.match(organized, /## 关键公式/);
+  assert.equal((organized.match(/质量恒定/g) ?? []).length, 1);
+  assert.equal(localAgent("随便聊聊", context).actions.length, 0);
+});
+
+test("daily plan is keyed by local date and personas have prompts", () => {
+  assert.match(localDateKey(Date.UTC(2026, 11, 2, 12)), /^2026-12-0[23]$/);
+  const card = (id, due, gap) => ({ node: { id }, dueAt: due, needsExplanation: gap, reviewed: true });
+  const now = Date.parse("2026-12-02T08:00:00Z");
+  const plan = buildDailyPlan([card("a", "2026-12-01T00:00:00Z", false), card("b", "2026-12-09T00:00:00Z", false), card("c", "2026-12-02T00:00:00Z", true)], now);
+  assert.deepEqual(plan.items.map(item => item.conceptId), ["c", "a", "b"]);
+  for (const role of ["novice", "strict", "careless", "historian"]) {
+    assert.ok(personas[role].persona.length > 40);
+    assert.match(personaPrompt(role, { analysis: true, tools: true }), /quote/);
+  }
+  assert.equal(modelProviders.openai.defaultModel, "gpt-6-luna");
+  assert.ok(modelProviders.deepseek.models.some(model => model.id === "deepseek-flash"));
+});
+
+test("arena debate pairs both sides' quoted evidence per criterion", () => {
+  const duel = {
+    lesson: "kinetic-energy-theorem", otherScore: 33,
+    result: { score: 67, abstained: false, citations: [
+      { criterion: "force", quote: "质量恒定，沿运动轴取合力分量。", step: "s1", turn: "t1", revision: 2 },
+      { criterion: "substitution", quote: "同一时间微元里 dx=v dt，dv=a dt。", step: "s2", turn: "t2", revision: 1 },
+    ] },
+    otherCitations: [{ criterion: "integration", quote: "上下限对应初末状态，结果是动能差。" }],
+  };
+  const lines = buildDebate(duel);
+  assert.ok(lines.some(line => line.side === "mine" && line.quote?.includes("质量恒定") && line.turn === "t1"));
+  assert.ok(lines.some(line => line.side === "theirs" && line.quote?.includes("上下限")));
+  assert.ok(lines.some(line => line.side === "judge" && line.text.includes("这一点对方有依据") && line.text.includes("我方需要补讲")));
+  assert.match(lines.at(-1).text, /我方 67 分，对方 33 分，我方获胜/);
+  assert.ok(lines.filter(line => line.side === "theirs").every(line => !line.turn && !line.step));
+  assert.deepEqual(buildDebate({ ...duel, otherCitations: null }), []);
+});
+
+test("caret formula lookup finds inline and display formulas", () => {
+  const text = "动能 $E_k=\\tfrac12mv^2$ 与\n$$W=\\int F\\,dx$$";
+  assert.equal(formulaAt(text, 0), undefined);
+  assert.equal(formulaAt(text, 6)?.source, "E_k=\\tfrac12mv^2");
+  assert.equal(formulaAt(text, 6)?.display, false);
+  assert.equal(formulaAt(text, text.length - 4)?.display, true);
+  assert.equal(formulaAt(text, text.indexOf(" 与"))?.source, "E_k=\\tfrac12mv^2");
+  assert.equal(formulaAt(text, text.indexOf(" 与") + 1), undefined);
 });
