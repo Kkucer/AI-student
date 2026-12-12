@@ -1,0 +1,90 @@
+import { FileText, LoaderCircle, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { attachmentCount, attachmentDisplayName, type ReadyStudyAttachment } from "@/lib/whyboard/attachments";
+
+type Attachment = ReadyStudyAttachment | ({ id: string; name: string; scope?: string } & (
+  { status: "reading"; label: string } |
+  { status: "failed"; message: string }
+));
+
+export function useStudyAttachments(initial: ReadyStudyAttachment[] = []) {
+  const [items, setItems] = useState<Attachment[]>(initial);
+  const [problem, setProblem] = useState<{ message: string; scope?: string } | null>(null);
+  const readyItems = useMemo(() => items.filter(item => item.status === "ready"), [items]);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  function update(id: string, next: Attachment) {
+    setItems(previous => previous.map(item => item.id === id ? next : item));
+  }
+
+  async function add(files: File[], scope?: string) {
+    if (!files.length || request.current) return;
+    if (files.length + items.filter(item => item.scope === scope && item.status !== "failed").length > attachmentCount) {
+      setProblem({ scope, message: `${scope ? "每一步" : "一次学习"}最多可添加 ${attachmentCount} 个文件，请减少后重试。` });
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setProblem(null);
+    const queue = files.map(file => ({
+      file, attachment: { id: crypto.randomUUID(), name: attachmentDisplayName(file.name), scope },
+    }));
+    setItems(previous => [...previous, ...queue.map(({ attachment }) => ({ ...attachment, status: "reading" as const, label: "等待导入…" }))]);
+    try {
+      for (const { file, attachment } of queue) {
+        const { id } = attachment;
+        if (controller.signal.aborted) break;
+        update(id, { ...attachment, status: "reading", label: "正在导入…" });
+        try {
+          const { importStudyMaterial } = await import("@/lib/whyboard/import-material");
+          const result = await importStudyMaterial(file, controller.signal,
+            label => update(id, { ...attachment, status: "reading", label }));
+          if (!controller.signal.aborted) update(id, { ...attachment, status: "ready", ...result });
+        } catch (cause) {
+          if (!controller.signal.aborted) update(id, { ...attachment, status: "failed",
+            message: cause instanceof Error && cause.name !== "TypeError" ? cause.message : "文件导入未完成，请重试。" });
+        }
+      }
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  function remove(id: string) {
+    setItems(previous => previous.filter(item => item.id !== id));
+    setProblem(null);
+  }
+
+  function move(from: string, to: string) {
+    setItems(previous => previous.map(item => item.scope === from ? { ...item, scope: to } : item));
+  }
+
+  return {
+    items, readyItems, error: problem?.message ?? "", errorScope: problem?.scope, add, remove, move,
+    importing: items.some(item => item.status === "reading"),
+    materials: readyItems.map(({ name, text }) => ({ name, text })),
+  };
+}
+
+export function StudyAttachmentList({ items, error, disabled, onRemove }: {
+  items: Attachment[]; error: string; disabled: boolean; onRemove: (id: string) => void;
+}) {
+  if (!items.length && !error) return null;
+  return <div className="wb-attachment-list">
+    {error && <p className="wb-attachment-error" role="alert">{error}</p>}
+    {items.length > 0 && <ul aria-label="已选文件">
+      {items.map(item => <li className="wb-attachment" key={item.id} data-status={item.status}>
+        {item.status === "reading" ? <LoaderCircle size={17} className="wb-spin" aria-hidden="true" /> : <FileText size={17} aria-hidden="true" />}
+        <div className="wb-attachment-file">
+          <span className="wb-attachment-name" title={item.name}>{item.name}</span>
+          {item.status === "reading" && <span className="wb-attachment-detail" role="status">{item.label}</span>}
+          {item.status === "ready" && <span className="wb-attachment-detail" role="status">{item.notice ?? "已导入"}</span>}
+          {item.status === "failed" && <span className="wb-attachment-error" role="alert">{item.message}</span>}
+        </div>
+        {item.status !== "reading" && <button type="button" className="wb-attachment-remove" disabled={disabled}
+          aria-label={"移除 " + item.name} onClick={() => onRemove(item.id)}><X size={16} aria-hidden="true" /></button>}
+      </li>)}
+    </ul>}
+  </div>;
+}

@@ -63,7 +63,8 @@ export async function POST(request: Request) {
     const kind = form.get("source");
     if (kind !== null && kind !== "slide" && kind !== "page-image") return privateResponse({ message: "无法识别此来源。" }, 400);
     const image = kind !== null;
-    if (!(file instanceof File) || !file.size || file.size > materialFileLimit || !Number.isInteger(page) || page < 1 || page > materialMaxBlocks) {
+    const fullText = image && form.get("scope") === "atlas";
+    if (!(file instanceof File) || !file.size || file.size > materialFileLimit || !Number.isInteger(page) || page < 1 || (!fullText && page > materialMaxBlocks)) {
       return privateResponse({ message: "请选择 16 MB 以内的材料和有效页码。" }, 400);
     }
     const header = Buffer.from(await file.slice(0, 1024).arrayBuffer());
@@ -94,12 +95,12 @@ export async function POST(request: Request) {
       await execute(fallback, 25_000);
     }
     const size = (await stat(output)).size;
-    if (!size || size > 180_000) throw new Error("Invalid OCR data size");
+    if (!size || size > (fullText ? materialFileLimit : 180_000)) throw new Error("Invalid OCR data size");
     const { page: actualPage, text, formulas } = JSON.parse(await readFile(output, "utf-8")) as {
       page?: number; text?: unknown; formulas?: unknown;
     };
     if (actualPage !== processingPage || typeof text !== "string" || !Array.isArray(formulas)) throw new Error("Invalid OCR data shape");
-    const excerpts = text.trim().slice(0, 6000);
+    const excerpts = fullText ? text.trim() : text.trim().slice(0, 6000);
     const expressions = formulas.filter((formula): formula is string => typeof formula === "string" && formula.trim().length > 0 && formula.length <= 1000).slice(0, 24);
     if (!excerpts && !expressions.length) return privateResponse({ message: "这一页未识别出可用的文字或公式，可手动转录。" }, 422);
     return privateResponse({ page, engine: selected.engine, text: excerpts, formulas: expressions });

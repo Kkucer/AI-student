@@ -91,7 +91,7 @@ export async function recognizeMaterialImageWithModel(file: Blob, model: ImageRe
   return { engine: result.engine, text: result.text, formulas: result.formulas };
 }
 
-async function requestPage({ input, source }: RecognitionTarget, rasterPdf: boolean, signal: AbortSignal, fetcher: typeof fetch): Promise<MaterialRecognition> {
+async function requestPage({ input, source }: RecognitionTarget, rasterPdf: boolean, fullText: boolean, signal: AbortSignal, fetcher: typeof fetch): Promise<MaterialRecognition> {
   if (source.location.kind === "lines") throw new Error("文字片段无需页图识别。");
   const page = source.location.number;
   const form = new FormData();
@@ -109,6 +109,7 @@ async function requestPage({ input, source }: RecognitionTarget, rasterPdf: bool
   }
   signal.throwIfAborted();
   form.set("page", String(page));
+  if (fullText) form.set("scope", "atlas");
   if (input.kind === "slide" || !source.text.trim()) form.set("force", "1");
   const response = await fetcher(path, { method: "POST", body: form, signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]) });
   const data = await response.json().catch(() => ({})) as Partial<MaterialRecognition> & { message?: string; page?: number };
@@ -126,11 +127,11 @@ async function requestPage({ input, source }: RecognitionTarget, rasterPdf: bool
 
 export async function recognizeMaterialPages(
   targets: RecognitionTarget[],
-  options: { rasterPdf: boolean; signal: AbortSignal; onPage: (target: MaterialBlock) => void;
+  options: { rasterPdf: boolean; fullText?: boolean; signal: AbortSignal; onPage: (target: MaterialBlock) => void;
     onResult: (id: string, record: RecognitionRecord) => Promise<void> },
   fetcher: typeof fetch = fetch,
 ) {
-  const { rasterPdf, signal, onPage, onResult } = options;
+  const { rasterPdf, fullText = false, signal, onPage, onResult } = options;
   if (!targets.length) return;
   const check = await fetcher(path, { signal, cache: "no-store" });
   if (!check.ok || !(await check.json().catch(() => ({})))?.available) throw new RecognitionUnavailable(unavailable);
@@ -139,7 +140,7 @@ export async function recognizeMaterialPages(
     onPage(target.source);
     let record: RecognitionRecord;
     try {
-      record = { result: await requestPage(target, rasterPdf, signal, fetcher) };
+      record = { result: await requestPage(target, rasterPdf, fullText, signal, fetcher) };
     } catch (cause) {
       if (signal.aborted || cause instanceof RecognitionUnavailable || cause instanceof TypeError) throw cause;
       record = { problem: cause instanceof Error && cause.message ? cause.message : "识别失败，可手动转录。" };

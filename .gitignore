@@ -1,0 +1,9 @@
+/web/.next/
+/web/.venv-markitdown/
+/web/node_modules/
+/web/.pnpm-store/
+/web/.taste-skill/
+/web/*.tsbuildinfo
+**/__pycache__/
+.DS_Store
+.impeccable/review/

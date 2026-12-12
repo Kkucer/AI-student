@@ -1,7 +1,7 @@
 import "server-only";
 import { isModelId, isModelProvider, modelProviders, type ModelCredential, type ModelProvider } from "./tutor-provider";
 
-type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output";
+type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
 
 const providerErrors: Record<ProviderErrorCode, string> = {
   authentication: "服务商未授权，请检查 API 密钥和模型权限。",
@@ -12,6 +12,7 @@ const providerErrors: Record<ProviderErrorCode, string> = {
   unavailable: "暂时无法连接模型服务。",
   timeout: "调用模型超时，请稍后重试。",
   "invalid-output": "模型没有返回可用的结构化结果。",
+  truncated: "模型输出超出长度限制。",
 };
 
 export class ModelProviderError extends Error {
@@ -21,9 +22,7 @@ export class ModelProviderError extends Error {
   }
 }
 
-type ModelRequest = {
-  name: string;
-  schema: object;
+type TextModelRequest = {
   instructions: string;
   input: object;
   maxOutputTokens: number;
@@ -32,8 +31,10 @@ type ModelRequest = {
   imageDetail?: "low" | "high";
 };
 
+type ModelRequest = TextModelRequest & { name:string; schema:object };
+
 type OutputBlock = { type?: string; text?: string };
-type ModelOutput = { status?: string; stop_reason?: string; output?: { content?: OutputBlock[] }[]; content?: OutputBlock[] };
+type ModelOutput = { status?: string; stop_reason?: string; incomplete_details?: {reason?:string}; output?: { content?: OutputBlock[] }[]; content?: OutputBlock[] };
 
 function failureCode(status: number): ProviderErrorCode {
   if (status === 401 || status === 403) return "authentication";
@@ -43,9 +44,10 @@ function failureCode(status: number): ProviderErrorCode {
   return status >= 500 ? "unavailable" : "request";
 }
 
-export async function requestStructuredModel(credential: ModelCredential, request: ModelRequest, fetcher: typeof fetch = fetch): Promise<unknown> {
+async function callModel(credential:ModelCredential,request:TextModelRequest|ModelRequest,fetcher:typeof fetch):Promise<string> {
   const { provider, model, apiKey } = credential;
-  const { name, schema, instructions, input, maxOutputTokens, timeoutMs, pngDataUrl, imageDetail = "low" } = request;
+  const { instructions, input, maxOutputTokens, timeoutMs, pngDataUrl, imageDetail = "low" } = request;
+  const format = "schema" in request ? request : null;
   const pngPrefix = "data:image/png;base64,";
   if (!isModelProvider(provider)) throw new TypeError("Unknown model provider");
   if (!isModelId(model) || typeof apiKey !== "string" || !/^[!-~]{8,1024}$/.test(apiKey) ||
@@ -66,14 +68,14 @@ export async function requestStructuredModel(credential: ModelCredential, reques
       { type: "text", text: payload },
       { type: "image", source: { type: "base64", media_type: "image/png", data: pngDataUrl.slice(pngPrefix.length) } },
     ] : payload }],
-    output_config: { format: { type: "json_schema", schema } },
+    ...(format && {output_config:{format:{type:"json_schema",schema:format.schema}}}),
   } : {
     model, instructions, max_output_tokens: maxOutputTokens,
     ...(isOpenAI ? { store: false } : { reasoning: { effort: "none" } }),
     input: pngDataUrl ? [{ role: "user", content: [
       { type: "input_text", text: payload }, { type: "input_image", image_url: pngDataUrl, detail: imageDetail },
     ] }] : payload,
-    text: { format: { type: "json_schema", name, schema, ...(isOpenAI ? { strict: true } : {}) } },
+    ...(format && {text:{format:{type:"json_schema",name:format.name,schema:format.schema,...(isOpenAI && {strict:true})}}}),
   };
 
   const signal = AbortSignal.timeout(timeoutMs);
@@ -89,6 +91,9 @@ export async function requestStructuredModel(credential: ModelCredential, reques
 
   try {
     const result = await response.json() as ModelOutput | null;
+    if (result?.stop_reason==="max_tokens" || (result?.status==="incomplete" && result.incomplete_details?.reason==="max_output_tokens")) {
+      throw new ModelProviderError(provider,"truncated");
+    }
     const segments = isAnthropic && result?.stop_reason === "end_turn" ? result.content
       : !isAnthropic && result?.status === "completed" && Array.isArray(result.output)
         ? result.output.flatMap(item => Array.isArray(item?.content) ? item.content : [])
@@ -96,10 +101,22 @@ export async function requestStructuredModel(credential: ModelCredential, reques
     if (!Array.isArray(segments) || segments.some(block => block?.type === "refusal")) throw new Error();
     const output = segments.filter(block => block?.type === (isAnthropic ? "text" : "output_text") && typeof block.text === "string")
       .map(block => block.text).join("");
-    return JSON.parse(output);
-  } catch {
+    if (!output.trim()) throw new Error();
+    return output;
+  } catch (error) {
+    if (error instanceof ModelProviderError) throw error;
     throw new ModelProviderError(provider, signal.aborted ? "timeout" : "invalid-output");
   }
+}
+
+export function requestModelText(credential:ModelCredential,request:TextModelRequest,fetcher:typeof fetch=fetch) {
+  return callModel(credential,request,fetcher);
+}
+
+export async function requestStructuredModel(credential:ModelCredential,request:ModelRequest,fetcher:typeof fetch=fetch):Promise<unknown> {
+  const output=await callModel(credential,request,fetcher);
+  try { return JSON.parse(output); }
+  catch { throw new ModelProviderError(credential.provider,"invalid-output"); }
 }
 
 export async function testModelCredential(credential: ModelCredential, fetcher: typeof fetch = fetch): Promise<void> {

@@ -41,7 +41,7 @@ func recognizeText(in image: CGImage) throws -> String {
     if !languages.isEmpty { request.recognitionLanguages = languages }
     try VNImageRequestHandler(cgImage: image).perform([request])
     let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-    return String(lines.joined(separator: "\n").prefix(6000))
+    return lines.joined(separator: "\n")
 }
 
 do {

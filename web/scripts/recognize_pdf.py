@@ -50,7 +50,7 @@ def main():
         raise ValueError("Requested page was not processed")
 
     text = document.export_to_text(page_no=page, traverse_pictures=True,
-                                   labels=DOCUMENT_TOKENS_EXPORT_LABELS - {DocItemLabel.FORMULA}).strip()[:6000]
+                                   labels=DOCUMENT_TOKENS_EXPORT_LABELS - {DocItemLabel.FORMULA}).strip()
     formulas = {}
     for item, _ in document.iterate_items(page_no=page, traverse_pictures=True):
         if item.label == DocItemLabel.FORMULA:

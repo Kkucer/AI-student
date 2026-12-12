@@ -1,0 +1,86 @@
+.wb-md-editor {
+  --md-text: var(--scene-text, #edf4f2);
+  --md-muted: var(--scene-muted, #b7c9cb);
+  --md-accent: var(--scene-accent, #a6dcea);
+  --md-panel: var(--scene-subtle);
+  --md-raised: var(--scene-selected);
+  --md-edge: var(--scene-edge, #68858c);
+  min-width: 0;
+  color: var(--md-text);
+  color-scheme: dark;
+}
+.wb-md-editor .wb-md-modes {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--md-edge) 65%, transparent);
+  border-radius: 999px;
+  background: var(--md-panel);
+}
+.wb-md-editor .wb-md-modes button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-muted);
+  font: 520 13px/1.4 var(--face, system-ui, sans-serif);
+  cursor: pointer;
+}
+.wb-md-editor .wb-md-modes button[aria-pressed="true"] {
+  background: var(--md-raised);
+  color: var(--md-accent);
+  box-shadow: inset 0 0 0 1px var(--md-edge);
+}
+.wb-md-editor .wb-md-modes button:not(:disabled):hover { color: var(--md-text); }
+.wb-md-editor .wb-md-modes button:disabled { cursor: default; opacity: .75; }
+.wb-md-editor :is(button, textarea):focus-visible { outline: 2px solid var(--md-accent); outline-offset: 3px; }
+.wb-md-editor .wb-md-document { min-height: 130px; padding: 13px 0 6px; font-size: 16px; line-height: 1.8; }
+.wb-md-editor :is(.wb-md-current, .wb-md-rest, .wb-md-compiled) { position: relative; min-width: 0; }
+.wb-md-editor .wb-md-rest { min-height: 40px; padding: 6px 8px; margin-inline: -1px; border-radius: 9px; }
+.wb-md-editor .wb-md-rest:has(.wb-md-open:not(:disabled):hover) { background: var(--md-raised); }
+.wb-md-editor .wb-md-open { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 9px; background: transparent; cursor: text; }
+.wb-md-editor .wb-md-rest a { position: relative; z-index: 1; }
+.wb-md-editor .wb-md-current textarea {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  max-height: 46dvh;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--md-edge);
+  border-radius: 10px;
+  background: var(--md-panel);
+  color: var(--md-text);
+  caret-color: var(--md-accent);
+  font: 400 16px/1.65 var(--face, system-ui, sans-serif);
+  font-variant-ligatures: none;
+  tab-size: 2;
+  resize: none;
+}
+.wb-md-editor[data-mode="source"] .wb-md-current textarea { min-height: 138px; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; }
+.wb-md-editor .wb-md-current textarea:focus { border-color: var(--md-accent); }
+.wb-md-editor .wb-md-current textarea:focus-visible { outline: 1px solid var(--md-accent); outline-offset: 0; }
+.wb-md-editor .wb-md-current textarea::placeholder, .wb-md-editor .wb-md-placeholder { color: var(--md-muted); opacity: 1; }
+.wb-md-editor .wb-md-compiled { padding: 6px 12px; margin: 7px 2px 0; border-inline-start: 2px solid var(--md-edge); }
+.wb-md-editor .markdown-view { max-width: 100%; overflow-wrap: anywhere; }
+.wb-md-editor .markdown-view > :first-child { margin-top: 0; }
+.wb-md-editor .markdown-view > :last-child { margin-bottom: 0; }
+.wb-md-editor .markdown-view pre, .wb-md-editor .katex-display { max-width: 100%; overflow: auto hidden; }
+.wb-md-editor .wb-md-count { display: block; color: var(--md-muted); font-size: 12px; text-align: end; }
+@media (max-width: 660px) {
+  .wb-md-editor .wb-md-modes button { min-height: 38px; }
+  .wb-md-editor .wb-md-document { min-height: 104px; }
+}
+
+.wb-md-editor .wb-md-modes, .wb-md-editor .wb-md-current textarea,
+.wb-md-editor .wb-md-rest:has(.wb-md-open:not(:disabled):hover) {
+  -webkit-backdrop-filter: var(--scene-panel-blur);
+  backdrop-filter: var(--scene-panel-blur);
+}

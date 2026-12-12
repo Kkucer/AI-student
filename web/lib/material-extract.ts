@@ -207,13 +207,14 @@ function pdfEquationLines(items: TextItem[]) {
   return equationLines(lines.join("\n"));
 }
 
-async function parsePdf(file: Blob, name: string, kind: "page" | "slide") {
+async function parsePdf(file: Blob, name: string, kind: "page" | "slide", full = false, signal?: AbortSignal) {
   const task = await openPdf(file);
   try {
     const document = await task.promise;
-    if (document.numPages > materialMaxBlocks) throw new Error("材料超过 " + materialMaxBlocks + " 页，请拆分后再导入。");
+    if (!full && document.numPages > materialMaxBlocks) throw new Error("材料超过 " + materialMaxBlocks + " 页，请拆分后再导入。");
     const blocks: MaterialBlock[] = [];
     for (let number = 1; number <= document.numPages; number++) {
+      signal?.throwIfAborted();
       const page = await document.getPage(number);
       try {
         const content = await page.getTextContent();
@@ -231,9 +232,9 @@ async function parsePdf(file: Blob, name: string, kind: "page" | "slide") {
           text += item.str + (item.hasEOL ? "\n" : "");
           previousY = item.hasEOL ? undefined : y;
           previousEnd = item.hasEOL ? undefined : x + item.width;
-          if (text.length > maxText) break;
+          if (!full && text.length > maxText) break;
         }
-        text = text.trim().slice(0, maxText);
+        text = full ? text.trim() : text.trim().slice(0, maxText);
         blocks.push({
           id: kind + "-" + number, title: "第 " + number + (kind === "page" ? " 页" : " 张幻灯片"),
           location: { kind, number }, text, formulas: uniqueFormulas(formulasIn(text), pdfEquationLines(items)),
@@ -484,7 +485,7 @@ function imageMime(data: Uint8Array) {
   return null;
 }
 
-async function parsePptx(file: File): Promise<MaterialExtraction> {
+async function parsePptx(file: File, full: boolean): Promise<MaterialExtraction> {
   const { unzipSync } = await import("fflate");
   const buffer = new Uint8Array(await file.arrayBuffer());
   if (buffer[0] !== 0x50 || buffer[1] !== 0x4b) throw new Error("文件不是可读取的 PPTX 课件。");
@@ -495,7 +496,7 @@ async function parsePptx(file: File): Promise<MaterialExtraction> {
       item.name !== "ppt/_rels/presentation.xml.rels" && item.name !== "docProps/core.xml") return false;
     total += item.originalSize;
     selected += 1;
-    if (selected > materialMaxBlocks * 2 + 3 || item.originalSize > maxXmlBytes || total > maxArchiveXmlBytes) {
+    if ((!full && selected > materialMaxBlocks * 2 + 3) || item.originalSize > maxXmlBytes || total > maxArchiveXmlBytes) {
       throw new Error("课件的文字或图形结构过大，请拆分后再导入。");
     }
     return true;
@@ -509,7 +510,7 @@ async function parsePptx(file: File): Promise<MaterialExtraction> {
   const listing = direct(presentation, "sldIdLst");
   const slides = Array.from(listing?.children ?? []).filter(item => item.localName === "sldId");
   if (slides.length === 0) throw new Error("课件没有可读取的幻灯片。");
-  if (slides.length > materialMaxBlocks) throw new Error("课件超过 " + materialMaxBlocks + " 张幻灯片，请拆分后再导入。");
+  if (!full && slides.length > materialMaxBlocks) throw new Error("课件超过 " + materialMaxBlocks + " 张幻灯片，请拆分后再导入。");
   const size = direct(presentation, "sldSz");
   const slideWidth = Math.max(1, metric(size, "cx") || 9144000);
   const slideHeight = Math.max(1, metric(size, "cy") || 6858000);
@@ -549,7 +550,7 @@ async function parsePptx(file: File): Promise<MaterialExtraction> {
     }
   }
   const blocks = pages.map(({ tree, images: references }, index): MaterialBlock => {
-    const text = textIn(tree).slice(0, maxText);
+    const text = textIn(tree).slice(0, full ? Infinity : maxText);
     const officeFormulas = descendants(tree, "oMath").filter(element => mathNamespaces.has(element.namespaceURI ?? "")).map(officeMath);
     const placeholder = descendants(tree, "sp").find(shape => descendants(shape, "ph")
       .some(ph => ["title", "ctrTitle"].includes(attr(ph, "type"))));
@@ -571,15 +572,16 @@ async function readMarkdown(file: File) {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-export async function extractMaterial(file: File, format: MaterialFormat): Promise<MaterialExtraction> {
+export async function extractMaterial(file: File, format: MaterialFormat, { full = false, signal }: { full?: boolean; signal?: AbortSignal } = {}): Promise<MaterialExtraction> {
   if (!file.size) throw new Error("文件为空，请选择含内容的材料。");
   if (file.size > materialFileLimit) throw new Error("文件超过 16 MB，请拆分后再导入。");
   if (format !== detectFormat(file.name)) throw new Error("文件扩展名与选择的材料格式不一致。");
   try {
+    signal?.throwIfAborted();
     switch (format) {
       case "markdown": return parseMarkdown(await readMarkdown(file), file.name);
-      case "pdf": return await parsePdf(file, file.name, "page");
-      case "pptx": return await parsePptx(file);
+      case "pdf": return await parsePdf(file, file.name, "page", full, signal);
+      case "pptx": return await parsePptx(file, full);
       case "image": {
         const image = await openMaterialImage(file);
         image.close();
@@ -600,6 +602,7 @@ export async function extractMaterial(file: File, format: MaterialFormat): Promi
       }
     }
   } catch (error) {
+    signal?.throwIfAborted();
     if (error instanceof Error && error.name === "TimeoutError") throw new Error("材料转换超时，请稍后重试。");
     if (error instanceof Error && error.name === "PasswordException") throw new Error("PDF 需要密码，请导入已解锁的副本。");
     if (error instanceof Error && /[一-鿿]/.test(error.message)) throw error;

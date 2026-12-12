@@ -1,0 +1,87 @@
+.home-stage {
+  position: relative;
+  display: grid;
+  min-height: max(460px, calc(100svh - var(--nav-h)));
+  color: #f1f4ef;
+}
+.wb-world { min-height: 100svh; isolation: isolate; }
+.wb-atmosphere { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; background: #0c1b22; }
+.wb-atmosphere::after { content: ''; position: absolute; inset: 0; background: #07131b; opacity: 0; transition: opacity .44s ease; }
+.wb-world[data-section="inside"] .wb-atmosphere::after { opacity: .48; }
+.formula-field, .formula-light, .formula-layers, .formula-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.formula-field { overflow: hidden; }
+.formula-light {
+  background:
+    radial-gradient(ellipse at 95% 23%, #9a785540 0, transparent 39%),
+    radial-gradient(ellipse at 68% 39%, #447b8a74 0, transparent 49%),
+    radial-gradient(ellipse at 24% 14%, #30566890 0, transparent 46%),
+    linear-gradient(155deg, #101c25 0%, #18313d 44%, #122831 70%, #101e24);
+}
+.formula-waves { position: absolute; inset: 0; width: 100%; height: 100%; }
+.formula-slot { position: absolute; width: max-content; transform: translate(-50%,-50%); }
+.formula-glyph {
+  color: #c6e1e4;
+  font-size: clamp(17px, var(--eq-size), 66px);
+  line-height: 1.2;
+  opacity: var(--eq-strength);
+  transform-origin: 50% 50%;
+  white-space: nowrap;
+}
+.formula-slot-0 .formula-glyph { color: #f5e4c4; }
+.formula-slot-3 .formula-glyph { color: #dbeae0; }
+.formula-slot-6 .formula-glyph, .formula-slot-9 .formula-glyph { color: #d9c9a4; }
+.formula-shade {
+  background: radial-gradient(ellipse at 10% 85%, #0a161ee8 0, #0b171fce 18%, transparent 50%), linear-gradient(0deg,#07151c91,transparent 24%,transparent 90%,#09191f22);
+}
+.home-overlay { position: relative; display: flex; align-items: flex-end; padding-block: clamp(80px,9vh,105px) clamp(72px,9.6vh,122px); }
+.home-intro { position: relative; }
+.home-intro h1 { margin: 0; font-size: clamp(44px,5.1vw,85px); line-height: 1.14; font-weight: 570; letter-spacing: -.038em; }
+.home-intro p { margin: 18px 0 0; color: #c7d6d8; font-size: clamp(16px,1.23vw,20px); line-height: 1.65; }
+.home-actions { display: flex; align-items: center; gap: clamp(22px,2.7vw,45px); margin-top: 31px; }
+.home-primary, .home-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 14px;
+  min-height: 50px; font-size: 16px; text-decoration: none;
+}
+.home-primary { padding: 13px 22px 13px 26px; border-radius: 30px; background: color-mix(in srgb, #ebf3ee var(--scene-action-opacity), transparent); color: #15262a; font-weight: 590; transition: transform .17s var(--ease),background-color .17s; }
+.home-primary:hover { background: color-mix(in srgb, #fff var(--scene-action-opacity), transparent); transform: translateY(-2px); }
+.home-primary:active { transform: translateY(1px); }
+.home-secondary { color: #e2ecea; }
+.home-secondary svg { transition: transform .17s var(--ease); }
+.home-secondary:hover svg { transform: translateX(3px); }
+.home-stage :focus-visible { outline-color: #c2edff; }
+
+.home-primary {
+  -webkit-backdrop-filter: var(--scene-panel-blur);
+  backdrop-filter: var(--scene-panel-blur);
+}
+
+@media (max-width:770px) {
+  .home-stage { min-height: max(400px,calc(100svh - var(--nav-h))); }
+  .home-overlay { padding-bottom: clamp(76px,11vh,155px); }
+  .home-intro h1 { font-size: clamp(35px,6.8vw,52px); }
+  .formula-slot-0 { left: 60% !important; top: 35% !important; }
+  .formula-slot-3 { left: 77% !important; top: 56% !important; }
+  .formula-slot-1 { left: 26% !important; top: 22% !important; }
+  .formula-slot-6 { top: 11% !important; }
+  .formula-slot-9 { display: none; }
+  .formula-shade { background: linear-gradient(0deg,#0a161e 0%,#0a161ed4 23%,transparent 61%); }
+}
+@media (max-width:570px) {
+  .home-overlay { width: calc(100% - 44px); }
+  .home-actions { gap: 26px; margin-top: 23px; }
+  .home-primary { padding-inline: 20px; }
+  .home-intro p { margin-top: 12px; font-size: 15px; }
+  .formula-slot-0 .formula-glyph { font-size: clamp(17px,3.9vw,24px); }
+  .formula-slot-1 .formula-glyph, .formula-slot-3 .formula-glyph { font-size: 15px; }
+  .formula-slot-4 { left: -8% !important; top: 47% !important; }
+  .formula-slot-2 { top: 18% !important; }
+  .formula-slot-5,.formula-slot-7 { display: none; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .wb-atmosphere::after, .home-primary, .home-secondary svg { transition: none; }
+}

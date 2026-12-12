@@ -1,6 +1,9 @@
-import { Suspense } from "react";
-import { KnowledgeMap } from "@/components/knowledge-map";
+import type { Metadata } from "next";
+import { KnowledgeAtlas } from "@/components/atlas/knowledge-atlas";
 
-export default function MapPage() {
-  return <Suspense fallback={<main id="main-content" className="atlas-page"><h1>总知识地图</h1></main>}><KnowledgeMap /></Suspense>;
+export const metadata: Metadata = { title: "知识图谱" };
+
+export default async function MapPage({ searchParams }: { searchParams: Promise<{ topic?: string | string[] }> }) {
+  const { topic } = await searchParams;
+  return <KnowledgeAtlas key={typeof topic === "string" ? topic : ""} initialTopic={typeof topic === "string" ? topic : undefined} />;
 }

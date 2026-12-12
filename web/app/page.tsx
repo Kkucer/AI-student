@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { Landing } from "@/components/why/landing";
 
 export default function HomePage() {
-  redirect("/courses");
+  return <Landing/>;
 }

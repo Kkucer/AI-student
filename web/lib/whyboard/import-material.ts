@@ -1,0 +1,116 @@
+import { extractMaterial } from "../material-extract";
+import { recognizeMaterialPages, type RecognitionInput } from "../material-recognition";
+import { locationLabel, materialFileLimit, type MaterialBlock } from "../material-types";
+import { attachmentTextLimit, attachmentTextLimitForName, cleanAttachmentText, fileExtension, importKind } from "./attachments";
+
+export type ImportedStudyMaterial = { text: string; notice?: string };
+
+function excerpt(raw: string, notices: string[] = [], convertedExcerpt = false, limit = attachmentTextLimit): ImportedStudyMaterial {
+  const text = cleanAttachmentText(raw);
+  if (!text) throw new Error("未读到可用文字，请换一份清晰或带文字层的文件。");
+  if (convertedExcerpt || text.length > limit) notices.push("仅附上前 " + limit + " 个字符");
+  return { text: text.slice(0, limit).trimEnd(), ...(notices.length && { notice: notices.join("，") }) };
+}
+
+async function convertDocument(file: File, signal: AbortSignal, full: boolean) {
+  const form = new FormData();
+  form.set("file", file);
+  if (full) form.set("scope", "atlas");
+  const response = await fetch("/api/material/markdown", {
+    method: "POST", body: form, signal: AbortSignal.any([signal, AbortSignal.timeout(full ? 130_000 : 65_000)]),
+  });
+  const result = full && response.ok ? { text: await response.text() } : await response.json().catch(() => null);
+  if (!response.ok || typeof result?.text !== "string") {
+    throw new Error(result?.message || "文档转换未完成，请重试。");
+  }
+  const text = result.text.replace(/<!--[\s\S]*?-->/g, "").replace(/!\[[^\]]*\]\([^\n)]*\)/g, "").trim();
+  return { text, truncated: result.truncated === true };
+}
+
+async function recognize(file: File, blocks: MaterialBlock[], kind: "image" | "pdf" | "slide",
+  signal: AbortSignal, onProgress: (label: string) => void, full: boolean) {
+  const input: RecognitionInput = { kind, file };
+  const chunks: string[] = [];
+  let problem = "";
+  let failed = 0;
+  try {
+    await recognizeMaterialPages(blocks.map(source => ({ source, input })), {
+      rasterPdf: true, fullText: full, signal,
+      onPage: source => onProgress(kind === "image" ? "正在识别图片…" : "正在识别" + locationLabel(source.location) + "…"),
+      async onResult(id, record) {
+        if ("problem" in record) {
+          failed++;
+          problem ||= record.problem;
+          return;
+        }
+        const source = blocks.find(block => block.id === id)!;
+        const text = [record.result.text, ...record.result.formulas.map(formula => "$$\n" + formula + "\n$$")].filter(Boolean).join("\n\n");
+        if (text) chunks.push(kind === "image" ? text : "## " + locationLabel(source.location) + "（OCR）\n\n" + text);
+      },
+    });
+  } catch (error) {
+    signal.throwIfAborted();
+    failed = blocks.length - chunks.length;
+    problem = error instanceof Error ? error.message : "OCR 暂时不可用。";
+  }
+  return { text: chunks.join("\n\n"), problem, failed };
+}
+
+export async function importStudyMaterial(file: File, signal: AbortSignal, onProgress: (label: string) => void,
+  { full = false }: { full?: boolean } = {}) {
+  if (!file.size) throw new Error("文件为空。");
+  const extension = fileExtension(file.name);
+  const kind = importKind(extension);
+  if (!kind) throw new Error("请选择 PDF、Word、Excel、PPTX、文本或 PNG/JPG 图片。");
+  if (file.size > materialFileLimit && (!full || kind !== "text")) throw new Error("文件超过 16 MB，请拆分后导入。");
+  const finish = (text: string, notices: string[] = [], truncated = false) =>
+    excerpt(text, notices, truncated, full ? Infinity : kind === "text" ? attachmentTextLimitForName(file.name) : attachmentTextLimit);
+  signal.throwIfAborted();
+  if (kind === "text") {
+    const bytes = await file.arrayBuffer();
+    signal.throwIfAborted();
+    let text: string;
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+    catch { throw new Error("无法读取这份文本，请另存为 UTF-8 后导入。"); }
+    return finish(text);
+  }
+  if (kind === "image") {
+    const image: MaterialBlock = { id: "image", title: file.name, location: { kind: "page", number: 1 }, text: "", formulas: [] };
+    const result = await recognize(file, [image], "image", signal, onProgress, full);
+    if (!result.text && result.problem) throw new Error(result.problem);
+    return finish(result.text);
+  }
+
+  onProgress("正在转换文档…");
+  if (extension !== "pdf" && extension !== "pptx") {
+    const markdown = await convertDocument(file, signal, full);
+    return finish(markdown.text, [], markdown.truncated);
+  }
+
+  const [conversion, extraction] = await Promise.allSettled([
+    convertDocument(file, signal, full), extractMaterial(file, extension, { full, signal }),
+  ]);
+  signal.throwIfAborted();
+  const converted = conversion.status === "fulfilled" ? conversion.value : undefined;
+  if (extraction.status === "rejected") {
+    if (converted?.text) return finish(converted.text, ["未能检查扫描页"], converted.truncated);
+    throw extraction.reason;
+  }
+
+  const blocks = extraction.value.blocks;
+  const scanned = blocks.filter(block => !block.text.trim() && !block.formulas.length &&
+    (extension === "pdf" || block.shapes?.some(shape => shape.kind === "picture")));
+  const fallback = blocks.filter(block => block.text.trim() || block.formulas.length).map(block =>
+    ["## " + locationLabel(block.location), block.text, ...block.formulas.map(formula => "$$\n" + formula + "\n$$")]
+      .filter(Boolean).join("\n\n")).join("\n\n");
+  const digital = converted?.text || fallback;
+  if (!scanned.length) {
+    if (!digital && conversion.status === "rejected") throw conversion.reason;
+    return finish(digital, [], converted?.truncated);
+  }
+
+  const result = await recognize(file, scanned, extension === "pdf" ? "pdf" : "slide", signal, onProgress, full);
+  if (!digital && !result.text && result.problem) throw new Error(result.problem);
+  const notices = result.failed ? ["有 " + result.failed + " 页未识别"] : [];
+  return finish([digital, result.text].filter(Boolean).join("\n\n"), notices, converted?.truncated);
+}
