@@ -1,12 +1,14 @@
+import { readStudyResponse, streamType, type OnPreview } from "@/lib/whyboard/stream";
 import { record } from "@/lib/learning-agent/state";
 import type { PaperGrade, PaperQuestion } from "@/lib/exam/paper";
 
-export async function requestExamWork(body:object, signal:AbortSignal) {
+export async function requestExamWork(body:object, signal:AbortSignal, onPreview?:OnPreview) {
   const response=await fetch("/api/exam-work",{
-    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal,
+    method:"POST",headers:{"Content-Type":"application/json",...(onPreview && {Accept:streamType})},body:JSON.stringify(body),cache:"no-store",signal,
   });
-  const result:unknown=await response.json().catch(()=>null);
-  if (!response.ok || !record(result)) throw new Error(record(result) && typeof result.message==="string"
+  const {data:result,status}=await readStudyResponse(response,onPreview);
+  signal.throwIfAborted();
+  if (status>=400 || !record(result)) throw new Error(record(result) && typeof result.message==="string"
     ? result.message : "暂时无法使用考试服务，请稍后重试。");
   return result;
 }

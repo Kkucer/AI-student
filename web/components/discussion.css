@@ -1,0 +1,51 @@
+/* The learning and exam discussions use the same compact conversation controls. */
+:is(.cx-chat-heading, .ex-chat-head) h2 {
+  display: flex; align-items: center; gap: 9px; margin: 0;
+  font-size: 20px; font-weight: 600; letter-spacing: 0;
+}
+:is(.cx-suggestions, .ex-chat-suggestions) { display: grid; justify-items: start; gap: 7px; padding: 2px; }
+.cx-workspace .cx-suggestions h3, .ex-chat-suggestions p { margin: 0; color: var(--muted); font-size: 14px; font-weight: 500; }
+:is(.cx-suggestions, .ex-chat-suggestions) button {
+  display: flex; align-items: center; gap: 8px; min-height: 42px; max-width: 100%;
+  padding: 7px 12px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--scene-panel); color: var(--ink); font-size: 14px; text-align: start;
+}
+:is(.cx-suggestions, .ex-chat-suggestions) button svg { flex: none; color: var(--muted); }
+:is(.cx-suggestions, .ex-chat-suggestions) button:hover:not(:disabled) { background: var(--scene-hover); }
+:is(.cx-suggestions, .ex-chat-suggestions) button:disabled { opacity: .66; }
+:is(.cx-bubble, .ex-chat-turn) {
+  min-width: 0; max-width: 100%; justify-self: start; padding: 10px 13px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--scene-panel);
+  color: var(--ink); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere;
+}
+.cx-turn[data-role="user"] .cx-bubble, .ex-chat-turn[data-role="user"] { justify-self: end; background: var(--scene-selected); }
+:is(.cx-turn-label, .ex-chat-turn > span) { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+.ex-chat-turn > p { margin: 0; white-space: pre-wrap; }
+:is(.cx-bubble, .ex-chat-turn) .markdown-view > :first-child { margin-top: 0; }
+:is(.cx-bubble, .ex-chat-turn) .markdown-view > :last-child { margin-bottom: 0; }
+:is(.cx-chat-field, .ex-chat-compose) {
+  display: flex; gap: 8px; align-items: flex-end; padding: 9px;
+  border: 1px solid var(--scene-edge); border-radius: 19px; background: var(--scene-panel);
+}
+:is(.cx-chat-field, .ex-chat-compose):focus-within { border-color: var(--scene-focus); }
+:is(.cx-chat-field, .ex-chat-compose) textarea {
+  flex: 1; min-width: 0; min-height: 52px; max-height: 22dvh; padding: 3px 5px; resize: vertical;
+  color: var(--ink); background: transparent; border: 0; font-size: 15px; outline: none;
+}
+:is(.cx-chat-field, .ex-chat-compose) textarea::placeholder { color: var(--muted); }
+:is(.cx-chat-field, .ex-chat-compose) button {
+  display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px;
+  padding: 0; border-radius: 50%; border: 0; background: var(--scene-action); color: var(--scene-action-ink);
+}
+.cx-workspace .cx-send:disabled, .ex-chat-compose button:disabled { color: var(--muted); background: var(--scene-disabled, var(--scene-raised)); cursor: default; opacity: 1; }
+:root[data-theme="light"] :is(.cx-chat-field, .ex-chat-compose) {
+  background: var(--scene-surface);
+  box-shadow: 0 5px 18px #292c1b0a;
+}
+:root[data-theme="light"] :is(.cx-chat-field, .ex-chat-compose) button:enabled:hover { background: var(--scene-action-hover); }
+:is(.cx-suggestions button, .ex-chat-suggestions button, .cx-bubble, .ex-chat-turn, .cx-chat-field, .ex-chat-compose) {
+  -webkit-backdrop-filter: var(--scene-panel-blur); backdrop-filter: var(--scene-panel-blur);
+}
+@media (max-width: 720px) {
+  :is(.cx-chat-field, .ex-chat-compose) textarea { font-size: 16px; }
+}

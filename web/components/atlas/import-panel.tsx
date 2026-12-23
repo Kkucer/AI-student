@@ -11,8 +11,7 @@ import { memoryIsTemporary } from "@/lib/learning-agent/memory";
 type Report = { files: number; processed: number; points: number; extracted: number; successfulBatches: number; skipped: number;
   file: string; stage: string; issues: { name: string; message: string }[] };
 
-export function AtlasImportPanel({ onFinish }: { onFinish: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
+export function AtlasImportPanel({ onFinish, open, onToggle }: { onFinish: (id: string) => void; open: boolean; onToggle: () => void }) {
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<Report | null>(null);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -87,7 +86,7 @@ export function AtlasImportPanel({ onFinish }: { onFinish: (id: string) => void 
   }
 
   return <div className="ka-import">
-    <button type="button" className="ka-filter ka-import-toggle" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="ka-import-panel">
+    <button type="button" className="ka-filter ka-import-toggle" onClick={onToggle} aria-expanded={open} aria-controls="ka-import-panel">
       <Upload size={16} aria-hidden="true"/>导入学习资料<ChevronDown size={14} aria-hidden="true"/>
     </button>
     <section id="ka-import-panel" className="ka-import-panel" hidden={!open} aria-label="导入学习资料">

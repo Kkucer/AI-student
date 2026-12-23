@@ -1,5 +1,6 @@
 "use client";
 
+import { InlineMath } from "@/components/inline-math";
 import Link from "next/link";
 import { ArrowRight, ChevronDown, History } from "lucide-react";
 import { useState } from "react";
@@ -20,7 +21,7 @@ function ReviewHistory({topic}:{topic:TopicMemory}) {
   if(!reviews.length) return null;
   return <details className="rv-history"><summary><History size={16} aria-hidden="true"/>历次复习 <span>{reviews.length}</span><ChevronDown size={16} aria-hidden="true"/></summary>
     <ol>{reviews.map(e=><li key={JSON.stringify([e.topicId,e.id])}><div><strong>{e.kind==="review-self-complete" ? "自行完成复习" : e.kind==="review-pass" ? (e.assisted ? "看过答案后答对" : "独立通过") : "待巩固"}</strong><time dateTime={new Date(e.at).toISOString()}>{dateText(e.at,true)}</time></div>
-      {e.reviewPrompt && <MarkdownView source={e.reviewPrompt}/>} {e.evidence && <blockquote><MarkdownView source={e.evidence}/></blockquote>}{e.detail && <p>{e.detail}</p>}</li>)}</ol>
+      {e.reviewPrompt && <MarkdownView source={e.reviewPrompt}/>} {e.evidence && <blockquote><MarkdownView source={e.evidence}/></blockquote>}{e.detail && <p><InlineMath text={e.detail}/></p>}</li>)}</ol>
   </details>;
 }
 export function Review({topicId,initialExam=false}:{topicId?:string;initialExam?:boolean}) {
@@ -72,7 +73,7 @@ export function Review({topicId,initialExam=false}:{topicId?:string;initialExam?
         </div>
         {planError && <p className="rv-error" role="alert">{planError}</p>}
         <ul>{queue.map(item=><li key={item.topicId}><button type="button" onClick={()=>choose(item.topicId)} aria-pressed={target?.topicId===item.topicId}>
-        <span className="rv-topic-name">{item.title}</span><span className="rv-state" data-status={item.status}>{statusLabel[item.status]}</span>
+        <span className="rv-topic-name"><InlineMath text={item.title}/></span><span className="rv-state" data-status={item.status}>{statusLabel[item.status]}</span>
       </button></li>)}</ul><details className="rv-rules"><summary>复习怎么算 <ChevronDown size={14} aria-hidden="true"/></summary>
         <p>预计记忆随时间衰减，降到 {Math.round(reviewThreshold*100)}% 时建议复习。独立答对、借助提示和答错会改变各知识点的估计。</p></details></aside>
         {target && <div className="rv-main"><ReviewExercise key={target.topicId} topic={target} exam={exam} onChoose={()=>choose(target.topicId)} onNext={()=>next && choose(next.topicId)} hasNext={!!next}/><TopicMemoryPanel key={"memory:" + target.topicId} topic={target}/><ReviewHistory topic={target}/>
@@ -80,7 +81,7 @@ export function Review({topicId,initialExam=false}:{topicId?:string;initialExam?
         {!target && showModes && <section className="rv-empty"><h2>{exam?"还没有考前复习计划":"还没有每日复习内容"}</h2>
           <p>{exam?"在考试页选好范围，生成计划后即可导入。":"完成一次学习后，知识点会出现在每日复习清单里。"}</p>
           <Link className="rv-primary" href={exam?"/exam":"/learn"}>{exam?"前往考试":"前往学习"} <ArrowRight size={16}/></Link></section>}
-      </div> : !unknown && <section className="rv-empty"><h2>还没有待复习的知识点</h2><p>学完一个概念，或写下一步推导，这里就会出现你的复习清单。</p><Link href="/learn" className="rv-primary">学点什么 <ArrowRight size={16}/></Link></section>}
+      </div> : !unknown && <section className="rv-empty"><h2>还没有待复习的知识点</h2><p>开始学习后，你读过的内容和回答过的问题会出现在这里。</p><Link href="/learn" className="rv-primary">学点什么 <ArrowRight size={16}/></Link></section>}
     </>}
   </div>;
 }

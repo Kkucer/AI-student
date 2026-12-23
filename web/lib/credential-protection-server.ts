@@ -25,14 +25,16 @@ export function recoverCredential(key: Buffer, associatedData: Buffer, encrypted
   return Buffer.concat([decipher.update(Buffer.from(payload, "base64url")), decipher.final()]).toString("utf8");
 }
 
-export function credentialLoopback(request: Request, origin: string) {
-  if (process.env.NODE_ENV !== "development") return false;
+export function credentialLoopback(request: Request, origin: string, allowLocalBuild = false) {
+  if (!allowLocalBuild && process.env.NODE_ENV !== "development") return false;
   const localHost = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
   const direct = new URL(request.url);
   const selected = new URL(origin);
   const host = request.headers.get("host") ?? direct.host;
   const forwarded = request.headers.get("x-forwarded-for");
+  const forwardedHost = request.headers.get("x-forwarded-host");
   return localHost.test(direct.host) && localHost.test(host) && host.toLowerCase() === selected.host &&
+    (!forwardedHost || forwardedHost.toLowerCase() === selected.host) &&
     (selected.protocol === "http:" || selected.protocol === "https:") &&
     (!forwarded || forwarded.split(",").every(part => /^(?:127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(part.trim())));
 }

@@ -218,3 +218,177 @@ test("整理后同义记录共享一条时间线，归入详情的错因有独�
   assert.equal(undone.length,3);
   assert.ok(undone.find(item=>item.topicId==="atlas-radial").events.includes(passed));
 });
+
+const { readAdjustments, removeFromAtlas, editRelations, relationsOf, wouldCycle } = require("../lib/knowledge-atlas/adjustments.ts");
+const { startingPoint, atlasMatches, atlasWithContext, overviewScope, overviewAtlas } = require("../lib/knowledge-atlas/explore.ts");
+const { labelParts, labelText } = require("../lib/markdown-math.ts");
+
+test("标题解析只转换公式，保留代码、价格和转义美元符号", () => {
+  const title = "$e$ 的函数极限 $\\lim_{z\\to0}(1+z)^{1/z}=e$";
+  assert.deepEqual(labelParts(title), [
+    {math:true,text:"e"}, {math:false,text:" 的函数极限 "}, {math:true,text:"\\lim_{z\\to0}(1+z)^{1/z}=e"},
+  ]);
+  const mixed = "成本 \\$12 和 $8，\x60$raw$\x60，\\(x^2\\) 或 \\[y\\] 或 $$z$$";
+  assert.deepEqual(labelParts(mixed).filter(x=>x.math).map(x=>x.text),["x^2","y","z"]);
+  assert.equal(labelText("价格 \\$12，单独的 $"),"价格 $12，单独的 $");
+  assert.equal(labelText("$e$ 的极限"),"e 的极限");
+  assert.equal(labelParts("未完成 $x^2")[0].math,false);
+});
+
+test("目录优先命中完整标题，保留别名与详情检索，全图过滤保留先修链",()=>{
+  const graph=buildAtlas([
+    memory("p1","某个概念",{subject:"物理"}),
+    memory("p2","$e$ 的函数极限",{subject:"数学",parentIds:["p1"]}),
+    memory("p3","函数极限",{subject:"数学",status:"weak",parentIds:["p2"]}),
+    memory("p4","其他概念",{subject:"物理"}),
+  ]);
+  const text=new Map([["p4","过去的主题 例题"]]);
+  assert.equal(startingPoint(graph),"p2");
+  assert.equal(atlasMatches(graph,text,"函数极限","","all").best,"p3");
+  assert.equal(atlasMatches(graph,text,"e 的函数极限","","all").best,"p2");
+  assert.equal(atlasMatches(graph,text,"例题","物理","all").best,"p4");
+  const {matches}=atlasMatches(graph,text,"","数学","weak");
+  assert.deepEqual([...matches],["p3"]);
+  const contextual=atlasWithContext(graph,matches);
+  assert.deepEqual(contextual.nodes.map(n=>n.id),["p1","p2","p3"]);
+  assertLeftToRight(contextual);
+});
+
+test("考试和知识图谱默认收起横向关联，选中后只显示直接关联，取消选择能还原主线",()=>{
+  const atlas=buildAtlas([
+    memory("a","前置"), memory("b","后续",{parentIds:["a"],relatedIds:["c"]}),
+    memory("c","相关点",{relatedIds:["d"]}), memory("d","隔一层"), memory("e","独立主题"),
+    memory("f","其他前置"), memory("g","其他后续",{parentIds:["f"],relatedIds:["b"]}),
+  ]);
+  const matches=new Set(atlas.nodes.map(n=>n.id));
+  for (const exam of [false,true]) {
+    const scope=overviewScope(atlas,matches,exam);
+    const view=(...ids)=>overviewAtlas(scope,new Set(ids));
+    const initial=view();
+    assert.deepEqual(initial.nodes.map(n=>n.id),["a","b","e","f","g"]);
+    assert.deepEqual(initial.edges.map(e=>e.kind),["prerequisite","prerequisite"]);
+    assert.deepEqual(view("a"),initial);
+    assert.deepEqual(view("b").nodes.map(n=>n.id),["a","b","e","f","g","c"]);
+    assert.equal(view("b").edges.filter(e=>e.kind==="related").length,2);
+    const both=view("b","c");
+    assert.equal(both.edges.filter(e=>e.kind==="related").length,3);
+    assert.equal(both.nodes.length,7);
+    assert.deepEqual(view(),initial);
+    const positions=graph=>placeAtlas(graph,{packIsolated:true}).nodes.filter(n=>scope.base.some(b=>b.id===n.id))
+      .map(n=>[n.id,n.x,n.y]);
+    assert.deepEqual(positions(view("b")),positions(initial));
+    assert.deepEqual(positions(both),positions(initial));
+    assert.equal(matches.size,7);
+  }
+});
+
+test("纯关联组保留入口，隐藏的节点可单独搜索，考试的筛选范围与知识图谱的前置上下文互不干扰",()=>{
+  const atlas=buildAtlas([
+    memory("a","主题甲",{relatedIds:["b"]}), memory("b","主题乙",{relatedIds:["c"]}),
+    memory("c","主题丙"), memory("d","主题丁",{parentIds:["e"]}), memory("e","主题戊"),
+  ]);
+  const all=new Set(atlas.nodes.map(n=>n.id));
+  const scope=overviewScope(atlas,all,true);
+  assert.deepEqual(scope.base.map(n=>n.id),["b","d","e"]);
+  assert.deepEqual(overviewAtlas(scope,new Set(["c"])).nodes.map(n=>n.id),["b","d","e","c"]);
+  const selected=new Set(["b","c","e"]);
+  const ids=new Set(["c","d"]);
+  const exam=overviewAtlas(overviewScope(atlas,ids,true),selected);
+  assert.deepEqual(exam.nodes.map(n=>n.id),["c","d"]);
+  assert.deepEqual(exam.edges,[]);
+  assert.deepEqual(exam.nodes[1].parentIds,[]);
+  assertLeftToRight(exam);
+  const library=overviewAtlas(overviewScope(atlas,ids,false),selected);
+  assert.deepEqual(library.nodes.map(n=>n.id),["c","d","e"]);
+  assert.deepEqual(library.nodes[1].parentIds,["e"]);
+  assertLeftToRight(library);
+  assert.deepEqual([...selected],["b","c","e"]);
+});
+
+test("删除图谱节点同时断开前置、后续和双向关联，原始记录与恢复后的关系保持不变",()=>{
+  const data=[
+    memory("p1","前置"),
+    memory("p2","应删除主题",{parentIds:["p1"],relatedIds:["p4"]}),
+    memory("p3","后续",{parentIds:["p2"]}),
+    memory("p4","相关"),
+  ];
+  const before=structuredClone(data);
+  const graph=buildAtlas(data);
+  const removed=removeFromAtlas(readAdjustments(null),graph.nodes[1],graph.nodes);
+  const actual=buildAtlas(data,readAdjustments(JSON.stringify(removed)));
+  assert.deepEqual(actual.nodes.map(n=>n.id),["p1","p3","p4"]);
+  assert.ok(actual.nodes.every(n=>!n.parentIds.length && !n.relatedIds.length));
+  assert.deepEqual(actual.edges,[]);
+  assert.deepEqual(data,before);
+  assert.deepEqual(buildAtlas(data,{...removed,removed:[]}),graph);
+  assertLeftToRight(actual);
+});
+
+test("删除推断的前置节点，刷新和新增学习记录都不会把它重新加入",()=>{
+  const rows=[memory("atlas-example","示例",{parentIds:["vectors"]})];
+  const graph=buildAtlas(rows);
+  const removed=removeFromAtlas(readAdjustments(null),graph.nodes.find(n=>n.id==="vectors"),graph.nodes);
+  assert.equal(buildAtlas(rows,removed).nodes.length,1);
+  const updated=buildAtlas([...rows,memory("vectors","向量")],removed);
+  assert.equal(updated.nodes.length,1);
+  assert.equal(updated.edges.length,0);
+});
+
+test("删除同名节点仅影响选中的知识点，避免 AI 换 ID 后原样重建",()=>{
+  const rows=[
+    memory("atlas-first","张量分析",{subject:"数学"}),
+    memory("atlas-second","张量分析",{subject:"数学"}),
+    memory("atlas-third","张量分析",{subject:"物理"}),
+  ];
+  const graph=buildAtlas(rows);
+  const first=removeFromAtlas(readAdjustments(null),graph.nodes[0],graph.nodes);
+  const sameTitle=memory("atlas-another","张量分析",{subject:"数学"});
+  assert.deepEqual(buildAtlas([...rows,sameTitle],first).nodes.map(n=>n.id),["atlas-second","atlas-third"]);
+  const others=buildAtlas(rows,first);
+  const both=removeFromAtlas(first,others.nodes[0],others.nodes);
+  assert.deepEqual(buildAtlas(rows,{...both,removed:both.removed.slice(0,1)}).nodes.map(n=>n.id),["atlas-first","atlas-third"]);
+  assert.deepEqual(readAdjustments("{broken"),readAdjustments(null));
+  assert.deepEqual(readAdjustments(JSON.stringify({removed:[null,1,{}],relations:[null,1,{}]})),readAdjustments(null));
+});
+
+test("手动覆盖 AI 连线，拒绝先修循环，并为恢复的节点保留人工纠正",()=>{
+  const rows=[
+    memory("a1","专题一"),
+    memory("a2","专题二",{parentIds:["a1"]}),
+    memory("a3","专题三",{parentIds:["a2"],relatedIds:["a4"]}),
+    memory("a4","专题四"),
+  ];
+  const atlas=buildAtlas(rows);
+  const proposed=relationsOf(atlas,"a3");
+  proposed.set("a1","after");
+  assert.equal(wouldCycle(atlas,"a3",proposed),true);
+  proposed.set("a2","none");
+  proposed.set("a4","before");
+  assert.equal(wouldCycle(atlas,"a3",proposed),false);
+  const settings=editRelations(readAdjustments(null),"a3",proposed);
+  const updated=buildAtlas(rows,settings);
+  assert.equal(relationsOf(updated,"a3").has("a2"),false);
+  assert.equal(relationsOf(updated,"a3").get("a1"),"after");
+  assert.equal(relationsOf(updated,"a3").get("a4"),"before");
+  assert.equal(relationsOf(updated,"a4").get("a3"),"after");
+  const deleted=removeFromAtlas(settings,updated.nodes[2],updated.nodes);
+  assert.deepEqual(buildAtlas(rows,{...deleted,removed:[]}),updated);
+  assertLeftToRight(updated);
+});
+test("全图按学科分行收纳孤立节点，不改变先修层级或添加连线",()=>{
+  const rows=Array.from({length:17},(_,i)=>memory("single-"+i,"独立 "+i,{subject:i<11?"数学":"物理"}));
+  const graph=buildAtlas(rows);
+  const packed=placeAtlas(graph,{packIsolated:true});
+  assert.equal(packed.edges.length,0);
+  assert.equal(packed.nodes.length,17);
+  assert.ok(packed.height<placeAtlas(graph).height/2);
+  assert.equal(new Set(packed.nodes.map(node=>node.x)).size,3);
+  for(const [i,node] of packed.nodes.entries()) {
+    assert.equal(node.rank,0);
+    const band=packed.bands.find(b=>b.subject===node.subject);
+    assert.ok(node.y>=band.top && node.y+nodeSize.height<=band.bottom);
+    for(const other of packed.nodes.slice(i+1)) {
+      assert.ok(Math.abs(node.x-other.x)>=nodeSize.width || Math.abs(node.y-other.y)>=nodeSize.height);
+    }
+  }
+});

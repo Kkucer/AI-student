@@ -1,12 +1,15 @@
 import "server-only";
-import { isModelId, isModelProvider, modelProviders, type ModelCredential, type ModelProvider } from "./tutor-provider";
+import { apiPaths, gatewayBaseUrl, isModelId, isModelProvider, modelProviders, presetProtocol, type ModelCredential, type ModelProvider } from "./tutor-provider";
+import { readModelStream, StreamFailure } from "./provider-sse";
+import { requestGateway } from "./custom-model-server";
+import { IncompleteModelJson, parseModelJson } from "./model-json";
 
 type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
 
 const providerErrors: Record<ProviderErrorCode, string> = {
   authentication: "服务商未授权，请检查 API 密钥和模型权限。",
   billing: "服务商的余额或额度不足。",
-  "model-not-found": "该服务商未提供此模型，或当前密钥没有访问权限。",
+  "model-not-found": "服务商返回 404。请核对请求地址、模型 ID，以及该模型支持的接口格式与调用权限。",
   "rate-limit": "服务商限制了调用频率或额度，请稍后重试。",
   request: "服务商未接受请求，请检查模型配置。",
   unavailable: "暂时无法连接模型服务。",
@@ -16,7 +19,8 @@ const providerErrors: Record<ProviderErrorCode, string> = {
 };
 
 export class ModelProviderError extends Error {
-  constructor(readonly provider: ModelProvider, readonly code: ProviderErrorCode, readonly status?: number) {
+  constructor(readonly provider: ModelProvider, readonly code: ProviderErrorCode, readonly status?: number,
+    readonly recoverable=code==="truncated" || code==="invalid-output") {
     super(providerErrors[code]);
     this.name = "ModelProviderError";
   }
@@ -29,12 +33,43 @@ type TextModelRequest = {
   timeoutMs: number;
   pngDataUrl?: string;
   imageDetail?: "low" | "high";
+  signal?:AbortSignal;
+  /** A domain validator is already handling recovery for this request. */
+  singleAttempt?:boolean;
+  onText?:(delta:string)=>void;
 };
 
-type ModelRequest = TextModelRequest & { name:string; schema:object };
+export type ModelRequest = TextModelRequest & { name:string; schema:object };
+
+/** One retry per failed generation. Never replay a whole multi-step lesson or send a failed answer back. */
+export async function withModelRecovery<R extends TextModelRequest,T>(
+  query:R, run:(request:R)=>Promise<T>, totalMs=query.timeoutMs, validationHint?:(error:unknown)=>string|undefined,
+):Promise<T> {
+  query.signal?.throwIfAborted();
+  const deadline=Date.now()+totalMs;
+  // The caller may delegate to another transport wrapped in this helper. Only
+  // the outermost operation owns the retry, including any response validation.
+  const attempt={...query,singleAttempt:true};
+  try { return await run(attempt); }
+  catch (error) {
+    const providerError=error instanceof ModelProviderError;
+    const hint=providerError ? undefined : validationHint?.(error);
+    if (query.singleAttempt || !(providerError ? error.recoverable : hint)) throw error;
+    query.signal?.throwIfAborted();
+    const remaining=deadline-Date.now();
+    if (remaining<1500) throw error;
+    const truncated=providerError && error.code==="truncated";
+    const advice=truncated ? "上次回复被截断。请从头生成精简的完整结果，减少重复和可选例子，确保所有必要内容齐全。" :
+      "上次回复未通过格式核对。请严格遵循指定格式和长度要求，重新生成精简的完整结果。"+
+      ("schema" in query ? "请逐项检查字段名和数据类型。" : "")+(hint ?? "");
+    const maxOutputTokens=truncated ? Math.max(query.maxOutputTokens,Math.min(16384,query.maxOutputTokens*2)) : query.maxOutputTokens;
+    return run({...attempt,instructions:query.instructions+"\n"+advice,maxOutputTokens,timeoutMs:Math.min(query.timeoutMs,remaining)});
+  }
+}
 
 type OutputBlock = { type?: string; text?: string };
-type ModelOutput = { status?: string; stop_reason?: string; incomplete_details?: {reason?:string}; output?: { content?: OutputBlock[] }[]; content?: OutputBlock[] };
+type ModelOutput = { status?: string; stop_reason?: string; incomplete_details?: {reason?:string}; output?: { content?: OutputBlock[] }[]; content?: OutputBlock[];
+  choices?: {finish_reason?:string; message?:{content?:string|OutputBlock[];refusal?:string}}[]; output_text?:string };
 
 function failureCode(status: number): ProviderErrorCode {
   if (status === 401 || status === 403) return "authentication";
@@ -44,86 +79,183 @@ function failureCode(status: number): ProviderErrorCode {
   return status >= 500 ? "unavailable" : "request";
 }
 
+function gatewayOptions(credential:ModelCredential) {
+  const custom=credential.provider==="custom";
+  const protocol=custom ? credential.protocol : presetProtocol(credential.provider);
+  const baseUrl=custom ? gatewayBaseUrl(credential.baseUrl) : modelProviders[credential.provider].baseUrl;
+  const headers=new Headers({"Content-Type":"application/json","Accept":"application/json"});
+  if (protocol==="messages") {
+    headers.set("x-api-key",credential.apiKey);
+    headers.set("anthropic-version",custom ? "2023-06-01" : "2026-10-21");
+  } else headers.set("Authorization","Bearer "+credential.apiKey);
+  return {protocol,baseUrl,headers,custom};
+}
+
+export async function listModelIds(credential:ModelCredential,send:typeof requestGateway=requestGateway,cancel?:AbortSignal):Promise<string[]> {
+  const {baseUrl,headers}=gatewayOptions(credential);
+  const timeout=AbortSignal.timeout(12_000);
+  const signal=cancel ? AbortSignal.any([cancel,timeout]) : timeout;
+  try {
+    // Some gateways serve the catalog at the root but require /v1 for generation.
+    const catalog=credential.provider==="custom" ? credential.baseUrl : baseUrl;
+    signal.throwIfAborted();
+    let response=await send(catalog+"/models",headers,signal);
+    signal.throwIfAborted();
+    if (response.status===404 && catalog!==baseUrl) response=await send(baseUrl+"/models",headers,signal);
+    if (!response.ok) throw new ModelProviderError(credential.provider,failureCode(response.status),response.status);
+    const payload=await response.json();
+    const rows:unknown[]=Array.isArray(payload) ? payload : payload?.data ?? payload?.models;
+    if (!Array.isArray(rows)) throw new ModelProviderError(credential.provider,"invalid-output");
+    const ids=new Set<string>();
+    for (const row of rows) {
+      const value=typeof row==="object" && row && "id" in row ? row.id : row;
+      if (isModelId(value) && !value.includes(credential.apiKey)) ids.add(value);
+      if (ids.size>=2000) break;
+    }
+    return [...ids];
+  } catch (error) {
+    cancel?.throwIfAborted();
+    if (error instanceof ModelProviderError) throw error;
+    throw new ModelProviderError(credential.provider,signal.aborted ? "timeout" : "unavailable");
+  }
+}
+
 async function callModel(credential:ModelCredential,request:TextModelRequest|ModelRequest,fetcher:typeof fetch):Promise<string> {
   const { provider, model, apiKey } = credential;
+  request.signal?.throwIfAborted();
   const { instructions, input, maxOutputTokens, timeoutMs, pngDataUrl, imageDetail = "low" } = request;
   const format = "schema" in request ? request : null;
   const pngPrefix = "data:image/png;base64,";
   if (!isModelProvider(provider)) throw new TypeError("Unknown model provider");
   if (!isModelId(model) || typeof apiKey !== "string" || !/^[!-~]{8,1024}$/.test(apiKey) ||
     (pngDataUrl !== undefined && !pngDataUrl.startsWith(pngPrefix))) throw new ModelProviderError(provider, "request");
-  const { baseUrl } = modelProviders[provider];
+  const {custom,protocol,baseUrl,headers}=gatewayOptions(credential);
+  const endpoint = baseUrl + apiPaths[protocol];
   const payload = JSON.stringify(input);
-  const isAnthropic = provider === "anthropic";
+  const isAnthropic = protocol === "messages";
   const isOpenAI = provider === "openai";
-  const headers = new Headers({ "Content-Type": "application/json" });
-  if (isAnthropic) {
-    headers.set("x-api-key", apiKey);
-    headers.set("anthropic-version", "2026-10-21");
-  } else headers.set("Authorization", "Bearer " + apiKey);
 
-  const body = isAnthropic ? {
-    model, system: instructions, max_tokens: maxOutputTokens,
+  // Compatible gateways do not all implement native structured output. Include the
+  // schema in the instruction and keep the same validation after parsing the reply.
+  const system = custom && format ? instructions + "\n只返回符合下方 JSON Schema 的完整 JSON 对象，不要复述 Schema、添加代码围栏或额外说明。用双引号，转义字符串内的换行、引号和公式反斜杠。\n" + JSON.stringify(format.schema) : instructions;
+  const body = protocol === "chat" ? {
+    model, max_tokens:maxOutputTokens, stream:false,
+    messages:[{role:"system",content:system},{role:"user",content:pngDataUrl ? [
+      {type:"text",text:payload},{type:"image_url",image_url:{url:pngDataUrl,detail:imageDetail}},
+    ] : payload}],
+  } : isAnthropic ? {
+    model, system, max_tokens: maxOutputTokens,
     messages: [{ role: "user", content: pngDataUrl ? [
       { type: "text", text: payload },
       { type: "image", source: { type: "base64", media_type: "image/png", data: pngDataUrl.slice(pngPrefix.length) } },
     ] : payload }],
-    ...(format && {output_config:{format:{type:"json_schema",schema:format.schema}}}),
+    ...(!custom && format && {output_config:{format:{type:"json_schema",schema:format.schema}}}),
   } : {
-    model, instructions, max_output_tokens: maxOutputTokens,
-    ...(isOpenAI ? { store: false } : { reasoning: { effort: "none" } }),
-    input: pngDataUrl ? [{ role: "user", content: [
-      { type: "input_text", text: payload }, { type: "input_image", image_url: pngDataUrl, detail: imageDetail },
+    model, instructions:system, max_output_tokens: maxOutputTokens,
+    ...(isOpenAI || custom ? { store: false } : { reasoning: { effort: "none" } }),
+    input: pngDataUrl || custom ? [{ role: "user", content: [
+      { type: "input_text", text: payload }, ...(pngDataUrl ? [{ type: "input_image", image_url: pngDataUrl, detail: imageDetail }] : []),
     ] }] : payload,
-    ...(format && {text:{format:{type:"json_schema",name:format.name,schema:format.schema,...(isOpenAI && {strict:true})}}}),
+    ...(!custom && format && {text:{format:{type:"json_schema",name:format.name,schema:format.schema,...(isOpenAI && {strict:true})}}}),
   };
 
-  const signal = AbortSignal.timeout(timeoutMs);
+  const timeout=AbortSignal.timeout(timeoutMs);
+  const signal=request.signal ? AbortSignal.any([request.signal,timeout]) : timeout;
   let response: Response;
   try {
-    response = await fetcher(baseUrl + (isAnthropic ? "/messages" : "/responses"), {
-      method: "POST", headers, body: JSON.stringify(body), cache: "no-store", redirect: "error", signal,
-    });
+    const send=async(stream:boolean)=>{
+      const serialized=JSON.stringify(stream ? {...body,stream:true} : body);
+      headers.set("Accept",stream ? "text/event-stream, application/json" : "application/json");
+      if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized);
+      return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
+    };
+    response=await send(!!request.onText);
+    // Some compatible gateways reject the stream option before generation starts.
+    if(request.onText && [400,406,415,422,501].includes(response.status)){
+      await response.body?.cancel().catch(()=>{});
+      signal.throwIfAborted();
+      response=await send(false);
+    }
   } catch {
+    request.signal?.throwIfAborted();
     throw new ModelProviderError(provider, signal.aborted ? "timeout" : "unavailable");
   }
   if (!response.ok) throw new ModelProviderError(provider, failureCode(response.status), response.status);
+  if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) throw new ModelProviderError(provider,"request");
 
   try {
+    if(request.onText && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
+      return await readModelStream(response.body,protocol,request.onText,signal);
+    }
     const result = await response.json() as ModelOutput | null;
-    if (result?.stop_reason==="max_tokens" || (result?.status==="incomplete" && result.incomplete_details?.reason==="max_output_tokens")) {
+    request.signal?.throwIfAborted();
+    // Some compatible gateways report provider errors in a successful HTTP envelope.
+    if (result?.status==="failed" || (result && typeof result==="object" && "error" in result && result.error)) {
+      throw new ModelProviderError(provider,"request");
+    }
+    if (result?.choices?.[0]?.finish_reason==="length" || result?.stop_reason==="max_tokens" || (result?.status==="incomplete" && result.incomplete_details?.reason==="max_output_tokens")) {
       throw new ModelProviderError(provider,"truncated");
+    }
+    if (protocol==="chat") {
+      const choice=result?.choices?.[0];
+      const content=choice?.message?.content;
+      if (choice?.message?.refusal || (choice?.finish_reason && choice.finish_reason!=="stop") ||
+          (Array.isArray(content) && content.some(item=>item?.type==="refusal"))) {
+        throw new ModelProviderError(provider,"invalid-output",undefined,false);
+      }
+      const text=Array.isArray(content) ? content.filter(item=>item.type==="text").map(item=>item.text).join("") : content;
+      if (typeof text!=="string" || !text.trim()) throw new Error();
+      return text;
     }
     const segments = isAnthropic && result?.stop_reason === "end_turn" ? result.content
       : !isAnthropic && result?.status === "completed" && Array.isArray(result.output)
         ? result.output.flatMap(item => Array.isArray(item?.content) ? item.content : [])
         : undefined;
-    if (!Array.isArray(segments) || segments.some(block => block?.type === "refusal")) throw new Error();
+    if (segments?.some(block=>block?.type==="refusal") || result?.stop_reason==="refusal" ||
+        result?.incomplete_details?.reason==="content_filter") throw new ModelProviderError(provider,"invalid-output",undefined,false);
+    if (custom && protocol==="responses" && result?.status==="completed" && result.output_text?.trim()) return result.output_text;
+    if (!Array.isArray(segments)) throw new Error();
     const output = segments.filter(block => block?.type === (isAnthropic ? "text" : "output_text") && typeof block.text === "string")
       .map(block => block.text).join("");
     if (!output.trim()) throw new Error();
     return output;
   } catch (error) {
     if (error instanceof ModelProviderError) throw error;
+    request.signal?.throwIfAborted();
+    if(error instanceof StreamFailure && !signal.aborted){
+      if(error.reason==="truncated")throw new ModelProviderError(provider,"truncated");
+      if(error.reason==="failed")throw new ModelProviderError(provider,"request");
+      if(error.reason==="interrupted")throw new ModelProviderError(provider,"unavailable");
+      throw new ModelProviderError(provider,"invalid-output",undefined,false);
+    }
     throw new ModelProviderError(provider, signal.aborted ? "timeout" : "invalid-output");
   }
 }
 
 export function requestModelText(credential:ModelCredential,request:TextModelRequest,fetcher:typeof fetch=fetch) {
-  return callModel(credential,request,fetcher);
+  return withModelRecovery(request,query=>callModel(credential,query,fetcher));
 }
 
 export async function requestStructuredModel(credential:ModelCredential,request:ModelRequest,fetcher:typeof fetch=fetch):Promise<unknown> {
-  const output=await callModel(credential,request,fetcher);
-  try { return JSON.parse(output); }
-  catch { throw new ModelProviderError(credential.provider,"invalid-output"); }
+  return withModelRecovery(request,async query=>{
+    const output=await callModel(credential,query,fetcher);
+    try {
+      const value=parseModelJson(output);
+      if ("type" in query.schema && query.schema.type==="object" && (!value || typeof value!=="object" || Array.isArray(value))) throw new SyntaxError();
+      return value;
+    } catch (error) {
+      throw new ModelProviderError(credential.provider,error instanceof IncompleteModelJson ? "truncated" : "invalid-output");
+    }
+  });
 }
 
-export async function testModelCredential(credential: ModelCredential, fetcher: typeof fetch = fetch): Promise<void> {
-  const result = await requestStructuredModel(credential, {
+export async function testModelCredential(credential: ModelCredential, fetcher: typeof fetch = fetch, signal?:AbortSignal): Promise<void> {
+  await withModelRecovery({
     name: "connection_check",
     schema: { type: "object", additionalProperties: false, required: ["ok"], properties: { ok: { type: "boolean", enum: [true] } } },
-    instructions: "Return the JSON object {\"ok\":true}.", input: { check: "connection" }, maxOutputTokens: 600, timeoutMs: 12000,
-  }, fetcher) as { ok?: boolean } | null;
-  if (result?.ok !== true) throw new ModelProviderError(credential.provider, "invalid-output");
+    instructions: "Return only the JSON object {\"ok\":true}.", input: { check: "connection" }, maxOutputTokens: 1200, timeoutMs: 20_000,signal,
+  },async query=>{
+    const result = await requestStructuredModel(credential,query,fetcher) as {ok?:boolean} | null;
+    if (result?.ok !== true) throw new ModelProviderError(credential.provider,"invalid-output",undefined,result?.ok!==false);
+  });
 }

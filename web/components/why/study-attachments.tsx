@@ -25,6 +25,7 @@ export function useStudyAttachments(initial: ReadyStudyAttachment[] = []) {
       return;
     }
     const controller = new AbortController();
+    let imported = false;
     request.current = controller;
     setProblem(null);
     const queue = files.map(file => ({
@@ -40,7 +41,10 @@ export function useStudyAttachments(initial: ReadyStudyAttachment[] = []) {
           const { importStudyMaterial } = await import("@/lib/whyboard/import-material");
           const result = await importStudyMaterial(file, controller.signal,
             label => update(id, { ...attachment, status: "reading", label }));
-          if (!controller.signal.aborted) update(id, { ...attachment, status: "ready", ...result });
+          if (!controller.signal.aborted) {
+            update(id, { ...attachment, status: "ready", ...result });
+            imported = true;
+          }
         } catch (cause) {
           if (!controller.signal.aborted) update(id, { ...attachment, status: "failed",
             message: cause instanceof Error && cause.name !== "TypeError" ? cause.message : "文件导入未完成，请重试。" });
@@ -49,6 +53,7 @@ export function useStudyAttachments(initial: ReadyStudyAttachment[] = []) {
     } finally {
       if (request.current === controller) request.current = null;
     }
+    return imported && !controller.signal.aborted;
   }
 
   function remove(id: string) {

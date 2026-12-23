@@ -13,7 +13,7 @@ interface RecallProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   onEdit: () => void;
-  onRead: () => void;
+  onRead?: () => void;
 }
 
 function ReviewedText({ result, selected, onSelect }: {result: Assessment; selected: number; onSelect: (n: number) => void}) {
@@ -41,7 +41,7 @@ function ReviewedText({ result, selected, onSelect }: {result: Assessment; selec
     return <div key={start} className="cx-quoted-source">{pieces}{result.text.slice(cursor,end)}</div>;
   })}</div>;
 }
-function FeedbackSheet({result,onEdit,onRead}:{result: Assessment;onEdit: () => void;onRead: () => void}) {
+function FeedbackSheet({result,onEdit,onRead}:{result: Assessment;onEdit: () => void;onRead?: () => void}) {
   const [selected,setSelected] = useState(-1);
   const sheet = useRef<HTMLDivElement>(null);
   function locate(index: number, anchor: "mark" | "note") {
@@ -63,7 +63,7 @@ function FeedbackSheet({result,onEdit,onRead}:{result: Assessment;onEdit: () => 
         <MarkdownView source={note.comment}/>
       </li>)}</ol>}
       {result.missing.length > 0 && <div className="cx-missing"><h3>可以补上的要点</h3><ul>{result.missing.map((item,i)=><li key={i}><MarkdownView source={item}/></li>)}</ul></div>}
-      <button type="button" className="cx-quiet" onClick={onRead}><ArrowLeft size={15} aria-hidden="true"/>回看介绍</button>
+      {onRead && <button type="button" className="cx-quiet" onClick={onRead}><ArrowLeft size={15} aria-hidden="true"/>回看介绍</button>}
     </aside>
   </div>;
 }

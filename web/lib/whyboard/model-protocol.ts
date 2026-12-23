@@ -3,7 +3,9 @@ import { normalizeMarkdownMath } from "../markdown-math";
 import type { AtlasCandidate } from "../knowledge-atlas/placement";
 import { standardSubject, subjectChoices } from "../knowledge-atlas/topics";
 import { prerequisiteMistakeSchema, readPrerequisiteMistakes } from "./prerequisite-mistakes";
-import type { ConceptAnnotation, GradeReply, StartReply, Step, StudyMode } from "./types";
+import type { ConceptAnnotation, GradeReply, StartReply, Step, StudyMode, RecognizeReply, RecognizeRequest } from "./types";
+import { conclusionLimit, locateFindings, quoteLimit } from "./free-proof";
+import { studyEvidence } from "./attachments";
 import { BoardError, hasOnly, isRecord, readable } from "./validation";
 
 const string = {type:"string"};
@@ -12,15 +14,36 @@ const array = (items:object) => ({type:"array",items});
 const select = (...values:string[]) => ({type:"string",enum:values});
 const pair = object({title:string,body:string});
 const draftSchema = object({title:string,hint:string,result:string,conclusion:string});
-export const startSchema = object({kind:select("derivation","concept"),message:string,title:string,subject:select(...subjectChoices),steps:array(draftSchema),answer:string,prerequisites:array(pair),sections:array(pair),suggestions:array(string),links:array(string)});
+export const startSchema = object({kind:select("derivation","concept"),title:string,message:string,subject:select(...subjectChoices),answer:string,sections:array(pair),prerequisites:array(pair),suggestions:array(string),links:array(string)});
+export const findingsSchema=object({conclusions:array(string),complete:{type:"boolean"}});
+export const reviewProofSchema=object({...findingsSchema.properties,feedback:string,hasMistake:{type:"boolean"},prerequisiteMistakes:prerequisiteMistakeSchema});
+const exerciseSchema = object({prompt:string, choices:array(string), correct:select("A","B","C"), hint:string, explanation:string});
+export const guideSchema = object({
+  entry:select("intro","read","try"), lead:string,
+  checks:array(object({focus:string, main:exerciseSchema, retry:exerciseSchema})),
+  practice:exerciseSchema,
+});
+export const guidedStartSchema = object({...startSchema.properties, guide:guideSchema});
+export const nodesSchema = object({nodes:array(object({
+  title:string,lead:string,prompt:string,choices:array(object({label:string,reason:string})),correct:select("A","B","C"),
+}))});
+export const responseSchema = object({passed:{type:"boolean"},feedback:string,prerequisiteMistakes:prerequisiteMistakeSchema});
 export const checkSchema = object({decision:select("retry","match","branch"),message:string,targetStepId:string,branchSteps:array(draftSchema),prerequisiteMistakes:prerequisiteMistakeSchema});
 export const askSchema = object({message:string});
 // The provider selects a verbatim excerpt by occurrence. JavaScript calculates reliable UTF-16 offsets.
 const correction = object({quote:string,occurrence:{type:"integer"},comment:string});
 export const gradeSchema = object({passed:{type:"boolean"},summary:string,annotations:array(correction),missing:array(string),prerequisiteMistakes:prerequisiteMistakeSchema});
 
+export class InvalidModelOutput extends BoardError {
+  constructor(readonly detail:string) {
+    super(502,detail+"。当前内容已保留，可以重新提交。");
+  }
+}
+export function modelOutputHint(error:unknown) {
+  return error instanceof InvalidModelOutput ? error.detail : undefined;
+}
 export function invalidOutput(detail="模型回复没有通过内容核对"): never {
-  throw new BoardError(502,detail+"。当前内容已保留，可以重新提交。");
+  throw new InvalidModelOutput(detail);
 }
 export function outputText(value:unknown,max:number,label?:string):string {
   if (!readable(value,max) || /!\[|<\s*\/?\s*(?:img|iframe|script|object|svg|video|audio)\b/i.test(value)) {
@@ -53,6 +76,10 @@ function stepConclusion(value:unknown,label:string) {
   const text=outputText(value,320,label);
   const invalid=()=>invalidOutput(`模型返回的${label}没有写成简短公式`);
   if (/首先|然后|代入|令其|两边同|化简得到|由此可知/.test(text)) return invalid();
+  // A bare algebraic equality needs only its Markdown delimiters.
+  const sides=text.split("=");
+  if (sides.length===2 && !/[A-Za-z]{4}/.test(text) &&
+      sides.every(side=>/^[A-Za-z0-9_+*/^(). -]+$/.test(side) && /[A-Za-z0-9]/.test(side))) return "$"+text+"$";
   const parts:string[]=[];
   let end=0;
   for (const match of text.matchAll(formulaToken)) {
@@ -80,19 +107,48 @@ export function parseDrafts(value:unknown,min:number,max:number):Omit<Step,"id">
   if (new Set(result.map(step=>step.result)).size!==result.length) return invalidOutput("模型重复给出了同一个推导步骤");
   return result;
 }
-export function parseStart(raw:unknown,question:string,mode:StudyMode):StartReply {
-  if (!isRecord(raw) || !hasOnly(raw,Object.keys(startSchema.properties)) || !Array.isArray(raw.steps) || !Array.isArray(raw.sections) || !Array.isArray(raw.prerequisites)) return invalidOutput();
+export function parseStart(value:unknown,question:string,mode:StudyMode,withConcept=false):StartReply {
+  if (!isRecord(value) || !hasOnly(value,[...Object.keys(startSchema.properties),"steps"])) return invalidOutput();
+  // Some JSON adapters omit empty fields belonging to the other mode.
+  const raw:Record<string,unknown>={...value,prerequisites:value.prerequisites ?? [],
+    ...(value.kind==="concept" && {steps:value.steps ?? [],answer:value.answer ?? ""}),
+    ...(value.kind==="derivation" && {steps:value.steps ?? [],message:value.message ?? "",sections:value.sections ?? []})};
+  if (!Array.isArray(raw.steps) || !Array.isArray(raw.sections) || !Array.isArray(raw.prerequisites)) return invalidOutput();
   if (mode!=="auto" && raw.kind!==mode) return invalidOutput("模型返回的学习类型与所选模式不一致");
-  const common={question,title:outputText(raw.title,80),subject:standardSubject(outputText(raw.subject,60)),source:"model" as const,suggestions:list(raw.suggestions,1,4,180),links:list(raw.links,1,6,60)};
+  const overview=typeof raw.message==="string" && raw.message.trim() && raw.message.length<=460 ? outputMarkdown(raw.message,460) : undefined;
+  const common={question,...(overview && {overview}),title:outputText(raw.title,80),subject:standardSubject(outputText(raw.subject,60)),source:"model" as const,suggestions:list(raw.suggestions,1,4,180),links:list(raw.links,1,6,60)};
   if (raw.kind==="concept" && !raw.steps.length && raw.answer==="") {
     const prerequisiteNotes=fields(raw.prerequisites,0,6,600);
     return {kind:"concept",message:outputMarkdown(raw.message,2000),plan:{...common,id:`concept-model-${randomUUID()}`,prerequisites:prerequisiteNotes.map(note=>note.title),prerequisiteNotes,sections:fields(raw.sections,2,7,2200).map((section,i)=>({...section,id:`s${i+1}`}))}};
   }
   // Some providers populate fields for the other learning mode as extra context.
-  // Derivation only exposes its validated steps and final answer.
+  // Empty overview fields on previously saved derivations are still valid.
   if (raw.kind!=="derivation" || typeof raw.message!=="string") return invalidOutput("模型没有返回完整的推导计划");
-  return {kind:"derivation",plan:{...common,id:`model-${randomUUID()}`,steps:parseDrafts(raw.steps,2,8).map((step,i)=>({...step,id:`s${i+1}`})),answer:outputMarkdown(raw.answer,5000,"完整推导")}};
+  const id=`model-${randomUUID()}`;
+  // Keep old responses readable without requesting a path for any new lesson.
+  const steps=raw.steps.length ? parseDrafts(raw.steps,2,8).map((step,i)=>({...step,id:`s${i+1}`})) : [];
+  const plan={...common,id,steps,answer:outputMarkdown(raw.answer,8000,"完整推导")};
+  const prerequisiteNotes=fields(raw.prerequisites,0,6,600);
+  if (!withConcept) return {kind:"derivation",plan:prerequisiteNotes.length ? {...plan,prerequisiteNotes} : plan};
+  const sections=fields(raw.sections,2,7,2200).map((section,i)=>({...section,id:`s${i+1}`}));
+  return {kind:"derivation",plan:{...plan,concept:{...common,id,prerequisites:prerequisiteNotes.map(note=>note.title),prerequisiteNotes,sections}}};
 }
+export function parseFindings(raw:unknown,request:RecognizeRequest):RecognizeReply {
+  if (!isRecord(raw) || !Array.isArray(raw.conclusions) || raw.conclusions.length>conclusionLimit ||
+      !raw.conclusions.every(value=>readable(value,quoteLimit)) || typeof raw.complete!=="boolean") {
+    return invalidOutput("请用 conclusions 数组逐字引用演算中的关键结论，并用布尔值 complete 表示是否已完成");
+  }
+  const conclusions=locateFindings(raw.conclusions,request.text,request.materials).map(item=>item.quote);
+  // Never promote a reference answer or an invented intermediate step into the learner's work.
+  const complete=raw.complete && conclusions.length>0 && raw.conclusions.every(quote=>conclusions.includes(quote.trim()));
+  if (!request.review) return {kind:"findings",conclusions,complete};
+  if (typeof raw.hasMistake!=="boolean") return invalidOutput("请注明演算中是否有明确的错误");
+  const prerequisiteMistakes=raw.hasMistake ? readPrerequisiteMistakes(raw.prerequisiteMistakes,
+    studyEvidence(request.text,request.materials),request.prerequisites??[]) : [];
+  return {kind:"findings",conclusions,complete:complete&&!raw.hasMistake,hasMistake:raw.hasMistake,
+    feedback:outputMarkdown(raw.feedback,1400,"核对意见"),...(prerequisiteMistakes.length && {prerequisiteMistakes})};
+}
+
 function locateOccurrence(source:string,quote:string,occurrence:number) {
   let cursor=0;
   for (let i=0;i<=occurrence;i++) {

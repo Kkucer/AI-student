@@ -1,10 +1,11 @@
 import { readStudyFocus } from "../knowledge-atlas/study-focus";
 import type { AtlasCandidate } from "../knowledge-atlas/placement";
 import { attachmentCount, attachmentTextLimitForName, type StudyMaterial } from "./attachments";
-import type { BoardRequest, ChatTurn } from "./types";
+import type { BoardRequest, ChatTurn, StudyActivity } from "./types";
+import { proofLimit } from "./free-proof";
 
 export class BoardError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly code?: "lesson-expired" | "model-changed") { super(message); }
 }
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -62,9 +63,44 @@ export function parseBoardRequest(input: unknown): BoardRequest {
   const memory = typeof input.memory === "string" ? input.memory.trim() : "";
   const context = { source, ...(memory ? {memory} : {}) } as const;
   const allowed = (...keys: string[]) => hasOnly(input, ["action", "source", "memory", ...keys]);
+  if(input.action==="chapter"){
+    const {book,title,lessons}=input;
+    if(source!=="model" || !hasOnly(input,["action","source","book","title","lessons"]) ||
+      !readable(book,140) || !readable(title,140) || !Array.isArray(lessons) || !lessons.length || lessons.length>16)return invalid();
+    const seen=new Set<string>();
+    let size=0;
+    const materials=lessons.map(item=>{
+      if(!isRecord(item) || !hasOnly(item,["id","title","text"]) || !isId(item.id) || seen.has(item.id) ||
+        !readable(item.title,180) || !readable(item.text,36_000))return invalid();
+      seen.add(item.id);size+=item.text.length;
+      if(size>36_000)return invalid();
+      return {id:item.id,title:item.title,text:item.text};
+    });
+    return {action:"chapter",source,book,title,lessons:materials};
+  }
+  if (input.action==="listen") {
+    const {topic,text,previous,focus,recent}=input;
+    if(source!=="model" || !hasOnly(input,["action","source","topic","text","previous","focus","recent"]) ||
+      !readable(topic,180) || !readable(text,proofLimit) ||
+      (recent!==undefined && (!readable(recent,1200) || !text.includes(recent))) ||
+      (previous!==undefined && (!Array.isArray(previous) || previous.length>8 || !previous.every(q=>readable(q,480)))))return invalid();
+    const snapshot={topic:topic.trim(),text,previous,recent};
+    if(focus!==undefined) {
+      if(!isRecord(focus) || !hasOnly(focus,["question","quote"]) || !readable(focus.question,480) || !readable(focus.quote,420))return invalid();
+      return {action:"listen",source,...snapshot,focus:{quote:focus.quote,question:focus.question}};
+    }
+    return {action:"listen",source,...snapshot};
+  }
+  if (input.action === "resume") {
+    if (source !== "model" || !hasOnly(input,["action","source","lesson","target","model"]) ||
+        !isRecord(input.lesson) || !readable(input.target,2048) || !readable(input.model,160)) return invalid();
+    return {action:"resume",source,lesson:input.lesson,target:input.target,model:input.model};
+  }
   if (input.action === "start") {
     const mode = input.mode === undefined ? "auto" : input.mode;
-    if (!allowed("question", "mode", "materials", "materialReference", "atlasTopics", "atlasTarget", "studyFocus") || !readable(input.question, 2000) || (mode !== "auto" && mode !== "concept" && mode !== "derivation")) return invalid();
+    if (!allowed("question", "mode", "guided", "withConcept", "materials", "materialReference", "atlasTopics", "atlasTarget", "studyFocus") || !readable(input.question, 2000) || (mode !== "auto" && mode !== "concept" && mode !== "derivation")) return invalid();
+    if (input.withConcept!==undefined && (typeof input.withConcept!=="boolean" || source!=="model" || mode!=="derivation" || input.guided)) return invalid();
+    if (input.guided !== undefined && (typeof input.guided !== "boolean" || source !== "model")) return invalid();
     if ((input.materials !== undefined || input.materialReference !== undefined || input.atlasTopics !== undefined || input.atlasTarget !== undefined || input.studyFocus !== undefined) && source !== "model") return invalid();
     const materials = readMaterials(input.materials);
     if (input.materialReference !== undefined && !readable(input.materialReference, 6000)) return invalid();
@@ -73,10 +109,43 @@ export function parseBoardRequest(input: unknown): BoardRequest {
     const atlasTarget = readable(input.atlasTarget, 200) && atlasTopics?.some(topic => topic.id === input.atlasTarget) ? input.atlasTarget : undefined;
     const studyFocus = readStudyFocus(input.studyFocus);
     if ((input.atlasTarget !== undefined && !atlasTarget) || (input.studyFocus !== undefined && (!studyFocus || !atlasTarget))) return invalid();
-    return { action: "start", ...context, question: input.question.trim(), mode, materials, materialReference, atlasTopics, atlasTarget, studyFocus };
+    return { action: "start", ...context, question: input.question.trim(), mode, ...(input.guided && {guided:true}), ...(input.withConcept && {withConcept:true}), materials, materialReference, atlasTopics, atlasTarget, studyFocus };
   }
   if (!isId(input.planId)) return invalid();
   const planId = input.planId;
+  if (input.action === "prepare") {
+    if (source !== "model" || !allowed("planId","stage","atlasTopics","atlasTarget","studyFocus")) return invalid();
+    const stage = input.stage === undefined ? "all" : input.stage;
+    if (stage !== "all" && stage !== "guide" && stage !== "atlas" && stage !== "nodes" && stage!=="concept" && stage!=="derivation") return invalid();
+    const atlasTopics = readAtlasTopics(input.atlasTopics);
+    if ((stage === "atlas" || stage === "all") && !atlasTopics) return invalid();
+    if (input.atlasTopics !== undefined && !atlasTopics) return invalid();
+    const atlasTarget = readable(input.atlasTarget,200) && atlasTopics?.some(topic=>topic.id===input.atlasTarget) ? input.atlasTarget : undefined;
+    const studyFocus = readStudyFocus(input.studyFocus);
+    if ((input.atlasTarget!==undefined && !atlasTarget) || (input.studyFocus!==undefined && (!studyFocus || !atlasTarget))) return invalid();
+    return {action:"prepare",...context,planId,stage,...(atlasTopics && {atlasTopics}),atlasTarget,studyFocus};
+  }
+  if(input.action==="integrate"){
+    const {view,question,answer,quote}=input;
+    if(source!=="model" || !hasOnly(input,["action","source","view","planId","question","answer","quote"]) ||
+       (view!=="derivation" && view!=="concept") || !readable(question,2000) || !readable(answer,3000) ||
+       (quote!==undefined && !readable(quote,6000)))return invalid();
+    return {action:"integrate",source,planId,view,question,answer,quote};
+  }
+  if (input.action === "respond") {
+    if (source !== "model" || !allowed("planId","key","text","prerequisites") || !readable(input.text, 1200) ||
+        typeof input.key !== "string" || !/^(?:(?:main|retry)-[0-2]|practice)$/.test(input.key)) return invalid();
+    return { action:"respond", ...context, planId, key:input.key, text:input.text.trim(), prerequisites:readAtlasTopics(input.prerequisites) };
+  }
+  if (input.action==="recognize") {
+    if (source!=="model" || !allowed("planId","text","materials","review","style","prerequisites") ||
+        (input.style!==undefined && (input.review!==true || (input.style!=="first" && input.style!=="hint" && input.style!=="strict" && input.style!=="compare"))) ||
+        (input.review!==undefined && typeof input.review!=="boolean") || (!input.review && input.prerequisites!==undefined)) return invalid();
+    const materials=readMaterials(input.materials);
+    if (!readable(input.text,proofLimit) && !(input.text==="" && materials)) return invalid();
+    return {action:"recognize",...context,source,planId,text:input.text,materials,review:input.review===true,style:input.style,
+      prerequisites:readAtlasTopics(input.prerequisites)};
+  }
   if (input.action === "check") {
     if (!allowed("planId", "stepId", "text", "prerequisites", "materials") || !isId(input.stepId)) return invalid();
     if (input.materials !== undefined && source !== "model") return invalid();
@@ -94,13 +163,26 @@ export function parseBoardRequest(input: unknown): BoardRequest {
   if (!readable(input.question, 2000)) return invalid();
   const question = input.question.trim();
   const history = readHistory(input.history);
-  if (input.action === "ask" && allowed("planId", "stepId", "question", "draft", "history")) {
-    if ((input.stepId !== undefined && !isId(input.stepId)) || (input.draft !== undefined && input.draft !== "" && !readable(input.draft, 2000))) return invalid();
-    return { action: "ask", ...context, planId, question, ...(isId(input.stepId) && {stepId: input.stepId}), ...(typeof input.draft === "string" && input.draft && {draft: input.draft.trim()}), ...(history && {history}) };
+  let activity:StudyActivity|undefined;
+  if (input.activity!==undefined) {
+    const item=input.activity;
+    if (!isRecord(item) || !hasOnly(item,["page","focus"]) ||
+        (item.page!=="derivation" && item.page!=="concept" && item.page!=="recall" && item.page!=="quiz" && item.page!=="nodes" && item.page!=="guide") ||
+        (item.focus!==undefined && !readable(item.focus,6000))) return invalid();
+    activity={page:item.page,...(typeof item.focus==="string" && {focus:item.focus})};
   }
-  if (input.action === "conceptAsk" && allowed("planId", "question", "sectionId", "quote", "history")) {
-    if ((input.sectionId !== undefined && !isId(input.sectionId)) || (input.quote !== undefined && !readable(input.quote, 1200))) return invalid();
-    return { action: "conceptAsk", ...context, planId, question, ...(isId(input.sectionId) && {sectionId:input.sectionId}), ...(typeof input.quote === "string" && {quote:input.quote}), ...(history && {history}) };
+  if (input.materials!==undefined && (source!=="model" || !(activity?.page==="guide" || (input.action==="ask" && activity?.page==="derivation")))) return invalid();
+  const materials=readMaterials(input.materials);
+  const limit=activity?.page==="derivation" || activity?.page==="guide" ? proofLimit : activity?.page==="recall" ? 6000 : 2000;
+  if (input.draft!==undefined && input.draft!=="" && !readable(input.draft,limit)) return invalid();
+  const current={...(activity && {activity}),...(typeof input.draft==="string" && input.draft && {draft:input.draft}),...(materials && {materials})};
+  if (input.action === "ask" && allowed("planId", "stepId", "question", "draft", "history", "quote","activity","materials")) {
+    if ((input.stepId !== undefined && !isId(input.stepId)) || (input.quote !== undefined && !readable(input.quote,6000))) return invalid();
+    return { action: "ask", ...context, ...current, planId, question, ...(isId(input.stepId) && {stepId: input.stepId}), ...(typeof input.quote === "string" && {quote:input.quote}), ...(history && {history}) };
+  }
+  if (input.action === "conceptAsk" && allowed("planId", "question", "sectionId", "quote", "history","activity","draft","materials")) {
+    if ((input.sectionId !== undefined && !isId(input.sectionId)) || (input.quote !== undefined && !readable(input.quote, 6000))) return invalid();
+    return { action: "conceptAsk", ...context, ...current, planId, question, ...(isId(input.sectionId) && {sectionId:input.sectionId}), ...(typeof input.quote === "string" && {quote:input.quote}), ...(history && {history}) };
   }
   return invalid();
 }

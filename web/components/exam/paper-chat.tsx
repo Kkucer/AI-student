@@ -1,7 +1,9 @@
 "use client";
 
-import { ArrowUp, CornerDownRight, MessageCircle } from "lucide-react";
+import { StreamingText } from "@/components/why/streaming";
+import { Square, ArrowUp, CornerDownRight, MessageCircle } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { MathPreview } from "@/components/writing/math-preview";
 import { MarkdownView } from "@/components/markdown";
 import type { ExamPaper } from "@/lib/exam/paper";
 import { examError, readMarkdown, requestExamWork } from "./request";
@@ -44,53 +46,67 @@ function QuestionThread({paper,question,variant,current,onChange}:{
 }) {
   const {draft,history}=current;
   const [error,setError]=useState("");
+  const [partial,setPartial]=useState("");
+  const follow=useRef(true);
   const [busy,setBusy]=useState(false);
   const input=useRef<HTMLTextAreaElement>(null);
   const last=useRef<HTMLDivElement>(null);
   const request=useRef<AbortController|null>(null);
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
-    if (last.current) last.current.scrollTop=last.current.scrollHeight;
-  },[history,busy]);
+    if(!busy)follow.current=true;
+    if(follow.current && last.current)last.current.scrollTop=last.current.scrollHeight;
+  },[history,busy,partial]);
 
   async function ask() {
     const message=draft.trim();
     if (!message || request.current) return;
     const controller=new AbortController();
     request.current=controller;
-    setBusy(true);
+    setBusy(true);setPartial("");follow.current=true;
     setError("");
     try {
       const feedback=variant
         ? paper.repairs[question.id]?.attempts.findLast(attempt=>attempt.variant===variant)?.grade.feedback
         : paper.submission?.grades.find(grade=>grade.questionId===question.id)?.feedback;
       const result=await requestExamWork({action:"ask",questions:[question],topics:paper.topics,variant,feedback,message,
-        history:history.slice(-6)},AbortSignal.any([controller.signal,AbortSignal.timeout(78_000)]));
+        history:history.slice(-6)},AbortSignal.any([controller.signal,AbortSignal.timeout(78_000)]),draft=>{
+          if(!controller.signal.aborted)setPartial(draft.body);
+        });
       if (controller.signal.aborted) return;
       onChange({draft:"",history:[...history,{role:"user",content:message},{role:"assistant",content:readMarkdown(result.markdown)}]});
     } catch (failure) {
       if (!controller.signal.aborted) setError(examError(failure));
     } finally {
-      if (request.current===controller) {request.current=null;setBusy(false);}
+      if (request.current===controller) {request.current=null;setBusy(false);setPartial("");}
     }
   }
 
   return <>
-    {!history.length && <div className="ex-chat-suggestions">
+    {!busy && !history.length && <div className="ex-chat-suggestions">
       <p>可以这样问</p>
       {starterQuestions.map(text=><button key={text} type="button" disabled={busy} onClick={()=>{
         onChange({...current,draft:text});
         input.current?.focus({preventScroll:true});
       }}><CornerDownRight size={14} aria-hidden="true"/>{text}</button>)}
     </div>}
-    <div className="ex-chat-thread" role="log" aria-label="追问记录" ref={last}>
+    <div className="ex-chat-thread" role="log" aria-label="追问记录" ref={last} onScroll={event=>{
+      const area=event.currentTarget;
+      follow.current=area.scrollHeight-area.scrollTop-area.clientHeight<10;
+    }}>
       {history.map((turn,index)=><div className="ex-chat-turn" data-role={turn.role} key={index}>
         <span>{turn.role==="user"?"你":"AI 助教"}</span>
-        {turn.role==="assistant" ? <MarkdownView source={turn.content}/> : <p>{turn.content}</p>}
+        <MarkdownView source={turn.content}/>
       </div>)}
-      {busy && <p className="ex-chat-context" role="status">正在回答…</p>}
+      {busy && <>
+        <div className="ex-chat-turn" data-role="user"><span>你</span><MarkdownView source={draft}/></div>
+        {partial ? <div className="ex-chat-turn" data-role="assistant" aria-live="off">
+          <span>AI 助教</span><StreamingText source={partial}/>
+        </div> : <p className="ex-chat-context" role="status">正在回答…</p>}
+      </>}
     </div>
     <form className="ex-chat-form" onSubmit={event=>{event.preventDefault();void ask();}}>
+      <MathPreview value={draft}/>
       <div className="ex-chat-compose">
         <textarea ref={input} value={draft} maxLength={2000} rows={2} aria-label="关于本题的问题"
           placeholder="哪里还没想明白？" onChange={event=>onChange({...current,draft:event.target.value})} readOnly={busy}
@@ -100,9 +116,12 @@ function QuestionThread({paper,question,variant,current,onChange}:{
               void ask();
             }
           }}/>
-        <button className="rv-primary" type="submit" disabled={busy || !draft.trim()} aria-label="发送问题">
+        {busy ? <button key="stop" className="rv-primary" type="button" aria-label="停止生成" onClick={event=>{
+          event.preventDefault();request.current?.abort();
+        }}><Square size={13} fill="currentColor" aria-hidden/></button> :
+        <button key="send" className="rv-primary" type="submit" disabled={!draft.trim()} aria-label="发送问题">
           <ArrowUp size={18} aria-hidden="true"/>
-        </button>
+        </button>}
       </div>
       {error && <p className="rv-error" role="alert">{error}</p>}
     </form>

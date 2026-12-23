@@ -1,13 +1,16 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { isRevision, type Revision } from "@/lib/whyboard/lecture";
 import type { ConceptPlan } from "@/lib/whyboard/types";
+import type { Progress } from "@/lib/whyboard/progress";
+import type { FlowChange, FlowSession } from "@/lib/whyboard/flow";
 
-export type ConceptSession = { sessionId: string; plan: ConceptPlan; updated: number };
-export type Passage = { sectionId: string; quote: string };
+export type ConceptSession = { lecture?:boolean; sessionId: string; plan: ConceptPlan; updated: number; progress?: Progress; flow?: FlowSession };
+export type Passage = { sectionId: string; quote: string; at?: number };
 export type Annotation = { start: number; end: number; quote: string; comment: string };
 export type Assessment = { text: string; passed: boolean; summary: string; annotations: Annotation[]; missing: string[] };
-export type ConceptMessage = { id: string; role: "user" | "assistant"; content: string; passage?: Passage };
+export type ConceptMessage = { id: string; role: "user" | "assistant"; content: string; passage?: Passage; inline?:"formula"|"depth" };
 export type Notebook = {
   mode: "read" | "recall";
   read: boolean;
@@ -15,14 +18,16 @@ export type Notebook = {
   draftVersion: number;
   assessment: Assessment | null;
   messages: ConceptMessage[];
+  revisions:Revision[];
   question: string;
+  quizQuestion?: string;
   passage: Passage | null;
 };
 
 const sessionKey = "whyboard:concept:sessions:v1";
 const notebookKey = (id: string) => `whyboard:concept:notes:v1:${id}`;
 const emptySessions: ConceptSession[] = [];
-const blank: Notebook = { mode: "read", read: false, draft: "", draftVersion: 0, assessment: null, messages: [], question: "", passage: null };
+const blank: Notebook = { mode: "read", read: false, draft: "", draftVersion: 0, assessment: null, messages: [], revisions:[], question: "", passage: null };
 const isObject = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 const isString = (x: unknown): x is string => typeof x === "string";
 const isStrings = (x: unknown): x is string[] => Array.isArray(x) && x.every(isString);
@@ -67,7 +72,9 @@ function decodeNotebook(value: unknown): Notebook {
   return {
     mode: value.mode === "recall" ? "recall" : "read", read: value.read === true,
     draft, draftVersion: Number.isSafeInteger(value.draftVersion) ? value.draftVersion as number : 0, assessment,
+    ...(isString(value.quizQuestion) && {quizQuestion:value.quizQuestion}),
     question: isString(value.question) ? value.question : "", passage: isPassage(value.passage) ? value.passage : null,
+    revisions:Array.isArray(value.revisions) ? value.revisions.filter(isRevision) : [],
     messages: Array.isArray(value.messages) ? value.messages.filter(isMessage) : [],
   };
 }
@@ -108,11 +115,26 @@ const subscribeSessions = (notify: () => void) => subscribe(sessionKey, notify);
 export function useConceptSessions(): ConceptSession[] {
   return useSyncExternalStore(subscribeSessions, sessions, () => emptySessions);
 }
-export function createConceptSession(plan: ConceptPlan): string {
+export function createConceptSession(plan: ConceptPlan, flow?:FlowSession, lecture=false): string {
   if (!isConceptPlan(plan)) throw new Error("概念讲解不完整，请重新生成。");
   const sessionId = crypto.randomUUID();
-  store(sessionKey,[{sessionId,plan,updated:Date.now()}, ...sessions()]);
+  store(sessionKey,[{sessionId,plan,flow,lecture,updated:Date.now()}, ...sessions()]);
   return sessionId;
+}
+export function savePreparedConceptPlan(sessionId: string, plan: Pick<ConceptPlan,"id"|"guide"> & Partial<Pick<ConceptPlan,"subject"|"atlas">>) {
+  const rows = sessions();
+  const session = rows.find(row => row.sessionId === sessionId);
+  if (session && session.plan.id === plan.id) store(sessionKey,[{...session,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
+}
+export function saveConceptFlow(sessionId:string,change:FlowChange) {
+  const rows=sessions();
+  const session=rows.find(row=>row.sessionId===sessionId);
+  if (session?.flow) store(sessionKey,[{...session,flow:{...session.flow,...change},updated:Date.now()},...rows.filter(row=>row!==session)]);
+}
+export function saveConceptProgress(sessionId: string, progress: Progress) {
+  const rows = sessions();
+  const session = rows.find(row => row.sessionId === sessionId);
+  if (session) store(sessionKey,[{...session,progress,updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export const getNotebook = (id: string) => load(notebookKey(id),blank,decodeNotebook);
 export function useNotebook(id: string) {

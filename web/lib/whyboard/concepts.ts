@@ -45,6 +45,11 @@ export function resolveSelection(plan: ConceptPlan, request: ConceptAskRequest):
   const excerpt = normalized(request.quote);
   const candidates = section ? [section] : plan.sections;
   const match = candidates.find(s => [s.body,s.title].some(content=>normalized(content).includes(excerpt)));
+  if(!match && section){
+    const joined=normalized(plan.sections.slice(plan.sections.indexOf(section)).map(s=>s.body).join("\n\n"));
+    const start=joined.indexOf(excerpt);
+    if(start>=0 && start<normalized(section.body).length)return section;
+  }
   if (!match) throw new BoardError(409,"引用未出现在所选讲解段落中，请重新选择文字或使用整段原文。");
   return match;
 }

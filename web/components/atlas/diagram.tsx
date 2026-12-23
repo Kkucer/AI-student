@@ -1,7 +1,10 @@
 "use client";
 
-import { memo, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
-import { ArrowLeft, ArrowRight, Check, MoveHorizontal } from "lucide-react";
+import { InlineMath } from "@/components/inline-math";
+import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowLeft, ArrowRight, ChevronDown, Minus, Plus, Scaling } from "lucide-react";
+import { TopicCheck } from "./topic-check";
+import { labelText } from "@/lib/markdown-math";
 import { nodeSize, statusNames, type PlacedAtlas, type PlacedNode } from "@/lib/knowledge-atlas/graph";
 
 function spatialNeighbor(nodes: PlacedNode[], node: PlacedNode, key: string) {
@@ -22,10 +25,16 @@ function spatialNeighbor(nodes: PlacedNode[], node: PlacedNode, key: string) {
   return best;
 }
 
-type DiagramProps = { graph: PlacedAtlas; scrollId?:string; scrollRef?:RefObject<HTMLDivElement|null> } & (
-  | { selectedId:string; matches:Set<string>; onSelect:(id:string,showDetails?:boolean)=>void }
-  | { checkedIds:ReadonlySet<string>; onToggle:(id:string)=>void }
-);
+type DiagramProps = {
+  graph: PlacedAtlas;
+  selectedId: string;
+  active: ReadonlySet<string>;
+  matches: ReadonlySet<string>;
+  checkedIds?: ReadonlySet<string>;
+  onSelect: (id: string, showDetails?: boolean) => void;
+  onMove: (id: string) => void;
+  onClear?: () => void;
+};
 
 const AtlasWire = memo(function AtlasWire({ edge, active, arrowId }: {
   edge: PlacedAtlas["edges"][number];
@@ -39,13 +48,13 @@ const AtlasWire = memo(function AtlasWire({ edge, active, arrowId }: {
 
 export function AtlasDiagram(props:DiagramProps) {
   const {graph}=props;
-  const picker="checkedIds" in props;
-  const [cursor,setCursor]=useState("");
-  const selectedId = picker
-    ? (graph.nodes.some(node=>node.id===cursor) ? cursor : graph.nodes[0]?.id ?? "")
-    : props.selectedId;
-  const internalScroll = useRef<HTMLDivElement>(null);
-  const scroll = props.scrollRef ?? internalScroll;
+  const picker = props.checkedIds !== undefined;
+  const [manualZoom, setZoom] = useState<number | null>(null);
+  const [frameWidth, setFrameWidth] = useState(0);
+  const fit = frameWidth ? Math.max(55, Math.min(100, Math.floor(100 * frameWidth / graph.width))) : 100;
+  const zoom = manualZoom ?? fit;
+  const selectedId = graph.nodes.some(node => node.id === props.selectedId) ? props.selectedId : graph.nodes[0]?.id;
+  const scroll = useRef<HTMLDivElement>(null);
   const selectedNode=graph.nodes.find(node=>node.id===selectedId);
   const selectedX=selectedNode?.x;
   const selectedY=selectedNode?.y;
@@ -56,6 +65,7 @@ export function AtlasDiagram(props:DiagramProps) {
     const frame = scroll.current;
     if (!frame) return;
     const update = () => {
+      setFrameWidth(frame.clientWidth);
       const left = frame.scrollLeft > 2;
       const right = frame.scrollLeft + frame.clientWidth < frame.scrollWidth - 2;
       setCanPan(old => old.left === left && old.right === right ? old : { left, right });
@@ -65,7 +75,7 @@ export function AtlasDiagram(props:DiagramProps) {
     update();
     frame.addEventListener("scroll", update, { passive: true });
     return () => { resize.disconnect(); frame.removeEventListener("scroll", update); };
-  }, [graph.width,scroll]);
+  }, [graph.width, zoom]);
 
   useEffect(() => {
     // Status updates leave the viewport where the user last scrolled.
@@ -82,15 +92,14 @@ export function AtlasDiagram(props:DiagramProps) {
     if (node.top < view.top + 10) top = node.top - view.top - 16;
     if (node.bottom > view.bottom - 10) top = node.bottom - view.bottom + 16;
     if (left || top) frame.scrollBy({ left, top, behavior: "instant" });
-  }, [selectedId, selectedX, selectedY, scroll]);
+  }, [selectedId, selectedX, selectedY, zoom]);
 
   const navigate = (event: KeyboardEvent<HTMLButtonElement>, node: PlacedNode) => {
     if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
     const next = spatialNeighbor(graph.nodes, node, event.key);
     if (next) {
-      if (picker) setCursor(next.id);
-      else props.onSelect(next.id);
+      props.onMove(next.id);
       buttons.current.get(next.id)?.focus({ preventScroll: true });
     }
   };
@@ -98,31 +107,45 @@ export function AtlasDiagram(props:DiagramProps) {
     scroll.current?.scrollBy({ left: direction * 220, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }
   return <div className="ka-plot-column">
-    <div className="ka-plot-heading"><span><MoveHorizontal size={16} aria-hidden="true"/>先修顺序</span><div className="ka-edge-legend" aria-label="连线图例"><span><i/>先修关系</span><span><i className="ka-dashed"/>相关知识</span><span><i className="ka-cross-subject"/>跨学科</span></div></div>
-    <div className="ka-scroll" id={props.scrollId} ref={scroll} role="group" aria-label="知识图谱画布，方向键可在节点之间移动">
-      <div className="ka-plane" style={{ width: graph.width, height: graph.height }}>
+    <div className="ka-overview-tools">
+        <label><select aria-label="跳转到学科" value="" onChange={event => {
+          const top = Number(event.target.value) * zoom / 100;
+          scroll.current?.scrollTo({top, left:0, behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+        }}>
+          <option value="" disabled>跳转到学科</option>
+          <option value="0">图谱顶部</option>
+          {graph.bands.map(band => <option key={band.subject} value={band.top}>{band.subject}</option>)}
+        </select><ChevronDown size={13}/></label>
+        <div className="ka-zoom">
+          <button type="button" onClick={() => setZoom(null)} aria-label="适应宽度" title="适应宽度" aria-pressed={manualZoom === null}><Scaling size={15}/></button>
+          <button type="button" onClick={() => setZoom(Math.max(55,zoom-15))} disabled={zoom <= 55} aria-label="缩小全图"><Minus size={15}/></button>
+          <button type="button" onClick={() => setZoom(100)} title="还原缩放" aria-label="还原缩放">{zoom}%</button>
+          <button type="button" onClick={() => setZoom(Math.min(145,zoom+15))} disabled={zoom >= 145} aria-label="放大全图"><Plus size={15}/></button>
+        </div>
+    </div>
+    <div className="ka-scroll" id="ka-map-canvas" onClick={event => {
+      if (!(event.target as Element).closest(".ka-node")) props.onClear?.();
+    }} ref={scroll} role="group" aria-label="知识图谱画布，方向键可在节点之间移动">
+      <div className="ka-plane" data-small={zoom < 83} style={{ width: graph.width, height: graph.height, zoom: zoom / 100 }}>
         {graph.bands.map(band => <div key={band.subject} className="ka-band" style={{top:band.top,height:band.bottom-band.top}} data-subject={band.subject}>
           <h2>{band.subject}</h2>
         </div>)}
         <svg width={graph.width} height={graph.height} className="ka-lines" aria-hidden="true" focusable="false">
           <defs>{["ordinary", "selected"].map(kind => <marker id={`${arrowId}-${kind}`} key={kind} markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M 1 1 L 5.5 3.5 L 1 6" fill="none" stroke={kind === "selected" ? "var(--ka-accent)" : "var(--ka-wire)"} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></marker>)}</defs>
           {graph.edges.map(edge => <AtlasWire key={JSON.stringify([edge.from, edge.to])}
-            edge={edge} active={edge.from === selectedId || edge.to === selectedId} arrowId={arrowId}/>)}
+            edge={edge} active={props.active.has(edge.from) || props.active.has(edge.to)} arrowId={arrowId}/>)}
         </svg>
         {graph.nodes.map(node => <button type="button" key={node.id} ref={el => { if (el) buttons.current.set(node.id, el); else buttons.current.delete(node.id); }}
           className="ka-node" data-topic={node.id} data-subject={node.subject} data-status={node.status}
-          data-picker={picker} data-context={!picker && !props.matches.has(node.id)}
+          data-picker={picker} data-context={!props.matches.has(node.id)} data-cursor={node.id === selectedId}
           style={{ left: node.x, top: node.y, width: nodeSize.width, height: nodeSize.height }}
-          aria-label={node.title+"，"+node.subject+"，"+statusNames[node.status]}
-          role={picker ? "checkbox" : undefined} aria-checked={picker ? props.checkedIds.has(node.id) : undefined}
-          aria-controls={picker ? undefined : "ka-topic-details"} aria-pressed={picker ? undefined : selectedId===node.id}
-          tabIndex={selectedId === node.id ? 0 : -1} title={`${node.title} · ${statusNames[node.status]}`}
-          onClick={()=>{
-            if (picker) {setCursor(node.id);props.onToggle(node.id);}
-            else props.onSelect(node.id,true);
-          }} onKeyDown={event=>navigate(event,node)}>
-            <span className="ka-node-title">{node.title}</span><span className="ka-node-state"><i className="ka-dot" aria-hidden="true"/>{statusNames[node.status]}</span>
-            {picker && <span className="ka-tick" aria-hidden="true">{props.checkedIds.has(node.id) && <Check size={12} strokeWidth={3}/>}</span>}
+          aria-label={labelText(node.title)+"，"+node.subject+"，"+statusNames[node.status]}
+          role={picker ? "checkbox" : undefined} aria-checked={props.checkedIds?.has(node.id)}
+          aria-controls={picker ? "exam-actions" : "ka-topic-details"} aria-pressed={picker ? undefined : props.active.has(node.id)}
+          tabIndex={selectedId === node.id ? 0 : -1} title={`${labelText(node.title)} · ${statusNames[node.status]}`}
+          onClick={() => props.onSelect(node.id, true)} onKeyDown={event=>navigate(event,node)}>
+            <span className="ka-node-title"><InlineMath text={node.title} compact/></span><span className="ka-node-state"><i className="ka-dot" aria-hidden="true"/>{statusNames[node.status]}</span>
+            {props.checkedIds && <TopicCheck checked={props.checkedIds.has(node.id)}/>}
         </button>)}
       </div>
     </div>

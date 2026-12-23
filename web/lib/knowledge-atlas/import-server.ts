@@ -2,13 +2,13 @@ import "server-only";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
 import { loadTutorCredentialSession } from "../tutor-credential-server";
-import { ModelProviderError, requestStructuredModel } from "../tutor-provider-server";
+import { ModelProviderError, requestStructuredModel, withModelRecovery, type ModelRequest } from "../tutor-provider-server";
 import { subjectChoices, standardSubject } from "./topics";
 import { topicDetailLabels, readTopicDetails, topicNamingInstructions } from "./topic-details";
 import { normalizeMarkdownMath } from "../markdown-math";
 import { atlasReorganizeBatch, readAtlasEdit, type AtlasEdit } from "./reorganize";
 import type { AtlasCandidate } from "./placement";
-import { object } from "../whyboard/model-protocol";
+import { InvalidModelOutput, modelOutputHint, object } from "../whyboard/model-protocol";
 import { BoardError, hasOnly, isRecord, readAtlasTopics, readable } from "../whyboard/validation";
 import {
   atlasImportCandidateBatch, atlasImportChunkSize, atlasImportPointLimit, atlasImportRelations,
@@ -57,7 +57,7 @@ const reorganizeInstructions = dataInstructions + topicNamingInstructions +
   "reason 简述理由。每个 from 至多一次。不要把目标又当作来源。没有合适的建议就返回空数组。";
 function reorganization(raw: unknown, candidates: AtlasCandidate[]) {
   if (!isRecord(raw) || !Array.isArray(raw.edits) || raw.edits.length > candidates.length) {
-    throw new BoardError(502, "模型没有返回可用的整理建议。");
+    throw new InvalidModelOutput("模型没有返回可用的整理建议");
   }
   const edits: AtlasEdit[] = [];
   for (const item of raw.edits) {
@@ -70,7 +70,7 @@ function reorganization(raw: unknown, candidates: AtlasCandidate[]) {
     const body = normalizeMarkdownMath(edit.body, true);
     edits.push({ ...edit, ...(body.length <= 380 && { body }) });
   }
-  if (raw.edits.length && !edits.length) throw new BoardError(502, "模型的整理建议缺少有效的来源或目标。");
+  if (raw.edits.length && !edits.length) throw new InvalidModelOutput("模型的整理建议缺少有效的来源或目标");
   return { edits };
 }
 const busy = new Set<string>();
@@ -80,9 +80,9 @@ const json = (body: object, status = 200) => Response.json(body, {
 });
 function invalid() { return new BoardError(400, "资料分析请求不完整，请重新导入。"); }
 function incomplete(phase: "extract" | "compare") {
-  return new BoardError(502, phase === "extract"
-    ? "模型没有返回以概念命名且有原文依据的知识点。"
-    : "模型已提取知识点，但尚未完成与现有图谱的逐项比对。");
+  return new InvalidModelOutput(phase === "extract"
+    ? "模型没有返回以概念命名且有原文依据的知识点"
+    : "模型已提取知识点，但尚未完成与现有图谱的逐项比对");
 }
 const goodPointId = (value: unknown): value is string => typeof value === "string" && /^p[1-9][0-9]{0,2}$/.test(value);
 
@@ -179,32 +179,32 @@ export async function handleAtlasImport(request: Request, deps = defaults) {
   let phase: "extract" | "compare" = "extract";
   try {
     if (!isRecord(raw)) throw invalid();
-    let analyze;
+    let query:ModelRequest;
+    let read:(reply:unknown)=>object;
     if (raw.action === "extract" && hasOnly(raw, ["action", "text", "name"]) &&
         readable(raw.text, atlasImportChunkSize) && readable(raw.name, 160)) {
       const { text, name } = raw;
-      analyze = async (call: (options: Parameters<typeof requestStructuredModel>[1]) => Promise<unknown>) =>
-        outline(await call({ name: "whyboard_atlas_extract", schema, instructions: extractInstructions,
-          input: { text, name }, maxOutputTokens: 5000, timeoutMs: 55_000 }), text);
+      query={ name: "whyboard_atlas_extract", schema, instructions: extractInstructions,
+        input: { text, name }, maxOutputTokens: 5000, timeoutMs: 55_000 };
+      read=reply=>outline(reply,text);
     } else if (raw.action === "compare" && hasOnly(raw, ["action", "topics", "candidates"])) {
       phase = "compare";
       const topics = readAtlasTopics(raw.topics), candidates = readAtlasTopics(raw.candidates);
       if (!topics?.length || topics.length > atlasImportPointLimit || !topics.every(item => goodPointId(item.id)) ||
           !candidates?.length || candidates.length > atlasImportCandidateBatch) throw invalid();
-      analyze = async (call: (options: Parameters<typeof requestStructuredModel>[1]) => Promise<unknown>) =>
-        ({ comparisons: comparisons(await call({ name: "whyboard_atlas_import_compare", schema: comparisonSchema,
-          instructions: compareInstructions, input: {
-            topics: topics.map(({ title, subject, summary }, index) => ({ topic: index + 1, title, subject, summary })),
-            candidates: candidates.map(({ title, subject, summary }, index) => ({ candidate: index + 1, title, subject, summary })),
-          }, maxOutputTokens: 4200, timeoutMs: 45_000 }),
-          candidates.map(item => item.id), topics.map(item => item.id)) });
+      query={ name: "whyboard_atlas_import_compare", schema: comparisonSchema,
+        instructions: compareInstructions, input: {
+          topics: topics.map(({ title, subject, summary }, index) => ({ topic: index + 1, title, subject, summary })),
+          candidates: candidates.map(({ title, subject, summary }, index) => ({ candidate: index + 1, title, subject, summary })),
+        }, maxOutputTokens: 4200, timeoutMs: 45_000 };
+      read=reply=>({ comparisons: comparisons(reply,candidates.map(item => item.id), topics.map(item => item.id)) });
     } else if (raw.action === "reorganize" && hasOnly(raw, ["action", "candidates"])) {
       const candidates = readAtlasTopics(raw.candidates);
       if (!candidates?.length || candidates.length > 2 * atlasReorganizeBatch) throw invalid();
-      analyze = async (call: (options: Parameters<typeof requestStructuredModel>[1]) => Promise<unknown>) =>
-        reorganization(await call({ name: "whyboard_atlas_reorganize", schema: reorganizationSchema, instructions: reorganizeInstructions,
-          input: { candidates: candidates.map(({ title, subject, summary }, index) => ({ number: index + 1, title, subject, summary })) },
-          maxOutputTokens: 5400, timeoutMs: 55_000 }), candidates);
+      query={ name: "whyboard_atlas_reorganize", schema: reorganizationSchema, instructions: reorganizeInstructions,
+        input: { candidates: candidates.map(({ title, subject, summary }, index) => ({ number: index + 1, title, subject, summary })) },
+        maxOutputTokens: 5400, timeoutMs: 55_000 };
+      read=reply=>reorganization(reply,candidates);
     } else throw invalid();
 
     const session = await deps.load(request);
@@ -213,14 +213,14 @@ export async function handleAtlasImport(request: Request, deps = defaults) {
     if (busy.has(owner) || busy.size >= 8) return json({ message: "另有资料正在分析，请稍后重试。" }, 429);
     busy.add(owner);
     try {
-      const result = await analyze(async options => {
+      const result = await withModelRecovery({...query,signal:request.signal},async options => {
+        const reply = await deps.invoke(credential,options);
         request.signal.throwIfAborted();
-        const reply = await deps.invoke(credential, options, (url, init) =>
-          fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([request.signal, init.signal]) : request.signal }));
-        request.signal.throwIfAborted();
-        if (JSON.stringify(reply)?.includes(JSON.stringify(credential.apiKey).slice(1, -1))) throw incomplete(phase);
-        return reply;
-      });
+        if (JSON.stringify(reply)?.includes(JSON.stringify(credential.apiKey).slice(1, -1))) {
+          throw new BoardError(502,"模型回复暂时无法使用，请重试。");
+        }
+        return read(reply);
+      },query.timeoutMs,modelOutputHint);
       return json(result);
     } finally { busy.delete(owner); }
   } catch (error) {

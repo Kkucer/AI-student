@@ -1,6 +1,10 @@
-export type ModelProvider = "openai" | "deepseek" | "anthropic";
-
-export type ModelCredential = { provider: ModelProvider; model: string; apiKey: string };
+export type Preset = "openai" | "deepseek" | "anthropic";
+export type ModelProvider = Preset | "custom";
+export const apiPaths = { chat: "/chat/completions", responses: "/responses", messages: "/messages" } as const;
+export type ApiProtocol = keyof typeof apiPaths;
+export type CustomTarget = {providerName:string; baseUrl:string; protocol:ApiProtocol};
+export type ModelConfig = {model:string} & ({provider:Preset} | ({provider:"custom"} & CustomTarget));
+export type ModelCredential = ModelConfig & { apiKey: string };
 
 type ProviderInfo = {
   label: string;
@@ -9,7 +13,7 @@ type ProviderInfo = {
   models: readonly { id: string; label: string; vision: boolean }[];
 };
 
-export const modelProviders: Record<ModelProvider, ProviderInfo> = {
+export const modelProviders: Record<Preset, ProviderInfo> = {
   openai: {
     label: "OpenAI", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-6-luna",
     models: [
@@ -38,14 +42,53 @@ export const modelProviders: Record<ModelProvider, ProviderInfo> = {
 };
 
 export function isModelProvider(value: unknown): value is ModelProvider {
-  return typeof value === "string" && Object.hasOwn(modelProviders, value);
+  return value === "custom" || (typeof value === "string" && Object.hasOwn(modelProviders, value));
 }
 
 export function isModelId(value: unknown): value is string {
-  return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$/.test(value);
+  return typeof value === "string" && /^[\p{L}\p{N}_][\p{L}\p{N}._:@/+~-]{0,159}$/u.test(value);
+}
+
+export function presetProtocol(provider: Preset): ApiProtocol {
+  return provider === "anthropic" ? "messages" : "responses";
+}
+export function apiProtocolFromUrl(text: string) {
+  const path = text.trim().replace(/\/+$/, "");
+  return (Object.keys(apiPaths) as ApiProtocol[]).find(key => path.endsWith(apiPaths[key]));
+}
+export function isLoopbackHost(host: string) {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
+
+/** Keep the stored credential identity stable. Only the wire URL needs this prefix. */
+export function gatewayBaseUrl(baseUrl:string) {
+  return baseUrl==="https://api.lmuai.ai" ? baseUrl+"/v1" : baseUrl;
+}
+
+/** Accept a base URL or a complete endpoint, and append the protocol path exactly once. */
+export function readTarget(value: Partial<Record<keyof CustomTarget, unknown>>, local: boolean): CustomTarget | undefined {
+  const {providerName,baseUrl,protocol} = value;
+  if (typeof providerName !== "string" || !providerName.trim() || providerName.length > 64 || /\p{Cc}/u.test(providerName) ||
+      typeof baseUrl !== "string" || baseUrl.length > 1024 || !/^https?:\/\//i.test(baseUrl) || /[\s\\?#]/u.test(baseUrl) ||
+      (protocol !== "chat" && protocol !== "responses" && protocol !== "messages")) return;
+  try {
+    const url = new URL(baseUrl);
+    if (url.username || url.password || url.href.length>1024) return;
+    if (isLoopbackHost(url.hostname) ? !local : url.protocol !== "https:") return;
+    const suffix = apiProtocolFromUrl(url.pathname);
+    if (suffix && suffix !== protocol) return;
+    const path = url.pathname.replace(/\/+$/, "");
+    const root = suffix ? path.slice(0,-apiPaths[suffix].length) : path;
+    return {providerName:providerName.trim(), baseUrl:url.origin + root.replace(/\/+$/, ""), protocol};
+  } catch { return; }
+}
+
+export function targetIdentity(config: ModelConfig) {
+  return config.provider === "custom" ? JSON.stringify([config.providerName,config.baseUrl,config.protocol]) : config.provider;
 }
 
 export function supportsModelImages(provider: ModelProvider, model: string) {
+  if (provider === "custom") return true;
   const knownModel = modelProviders[provider].models.find(candidate => candidate.id === model);
   if (knownModel) return knownModel.vision;
   if (provider === "deepseek") return model === "deepseek-v4-flash" || model === "deepseek-v4-flash-vision-exp";

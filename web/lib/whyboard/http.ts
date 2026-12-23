@@ -2,9 +2,13 @@ import "server-only";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
 import { loadTutorCredentialSession } from "../tutor-credential-server";
-import { ModelProviderError, requestStructuredModel } from "../tutor-provider-server";
+import { requestStructuredModel } from "../tutor-provider-server";
+import { targetIdentity } from "../tutor-provider";
 import { askLocal, checkLocal } from "./local";
 import { askLocalConcept, gradeLocal } from "./concepts";
+import { previewCollector } from "./preview-server";
+import { streamType, type OnPreview } from "./stream";
+import { failure, streamResponse } from "./stream-server";
 import { ModelBoard } from "./model";
 import { BoardError, parseBoardRequest } from "./validation";
 
@@ -29,6 +33,8 @@ export async function handleBoardPost(request: Request, dependencies = services)
   try {
     const turn = parseBoardRequest(input);
     if (turn.source !== "model") {
+      if (turn.action === "prepare") return json({message:"请在设置中连接模型，再准备本次学习。"}, 409);
+      if (turn.action === "respond") return json({message:"请连接模型后再核对文字回答。"}, 409);
       if (turn.action === "start") return json({message:"请在设置中连接模型，再开始学习。"}, 409);
       if (turn.action === "check") return json(checkLocal(turn));
       if (turn.action === "conceptAsk") return json(askLocalConcept(turn));
@@ -37,23 +43,31 @@ export async function handleBoardPost(request: Request, dependencies = services)
     }
     if (!sameOrigin) return json({ message: "请在当前学习页内使用模型。" }, 403);
     const session = await dependencies.loadSession(request);
-    if (!session) return json({ message: "请先在设置中连接模型，再开始学习。" }, 409);
+    if (!session) return json({ code:"connection-required", message: "请先在设置中连接模型，再继续学习。" }, 409);
     const { owner, credential } = session;
-    const result = await dependencies.board.run(turn, { owner, provider: credential.provider, model: credential.model }, async call => {
-      const raw = await dependencies.invoke(credential, call);
-      // The key is transport-only. Discard a provider response that ever echoes it.
-      const encodedKey = JSON.stringify(credential.apiKey).slice(1, -1);
-      if (JSON.stringify(raw)?.includes(encodedKey)) throw new BoardError(502, "模型返回了无法显示的内容，请重新提交。");
-      return raw;
-    }, request.signal);
-    return json(result);
-  } catch (error) {
-    if (error instanceof BoardError) return json({ message: error.message }, error.status);
-    // ModelProviderError exposes the transport's fixed, translated error, never the upstream body.
-    if (error instanceof ModelProviderError) {
-      const status = error.code === "rate-limit" ? 429 : error.code === "timeout" ? 504 : 502;
-      return json({ message: error.message }, status);
+    const execute=(signal:AbortSignal,preview?:OnPreview)=>{
+      let started=false;
+      const secrets=[credential.apiKey];
+      if(turn.memory && turn.memory.length>=20)secrets.push(turn.memory);
+      return dependencies.board.run(turn,{owner,provider:targetIdentity(credential),model:credential.model},async call=>{
+        let onText;
+        if(preview && ["whyboard_start","whyboard_ask","whyboard_concept_ask"].includes(call.name)){
+          // A format retry is a new document. Never concatenate it with the old draft.
+          if(started)preview({title:"",body:""});
+          onText=previewCollector(call.name==="whyboard_start",secrets,value=>{started=true;preview(value);});
+        }
+        const raw=await dependencies.invoke(credential,onText ? {...call,onText} : call);
+        const encodedKey=JSON.stringify(credential.apiKey).slice(1,-1);
+        if(JSON.stringify(raw)?.includes(encodedKey))throw new BoardError(502,"模型返回了无法显示的内容，请重新提交。");
+        return raw;
+      },signal);
+    };
+    if(["start","ask","conceptAsk"].includes(turn.action) && request.headers.get("accept")?.includes(streamType)){
+      return streamResponse(request,execute);
     }
-    return json({ message: "暂时无法完成模型请求，请检查设置或稍后重试。" }, 503);
+    return json(await execute(request.signal));
+  } catch(error){
+    const {message,code,status}=failure(error);
+    return json({message,code},status);
   }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { InlineMath } from "@/components/inline-math";
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { MarkdownView } from "@/components/markdown";
@@ -27,8 +28,8 @@ export function TopicMemoryPanel({ topic }: { topic: TopicMemory }) {
         return <li key={JSON.stringify([item.topicId,item.id])}>
           <div className="wb-activity-label"><strong>{kindLabel[item.kind]}</strong>
             <time dateTime={new Date(item.at).toISOString()}>{eventDate.format(item.at)}</time></div>
-          {item.studyFocus && <p>{item.studyFocus.label}</p>}
-          {step && <p>{step}</p>}
+          {item.studyFocus && <p><InlineMath text={item.studyFocus.label}/></p>}
+          {step && <p><InlineMath text={step}/></p>}
           {item.detail && <MarkdownView source={item.detail}/>}
         </li>;
       })}</ol>}

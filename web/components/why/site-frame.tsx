@@ -6,7 +6,6 @@ import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { Masthead } from "./masthead";
 import { sectionIndex, sectionTravel } from "./sections";
-import { useSectionSwipe } from "./section-swipe";
 
 gsap.registerPlugin(useGSAP);
 const reducedMedia = "(prefers-reduced-motion: reduce)";
@@ -77,8 +76,6 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
   const [motionOverride, setMotionOverride] = useState<boolean | null>(null);
   const playing = motionOverride ?? !reduced;
   const canPair = useSyncExternalStore(staticCapability, hasSnapshotLifecycle, serverCapability);
-  useSectionSwipe();
-
   useLayoutEffect(() => {
     const main = content.current!;
     const clipAtHeader = () => {

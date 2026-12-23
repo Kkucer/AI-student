@@ -7,7 +7,7 @@
   --md-edge: var(--scene-edge, #68858c);
   min-width: 0;
   color: var(--md-text);
-  color-scheme: dark;
+  color-scheme: inherit;
 }
 .wb-md-editor .wb-md-modes {
   display: inline-flex;
@@ -39,7 +39,7 @@
 }
 .wb-md-editor .wb-md-modes button:not(:disabled):hover { color: var(--md-text); }
 .wb-md-editor .wb-md-modes button:disabled { cursor: default; opacity: .75; }
-.wb-md-editor :is(button, textarea):focus-visible { outline: 2px solid var(--md-accent); outline-offset: 3px; }
+.wb-md-editor :is(button, textarea):focus-visible { outline: 2px solid var(--scene-focus); outline-offset: 3px; }
 .wb-md-editor .wb-md-document { min-height: 130px; padding: 13px 0 6px; font-size: 16px; line-height: 1.8; }
 .wb-md-editor :is(.wb-md-current, .wb-md-rest, .wb-md-compiled) { position: relative; min-width: 0; }
 .wb-md-editor .wb-md-rest { min-height: 40px; padding: 6px 8px; margin-inline: -1px; border-radius: 9px; }
@@ -66,7 +66,7 @@
 }
 .wb-md-editor[data-mode="source"] .wb-md-current textarea { min-height: 138px; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; }
 .wb-md-editor .wb-md-current textarea:focus { border-color: var(--md-accent); }
-.wb-md-editor .wb-md-current textarea:focus-visible { outline: 1px solid var(--md-accent); outline-offset: 0; }
+.wb-md-editor .wb-md-current textarea:focus-visible { outline: 1px solid var(--scene-focus); outline-offset: 0; }
 .wb-md-editor .wb-md-current textarea::placeholder, .wb-md-editor .wb-md-placeholder { color: var(--md-muted); opacity: 1; }
 .wb-md-editor .wb-md-compiled { padding: 6px 12px; margin: 7px 2px 0; border-inline-start: 2px solid var(--md-edge); }
 .wb-md-editor .markdown-view { max-width: 100%; overflow-wrap: anywhere; }
@@ -84,3 +84,20 @@
   -webkit-backdrop-filter: var(--scene-panel-blur);
   backdrop-filter: var(--scene-panel-blur);
 }
+
+.wb-md-editor .wb-md-compiled .katex { cursor:text; }
+.wb-math-preview {
+  min-width:0; max-height:min(19dvh,155px); overflow:auto;
+  font-size:15px; padding:9px 12px; color:var(--ink);
+  background:var(--scene-subtle); border-radius:10px; margin-block:5px 10px;
+  line-height:1.6; text-align:start; overflow-wrap:anywhere;
+}
+.wb-math-preview .markdown-view > * {margin-block:0;}
+.wb-math-preview .markdown-view .katex-display {margin:.25em 0; overflow:auto hidden;}
+.wb-md-editor .wb-md-current textarea:focus {border-color:var(--scene-focus);}
+.wb-md-editor .katex-error,.wb-math-preview .katex-error {color:light-dark(#97532c,#ffc3ad) !important;}
+
+
+.wb-md-editor .wb-md-equation-mode {display:flex;align-items:center;justify-content:space-between;color:var(--md-muted);font-size:13px;}
+.wb-md-editor .wb-md-equation-mode button {background:none;border:0;min-height:34px;color:var(--md-accent);padding-inline:5px;font-size:13px;}
+.wb-md-editor .wb-md-current[data-equation=true] textarea {font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;}

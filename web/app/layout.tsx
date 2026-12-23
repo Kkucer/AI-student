@@ -4,8 +4,9 @@ import { FormulaField } from "@/components/why/formula-field";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import "@/components/why/home.css";
+import "@/components/discussion.css";
 
-const description = "在 Whyboard 推导公式、理解概念，通过复述和提问复习学过的知识。";
+const description = "在 Whyboard 提出问题，看懂讲解，试试关键一步，再按需练习和复习。";
 export const metadata: Metadata = {
   title: { default: "Whyboard · 数理学习工作台", template: "%s · Whyboard" },
   description,
@@ -16,7 +17,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#10232c", width: "device-width", initialScale: 1 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="zh-CN" data-type="software" data-motion="" data-radius="soft">
+  return <html lang="zh-CN" data-type="software" data-motion="" data-radius="soft" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{__html: `try{if(localStorage.getItem('whyboard:theme')==='light')document.documentElement.dataset.theme='light'}catch{}`}}/></head>
     <body><SiteFrame field={<FormulaField/>}>{children}</SiteFrame></body>
   </html>;
 }

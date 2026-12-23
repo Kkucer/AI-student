@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { atlasReorganizationsKey, compatibleAtlasEdits, readAtlasReorganizations, type AtlasEdit } from "../knowledge-atlas/reorganize";
 import { buildAtlas } from "../knowledge-atlas/graph";
+import { atlasAdjustments } from "../knowledge-atlas/adjustment-store";
 import type { AtlasCandidate } from "../knowledge-atlas/placement";
 import { getTopic, type AtlasNode } from "../knowledge-atlas/topics";
 import { readPrerequisiteMistakes } from "../whyboard/prerequisite-mistakes";
@@ -154,14 +155,14 @@ function atlasCandidate(node: AtlasNode): AtlasCandidate {
 
 export function atlasContext(): AtlasCandidate[] {
   invalidated=true;
-  return buildAtlas(snapshot()).nodes.map(atlasCandidate);
+  return buildAtlas(snapshot(), atlasAdjustments()).nodes.map(atlasCandidate).filter(node=>!node.id.startsWith("pending-"));
 }
 
 function prerequisiteNodes(topicId:string): AtlasNode[] {
   invalidated=true;
   const rows=snapshot();
   const current=canonicalTopicId(topicId);
-  const nodes=new Map(buildAtlas(rows).nodes.map(node=>[node.id,node]));
+  const nodes=new Map(buildAtlas(rows, atlasAdjustments()).nodes.map(node=>[node.id,node]));
   const queue=[...(nodes.get(current)?.parentIds ?? [])];
   const seen=new Set([current]);
   const prerequisites:AtlasNode[]=[];

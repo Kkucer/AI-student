@@ -14,7 +14,15 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test:learning": "node --test scripts/learning-replay.mjs",
     "test:whyboard": "node --test scripts/*.test.mjs",
-    "test:whyboard:browser": "node scripts/whyboard-browser.mjs"
+    "test:whyboard:browser": "node scripts/whyboard-browser.mjs",
+    "test:atlas:browser": "node scripts/atlas-browser.mjs",
+    "test:streaming:gateway":"node scripts/streaming-gateway.mjs",
+    "test:streaming:browser": "node scripts/streaming-browser.mjs",
+    "test:lecture:browser": "node scripts/lecture-browser.mjs",
+    "test:guide:browser": "node scripts/guide-browser.mjs",
+    "test:flow:browser": "node scripts/flow-browser.mjs",
+    "test:proof:browser": "node scripts/free-proof-browser.mjs",
+    "test:settings:browser": "node scripts/settings-browser.mjs"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

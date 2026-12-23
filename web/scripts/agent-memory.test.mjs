@@ -97,6 +97,14 @@ test("模拟卷接口核对来源和范围，将全部所选主题发给模型�
   assert.equal(response.headers.get("cache-control"),"private, no-store");
   assert.deepEqual(await response.json(),{markdown:normalized});
   assert.equal(calls,1);
+  const repaired=[];
+  const recovered=await handleExamPaper(makeRequest({topics:scope}),{...deps,invoke:async(_auth,query)=>{
+    repaired.push(query);
+    return repaired.length===1 ? "这里没有试卷标题和题号。" : output;
+  }});
+  assert.deepEqual(await recovered.json(),{markdown:normalized});
+  assert.equal(repaired.length,2);
+  assert.match(repaired[1].instructions,/标题和题号/);
   const truncated=await handleExamPaper(makeRequest({topics:scope}),{...deps,invoke:(credential,query)=>
     requestModelText(credential,query,async()=>Response.json({status:"incomplete",incomplete_details:{reason:"max_output_tokens"}}))});
   assert.equal(truncated.status,502);
@@ -311,6 +319,25 @@ test("在线结合具体错处出题，核对真实答案，拒绝串会话与�
   next={prompt:0,focus:"x",reference:"xx"};assert.equal((await post(ask,deps)).status,502);
 });
 
+test("复习出题和判题可分别恢复一次，保留同一份作答和参考答案",async()=>{
+  const calls=[];
+  const responses=[{prompt:"缺字段"}, {prompt:"叉积交换两个因子会如何？",focus:"叉积次序",reference:"结果取相反数。"},
+    {passed:"true",feedback:"格式错误"}, {passed:true,feedback:"方向和大小均正确。",quality:"strong"}];
+  const deps={board:new ReviewBoard(),load:async()=>({owner:"review-recover",credential:{provider:"openai",model:"test",apiKey:"sk-test-review"}}),
+    invoke:async(_auth,query)=>{calls.push(query);return responses.shift();}};
+  const question=await (await post({...topicInput,source:"model"},deps)).json();
+  assert.equal(question.prompt,"叉积交换两个因子会如何？");
+  assert.equal(question.reference,undefined);
+  const answer="次序交换，结果反向，大小相同。";
+  const result=await (await post({action:"answer",source:"model",topicId:topicInput.topicId,key:question.key,answer},deps)).json();
+  assert.equal(result.passed,true);
+  assert.equal(result.reference,"结果取相反数。");
+  assert.deepEqual(calls.map(call=>call.name),["whyboard_review_question","whyboard_review_question","whyboard_review_answer","whyboard_review_answer"]);
+  assert.deepEqual(calls[2].input,calls[3].input);
+  assert.equal(calls[3].input.answer,answer);
+  assert.ok(calls.every(call=>call.singleAttempt && call.signal instanceof AbortSignal));
+});
+
 test("错题订正只解除同一试题的错因，保留其他试题和学习错因",()=>{
   const first=make("exam-q1","exam-mistake",start,{sessionId:"paper",stepId:"q1",evidence:"先叉后点"});
   const second=make("exam-q2","exam-mistake",start+1,{sessionId:"paper",stepId:"q2",evidence:"符号丢失"});
@@ -324,6 +351,28 @@ test("错题订正只解除同一试题的错因，保留其他试题和学习�
   const stillWeak=foldMemory([first,second,correction,outside,corrected],start+5)[0];
   assert.equal(stillWeak.status,"weak");
   assert.equal(focusEvent(stillWeak)?.id,outside.id);
+});
+
+test("第七题漏批时仅重试最后一批，前六题不重复请求",async()=>{
+  const {handleExamWork}=require("../lib/exam/work-server.ts");
+  const questions=Array.from({length:7},(_,i)=>({id:"q"+(i+1),label:"第 "+(i+1)+" 题",text:"求导。"}));
+  const topics=[{id:"derivative",title:"求导",subject:"数学",summary:""}];
+  const calls=[];
+  const request=new Request(origin+"/api/exam-work",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"grade",answer:"第一题答案为 0。",questions,topics})});
+  const reply=await handleExamWork(request,{
+    load:async()=>({owner:"exam-batches",credential:{apiKey:"test-exam-token",model:"mock",provider:"openai"}}),
+    grade:async(_auth,query)=>{
+      const ids=query.input.questions.map(question=>question.id);
+      calls.push(ids);
+      assert.equal(query.signal,request.signal);
+      assert.ok(query.singleAttempt);
+      return {grades:calls.length===2 ? [] : ids.map(questionId=>({questionId,feedback:"已核对。",verdict:"correct",issues:[]}))};
+    },
+  });
+  assert.equal(reply.status,200);
+  assert.deepEqual(calls,[["q1","q2","q3","q4","q5","q6"],["q7"],["q7"]]);
+  assert.deepEqual((await reply.json()).grades.map(row=>row.questionId),questions.map(q=>q.id));
 });
 
 test("整卷批改拒绝漏题并只记录考试范围内有原句的错因",async()=>{
@@ -369,4 +418,30 @@ test("整卷批改拒绝漏题并只记录考试范围内有原句的错因",asy
   });
   assert.equal(deepseek.status,200);
   assert.deepEqual(await deepseek.json(),{grades});
+});
+
+test("迁移练习只改变一个关键条件，避免重复出题并在批改中保留对应的错处",async()=>{
+  const calls=[];
+  const previous="在固定端点的条件下，边界项为何消失？";
+  const prompt="若末端位置可自由变化，原来的端点项还能直接消去吗？";
+  const deps={board:new ReviewBoard(),load:async()=>({owner:"switch-case",credential:{provider:"openai",model:"test",apiKey:"test-only-review"}}),
+    invoke:async(_,call)=>{
+      calls.push(call);
+      if(call.name==="whyboard_review_answer")return {passed:false,feedback:"需要重新考察自由端。",quality:"partial",prerequisiteMistakes:[]};
+      return {prompt:calls.length===1 ? previous.replace("？","?") : prompt,reference:"不一定，还需要自然边界条件。",focus:"边界项"};
+    }};
+  const input={action:"question",title:"变分法",topicId:"variation",source:"model",focus:"混淆了固定端点与自由端点",previous,transfer:true};
+  for(const bad of [{transfer:"true"},{previous:"x".repeat(901)}])assert.equal((await post({...input,...bad},deps)).status,400);
+  const result=await (await post(input,deps)).json();
+  assert.equal(result.prompt,prompt);
+  assert.equal(result.reference,undefined);
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].input.priorWork,input.focus);
+  assert.equal(calls[0].input.previous,previous);
+  assert.match(calls[0].instructions,/新情境/);
+  const checked=await (await post({action:"answer",source:"model",key:result.key,topicId:input.topicId,answer:"直接消去。"},deps)).json();
+  assert.equal(checked.passed,false);
+  assert.match(checked.reference,/自然边界/);
+  assert.equal(calls.at(-1).input.question,prompt);
+  assert.match(calls.at(-1).instructions,/方法与新情境/);
 });

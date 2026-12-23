@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { createRequire } from "node:module";
 import ts from "typescript";
 import { chromium } from "playwright-core";
+import { guideFixture } from "./guide-fixture.mjs";
 
 const require=createRequire(import.meta.url);
 require.extensions[".ts"]=(module,filename)=>{
@@ -31,27 +32,49 @@ try {
   const context = await browser.newContext({baseURL:base.origin,viewport:{width:1440,height:900},reducedMotion:"reduce"});
   const page = await context.newPage();
   let firstStart=true;
+  const recognition=[];
+  const questions=[];
   await page.route("**/api/tutor/settings",route=>route.fulfill({json:{scope:"local",configured:true,provider:"deepseek",model:"mock-study"}}));
   await page.route("**/api/whyboard",async route=>{
     const request=route.request().postDataJSON();
     assert.equal(request.source,"model");
     let output;
     if (request.action==="start") {
-      if (firstStart) { assert.deepEqual(request.atlasTopics,[]); firstStart=false; }
+      assert.equal(request.mode,"auto");
+      assert.equal(request.guided,undefined);
+      assert.equal(request.atlasTopics,undefined);
+      if (firstStart) firstStart=false;
       output=startLocal(request.question,request.mode,request.memory);
-    } else if (request.action==="check") output=checkLocal(request);
+    } else if (request.action==="prepare") {
+      output=request.stage==="atlas" ? {kind:"prepared",planId:request.planId,stage:"atlas",subject:"物理",
+        atlas:{topicId:"angular-momentum",title:"角动量定理",parentIds:["momentum"],relatedIds:["cross-product"],dependentIds:[],mergedIds:[]}}
+        : {kind:"prepared",planId:request.planId,stage:"guide",guide:guideFixture()};
+    } else if (request.action==="recognize") {
+      recognition.push(request);
+      const wrong=request.text.includes("p\\times r");
+      const verdict=wrong && checkLocal({...request,action:"check",stepId:startLocal(EXAMPLES[0].question).plan.steps[0].id});
+      output={kind:"findings",conclusions:wrong?[]:request.text.split("\n").filter(Boolean),
+        complete:request.text.includes("∫"),...(request.review && {hasMistake:wrong,
+        feedback:wrong?verdict.message:"这个方向是对的。",prerequisiteMistakes:verdict.prerequisiteMistakes||[]})};
+    } else if (request.action==="ask") {
+      questions.push(request);
+      output=askLocal(request);
+    }
     else if (request.action==="grade") output=gradeConcept(request);
     else if (request.action==="conceptAsk") output=askLocalConcept(request);
     else output=askLocal(request);
     if (output.plan) {
-      const atlas={topicId:"angular-momentum",title:"角动量定理",parentIds:["momentum"],relatedIds:["cross-product"],dependentIds:[],mergedIds:[]};
-      output={...output,plan:{...output.plan,source:"model",atlas}};
+      output={...output,plan:{...output.plan,source:"model"}};
     }
     await route.fulfill({json:output});
   });
   await page.route("**/api/learning-review",async route=>{
     const request=route.request().postDataJSON();
     assert.equal(request.source,"model");
+    if(request.action==="question" && request.transfer){
+      assert.ok(request.previous && request.reference);
+      return route.fulfill({json:{key:"transfer-mock",focus:"叉积顺序",prompt:"交换两个力臂与力的叉积顺序，力矩方向是否改变？"}});
+    }
     const output=request.action==="question"
       ? chooseDrill(request.topicId,{detail:request.focus,evidence:request.context,
         reviewPrompt:request.topicId==="cross-product" ? crossProductOrder.prompt : undefined})
@@ -101,8 +124,13 @@ try {
   await page.goto("/exam");
   await page.getByRole("heading",{name:"还没有可选的考试范围"}).waitFor();
   await page.goto("/learn");
+  await button("更多方式").click();
+  await button("智能引导").click();
   await page.getByLabel("学习问题",{exact:true}).fill(EXAMPLES[0].question);
   await button("开始学习").click();
+  await button("进入关键问题").waitFor();
+  await button("进入关键问题").click();
+  await page.getByRole("link",{name:"打开演算纸",exact:true}).click();
   await page.locator(".wb-desk").waitFor();
   await page.locator("textarea#wd-draft").waitFor();
   await page.evaluate(()=>{
@@ -112,15 +140,18 @@ try {
   });
   assert.equal(await button("展开全图").count(),0);
   assert.equal(await page.getByText("消去速度与动量的叉积",{exact:true}).count(),0);
-  await button("方法提示").click();
-  await button("提示模式").click();
-  await page.locator(".wd-rail .katex").first().waitFor();
-  await button("思考模式").click();
-  await page.locator("textarea#wd-draft").fill("$L_O=p\\times r$");
-  await page.locator(".wb-md-compiled .katex").first().waitFor();
-  await button("检查这一步").click();
-  await page.locator(".wd-notice").waitFor();
-  assert.equal(await page.locator(".wd-finished-step").count(),0);
+  await button("源码模式").click();
+  const paper=page.locator("textarea#wd-draft");
+  assert.equal(await page.locator(".wd-board textarea").count(),1);
+  assert.equal(await page.locator(".wd-quote").count(),0);
+  await paper.fill("$L_O=p\\times r$");
+  await button("预览").click();
+  await page.locator(".wd-preview .katex").first().waitFor();
+  await button("继续书写").click();
+  await button("检查推导").click();
+  await page.locator(".wd-review").waitFor();
+  assert.equal(await page.locator(".wd-quote").count(),0);
+  assert.equal(recognition.length,1);
   const prerequisiteErrors = await page.evaluate(()=>Object.keys(localStorage)
     .filter(key=>key.startsWith("whyboard:memory:v1:event:"))
     .map(key=>JSON.parse(localStorage.getItem(key)))
@@ -128,35 +159,43 @@ try {
   assert.deepEqual(prerequisiteErrors.map(event=>event.topicId),["cross-product"]);
   assert.match(prerequisiteErrors[0].detail,/角动量定理/);
   assert.match(prerequisiteErrors[0].evidence,/p.*times.*r/);
-  assert.equal(prerequisiteErrors[0].stepNumber,1);
-  await button("源码模式").click();
-  await page.locator("textarea#wd-draft").fill("$L_z=xp_y-yp_x$");
-  await button("加入追问").click();
-  assert.equal(await page.locator(".wd-rail:visible").count(),0);
-  await page.locator("#wd-question").fill("我上次错在哪里？");
+  assert.equal(prerequisiteErrors[0].stepNumber,undefined);
+  await button("问 AI").click();
+  await paper.fill("$L_z=xp_y-yp_x$");
+  await page.locator("#cx-question").fill("我上次错在哪里？");
   await button("发送追问").click();
-  await page.locator('.wd-message[data-role="assistant"]').waitFor();
-  const recalled = await page.locator('.wd-message[data-role="assistant"]').innerText();
+  await page.locator('.cx-turn[data-role="assistant"]').waitFor();
+  assert.equal(questions.at(-1).draft,"$L_z=xp_y-yp_x$");
+  assert.equal(questions.at(-1).activity.page,"derivation");
+  assert.equal(recognition.length,1);
+  const recalled = await page.locator('.cx-turn[data-role="assistant"]').innerText();
   assert.match(recalled, /叉积|叉乘/);
   assert.ok(!recalled.includes("没有这道题的具体错因"));
   await capture("angular-question");
   await page.keyboard.press("Escape");
-  await button("检查这一步").click();
-  await page.locator(".wd-finished-step").first().waitFor();
+  await paper.press("End");
+  await paper.press("Enter");
+  await page.locator(".wd-quote").first().waitFor();
+  assert.equal(recognition.at(-1).review,false);
   await page.reload();
-  await page.locator(".wd-finished-step").first().waitFor();
+  await page.locator(".wd-quote").first().waitFor();
   for(const [i,text] of ["dL_z/dt=xF_y-yF_x","dL_O/dt=τ_O","ΔL_O=∫τ_Odt"].entries()) {
-    await page.locator("textarea#wd-draft").fill(text);
-    await button("检查这一步").click();
-    await page.waitForFunction(count=>document.querySelectorAll(".wd-finished-step").length===count,i+2);
+    await paper.fill(await paper.inputValue()+text);
+    await paper.press("Enter");
+    await page.waitForFunction(count=>document.querySelectorAll(".wd-quote").length===count,i+2);
   }
-  await button("查看完整答案").click();
+  assert.equal(recognition.length,5);
+  await capture("angular-free");
+  await button("查看参考推导").click();
   await page.locator(".wd-answer .katex").first().waitFor();
   await capture("angular-workspace");
 
   await viaMenu("学习");
   await page.getByLabel("学习问题",{exact:true}).fill("什么是角动量？");
   await button("开始学习").click();
+  await button("进入关键问题").waitFor();
+  await button("进入关键问题").click();
+  await page.getByRole("link",{name:"打开复述笔记",exact:true}).click();
   await page.getByRole("article",{name:"概念介绍"}).waitFor();
   await capture("concept-reading");
   const passage=page.locator("[data-concept-body]").first();
@@ -165,9 +204,9 @@ try {
     const range=document.createRange();range.selectNodeContents(firstText);
     const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
   });
-  await button("问 AI").click();
+  await button("引用选中内容问 AI").click();
   await page.getByRole("button",{name:"收起追问",exact:true}).waitFor();
-  assert.ok((await page.locator(".cx-attachment q").textContent()).trim());
+  assert.ok((await page.locator(".cx-attachment .cx-quote-preview").textContent()).trim());
   await page.getByLabel("追问内容",{exact:true}).fill("举个具体的例子。");
   await button("发送追问").click();
   await page.locator('.cx-turn[data-role="assistant"]').waitFor();
@@ -199,30 +238,35 @@ try {
   },topics);
   await viaMenu("知识图谱");
   await page.getByRole("heading",{name:"知识图谱",exact:true}).waitFor();
-  const subjects=page.getByRole("group",{name:"跳转到学科"});
-  const math=subjects.getByRole("button",{name:"数学",exact:true});
-  const physics=subjects.getByRole("button",{name:"物理",exact:true});
-  assert.ok(await subjects.evaluate(element=>{
-    const last=Math.max(...[...element.querySelectorAll("button")].map(button=>button.getBoundingClientRect().bottom));
-    return document.querySelector('[aria-label="按学习状态筛选"]').getBoundingClientRect().top-last>=16;
-  }));
+  await page.locator('.ka-index-row[data-topic="angular-momentum"]').click();
+  await page.locator('.ka-hub[data-topic="angular-momentum"]').waitFor();
+  await page.locator('.ka-neighbor[data-topic="cross-product"]').waitFor();
+  await page.locator('.ka-neighbor[data-topic="momentum"]').waitFor();
+  const school=page.getByLabel("按学科筛选");
+  await school.selectOption("数学");
+  assert.equal(await page.locator('.ka-index-row[data-topic="angular-momentum"]').count(),0);
+  await button("重置").click();
+  await button("全图").click();
+  const subjects=page.getByRole("combobox",{name:"跳转到学科"});
+  await button("还原缩放").click();
   const bands=page.locator(".ka-band");
   assert.deepEqual(await bands.locator("h2").allTextContents(),["数学","物理"]);
   assert.ok((await bands.first().boundingBox()).y < (await bands.last().boundingBox()).y);
   const edge=page.locator('.ka-wire[data-cross-subject="true"]').and(page.locator(
     '[data-from="angular-momentum"][data-to="cross-product"], [data-from="cross-product"][data-to="angular-momentum"]'));
-  assert.equal(await edge.count(),1);
+  assert.equal(await edge.count(),0);
   await page.locator('.ka-node[data-topic="vectors"]').click();
-  assert.ok(Number(await edge.evaluate(line=>getComputedStyle(line).opacity)) < .2);
-  assert.notEqual(await edge.evaluate(line=>getComputedStyle(line).strokeDasharray),"none");
+  assert.equal(await edge.count(),0);
   await page.locator('.ka-node[data-topic="angular-momentum"]').click();
+  assert.equal(await edge.count(),1);
+  assert.notEqual(await edge.evaluate(line=>getComputedStyle(line).strokeDasharray),"none");
   assert.ok(Number(await edge.evaluate(line=>getComputedStyle(line).opacity)) > .8);
   const canvas=page.locator("#ka-map-canvas");
   const nodeCount=await canvas.locator(".ka-node").count();
   const edgeCount=await canvas.locator(".ka-wire").count();
-  await math.click();
+  await subjects.selectOption({label:"数学"});
   assert.equal(await canvas.evaluate(el=>el.scrollTop),0);
-  await physics.click();
+  await subjects.selectOption({label:"物理"});
   assert.ok(await canvas.evaluate(el=>{
     const band=el.querySelector('.ka-band[data-subject="物理"]');
     return el.scrollTop>0 && Math.abs(el.scrollTop-Math.min(band.offsetTop,el.scrollHeight-el.clientHeight))<=1;
@@ -232,8 +276,8 @@ try {
   assert.equal(await canvas.locator('.ka-node[data-topic="angular-momentum"]').getAttribute("aria-pressed"),"true");
   await canvas.evaluate(el=>el.scrollBy({top:-el.scrollHeight,behavior:"instant"}));
   assert.equal(await canvas.evaluate(el=>el.scrollTop),0);
-  await subjects.getByRole("button",{name:"图谱顶部"}).click();
-  await page.setViewportSize({width:1440,height:680});
+  await subjects.selectOption({label:"图谱顶部"});
+  await page.setViewportSize({width:1440,height:540});
   await page.evaluate(()=>window.scrollTo(0,document.querySelector("#ka-title").getBoundingClientRect().top+window.scrollY-28));
   await page.waitForFunction(()=>{
     const header=document.querySelector(".wb-header").getBoundingClientRect();
@@ -260,12 +304,12 @@ try {
   await button("核对回答").click();
   await page.locator('.rv-feedback[data-passed="true"]').waitFor();
   await viaMenu("知识图谱");
-  await page.locator('.ka-node[data-topic="cross-product"][data-status="mastered"]').waitFor();
-  await page.locator('.ka-node[data-topic="angular-momentum"]').click();
+  await page.locator('.ka-index-row[data-topic="cross-product"][data-status="mastered"]').waitFor();
+  await page.locator('.ka-index-row[data-topic="angular-momentum"]').click();
   await page.locator(".wb-topic-activity summary").click();
-  await page.locator(".wb-topic-activity").getByText("打开了方法提示",{exact:true}).waitFor();
-  assert.match(await page.locator(".wb-topic-activity").innerText(),/打开了方法提示/);
-  assert.match(await page.locator(".wb-topic-activity").innerText(),/第 1 步/);
+  await page.locator(".wb-topic-activity").getByText("查看了完整参考推导。",{exact:true}).waitFor();
+  assert.match(await page.locator(".wb-topic-activity").innerText(),/查看了完整参考推导/);
+  assert.match(await page.locator(".wb-topic-activity").innerText(),/叉积|叉乘/);
   assert.match(await page.locator(".wb-topic-activity").innerText(),/我上次错在哪里/);
   await page.locator(".wb-topic-activity summary").click();
   await capture("knowledge-atlas");
@@ -273,7 +317,7 @@ try {
   await checkWidth();
   await page.evaluate(()=>window.scrollTo(0,0));
   await capture("knowledge-atlas-mobile");
-  await page.locator('.ka-node[data-topic="angular-momentum"]').click();
+  await page.locator('.ka-index-row[data-topic="angular-momentum"]').click();
   await page.getByRole("link",{name:"问答复习",exact:true}).click();
   await button("开始复习").click();
   assert.match(await page.locator(".rv-question > .markdown-view").innerText(),/标量.*向量|向量.*标量/);
@@ -287,10 +331,16 @@ try {
   await page.locator('.rv-schedule time').waitFor();
   await checkWidth();
   await capture("review-mobile");
+  await button("换个情境练").click();
+  await page.locator(".rv-question").getByText("迁移练习",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("你的回答",{exact:true}).inputValue(),"");
+  await page.getByLabel("你的回答",{exact:true}).fill("$L=r\\times p$");
+  await page.locator(".rv-question .wb-math-preview .katex").waitFor();
+  await checkWidth();
   await viaMenu("知识图谱");
-  await page.locator('.ka-node[data-topic="angular-momentum"][data-status="learned"]').waitFor();
+  await page.locator('.ka-index-row[data-topic="angular-momentum"][data-status="learned"]').waitFor();
   await page.reload();
-  await page.locator('.ka-node[data-topic="angular-momentum"][data-status="learned"]').waitFor();
+  await page.locator('.ka-index-row[data-topic="angular-momentum"][data-status="learned"]').waitFor();
   // Sample the actual pair of sliding browser snapshots while the live background stays in place.
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => { window.__sky = document.querySelector(".formula-field"); });
@@ -335,20 +385,26 @@ try {
     await page.mouse.move(12,250);
     for (const delta of [40,40,30,14]) await page.mouse.wheel(horizontal*delta,2);
   }
-  await observeTravel(() => swipe(1),1,true);
+  // Horizontal scrolling belongs to the active workspace. Use the section menu to travel.
+  await swipe(1);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(new URL(page.url()).pathname,"/learn");
+  await observeTravel(() => viaMenu("复习"),1,true);
   assert.equal(new URL(page.url()).pathname,"/review");
-  await observeTravel(() => swipe(-1),-1,true);
+  await observeTravel(() => viaMenu("学习"),-1,true);
   assert.equal(new URL(page.url()).pathname,"/learn");
   await page.getByRole("navigation", {name:"主导航"}).evaluate(nav => {
     nav.querySelector('a[href="/review"]').click();
     nav.querySelector('a[href="/map"]').click();
   });
   await page.waitForURL("**/map");
-  await page.waitForSelector('.ka-node[data-topic="angular-momentum"]');
+  await page.waitForSelector('.ka-index-row[data-topic="angular-momentum"]');
   assert.ok(await page.evaluate(() => document.querySelector(".formula-field") === window.__sky));
   await page.waitForFunction(()=>!document.activeViewTransition &&
     !document.getAnimations().some(animation=>animation.id==="wb-chapter-arrival"));
+  await button("全图").click();
   const diagram = page.locator(".ka-scroll");
+  await button("还原缩放").click();
   await diagram.evaluate(canvas=>{
     canvas.scrollLeft=0;
     canvas.scrollIntoView({block:"start"});
@@ -372,14 +428,18 @@ try {
     localStorage.setItem("whyboard:exam-plan:v1","[]");
     localStorage.setItem("whyboard:exam-paper:v1:fixture","{}");
     localStorage.setItem("whyboard:writing-mode:v1","source");
+    localStorage.setItem("whyboard:teach:v1:fixture","{}");
+    localStorage.setItem("whyboard:books:v1","[]");
     sessionStorage.setItem("whyboard:question-draft:v1","测试草稿");
+    sessionStorage.setItem("whyboard:answer-draft:v1:mock:main-0","测试作答草稿");
   });
   await button("清空学习数据").click();
   await button("确认清空学习数据").click();
   await page.waitForURL("**/learn");
   assert.equal(await page.getByLabel("学习问题",{exact:true}).inputValue(),"");
+  assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("whyboard:answer-draft:")).length),0);
   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith("whyboard:")).sort()),
-    ["whyboard:writing-mode:v1"]);
+    ["whyboard:learning-modes:v1","whyboard:writing-mode:v1"]);
   await viaMenu("复习");
   await page.getByRole("heading",{name:"还没有待复习的知识点"}).waitFor();
   await viaMenu("知识图谱");

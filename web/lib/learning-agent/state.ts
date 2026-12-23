@@ -123,6 +123,9 @@ export function legacyEvents(sessions: unknown, mode: AtlasMode = "derivation"):
     const plan = entry.plan;
     if (mode === "concept" && !Array.isArray(plan.sections)) continue;
     const atlas = readAtlasPlacement(plan.atlas);
+    // A pending lesson holds the requested target in mergedIds. Treating it as a
+    // completed merge would hide that target from the atlas request itself.
+    if (atlas?.topicId.startsWith("pending-")) continue;
     const planId = clean(plan.id,200), sessionId = clean(entry.sessionId,160), title = atlas?.title ?? clean(plan.title,180);
     const topicId = atlas?.studyFocus?.originalTopicId ?? atlas?.topicId ?? getTopic(planId)?.id ?? getTopic(title)?.id ?? (plan.source === "model" ? title : planId);
     if (!topicId || !sessionId || !title || (plan.source !== "local" && plan.source !== "model")) continue;
@@ -222,7 +225,7 @@ function replayMemory(records: LearningEvent[], now: number, edits: readonly Atl
         if (session) gradedSessions.add(session);
         const help = step ? hintsByStep.get(step) : undefined;
         if ((session && seenSolutions.has(session)) || help?.conclusion || (help?.count ?? 0) > 1) observation = "shown-step";
-        else observation = help ? "assisted-step" : "independent-step";
+        else observation = help || event.assisted ? "assisted-step" : "independent-step";
         break;
       }
       case "learned": {

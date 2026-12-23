@@ -1,5 +1,8 @@
 "use client";
 
+import { InlineMath } from "@/components/inline-math";
+import { atlasAdjustments } from "@/lib/knowledge-atlas/adjustment-store";
+import { isRemoved } from "@/lib/knowledge-atlas/adjustments";
 import Link from "next/link";
 import { ListRestart, LoaderCircle, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -11,8 +14,9 @@ import type { AtlasCandidate } from "@/lib/knowledge-atlas/placement";
 
 const signature = (nodes: AtlasCandidate[]) => JSON.stringify(nodes.map(node => [node.id, node.title, node.subject, node.summary]).sort());
 
-export function AtlasReorganizePanel({ count, onApply }: { count: number; onApply: () => void }) {
-  const [open, setOpen] = useState(false);
+export function AtlasReorganizePanel({ count, onApply, open, onToggle }: {
+  count: number; onApply: () => void; open: boolean; onToggle: () => void;
+}) {
   const [progress, setProgress] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -27,6 +31,7 @@ export function AtlasReorganizePanel({ count, onApply }: { count: number; onAppl
   async function analyze() {
     if (request.current) return;
     const nodes = atlasContext();
+    const {removed} = atlasAdjustments();
     if (!nodes.length) return;
     setError(""); setMessage(""); setPreview(undefined); setSelected([]);
     const controller = new AbortController();
@@ -54,6 +59,7 @@ export function AtlasReorganizePanel({ count, onApply }: { count: number; onAppl
           if (!edit || !titles.has(edit.from)) continue;
           edit.fromTitle = titles.get(edit.from);
           const existing = byName.get(atlasTitleKey(edit.title, edit.subject));
+          if (!existing && !edit.to && isRemoved({id:"", title:edit.title, subject:edit.subject}, removed)) continue;
           if (!edit.to && existing) edit.to = existing.id;
           if (edit.from === edit.to || (edit.to && !titles.has(edit.to))) continue;
           const id = JSON.stringify([edit.from, edit.to || atlasTitleKey(edit.title, edit.subject), edit.kind]);
@@ -109,7 +115,7 @@ export function AtlasReorganizePanel({ count, onApply }: { count: number; onAppl
   }
 
   return <div className="ka-reorganize">
-    <button type="button" className="ka-filter" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <button type="button" className="ka-filter" aria-expanded={open} onClick={onToggle}>
       <ListRestart size={16} aria-hidden="true"/>重新整理
     </button>
     {open && <section className="ka-import-panel" aria-label="重新整理知识图谱">
@@ -127,8 +133,8 @@ export function AtlasReorganizePanel({ count, onApply }: { count: number; onAppl
         <ul aria-label="整理建议">{preview.edits.map((edit, index) => <li key={index}>
           <label><input type="checkbox" checked={selected.includes(index)} onChange={event =>
             setSelected(event.target.checked ? [...selected, index] : selected.filter(item => item !== index))}/>
-            <span><strong>{preview.titles.get(edit.from)} → {edit.title}</strong>
-              <small>{edit.kind === "merge" ? "合并同义知识点" : "归入" + topicDetailLabels[edit.kind]} · {edit.reason}</small></span>
+            <span><strong><InlineMath text={preview.titles.get(edit.from) ?? edit.from}/> → <InlineMath text={edit.title}/></strong>
+              <small>{edit.kind === "merge" ? "合并同义知识点" : "归入" + topicDetailLabels[edit.kind]} · <InlineMath text={edit.reason}/></small></span>
           </label></li>)}</ul>
         {!compatible && <p role="alert">选中的建议互有冲突，请为每个知识点保留一种处理方式。</p>}
         <div className="ka-import-choices"><button type="button" disabled={!selected.length || !compatible} onClick={apply}>应用选中的整理</button></div>

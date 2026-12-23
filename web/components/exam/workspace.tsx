@@ -1,20 +1,20 @@
 "use client";
 
+import { InlineMath } from "@/components/inline-math";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, ChevronDown, FileText, History, ListChecks } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, FileText, History, ListChecks, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AtlasDiagram } from "@/components/atlas/diagram";
+import { AtlasStage } from "@/components/atlas/atlas-stage";
+import { useAtlasExplorer } from "@/components/atlas/use-explorer";
+import { labelText } from "@/lib/markdown-math";
 import { buildExamPlan, examProfiles, reviewTopic, type ExamPlanItem } from "@/lib/exam/plan";
 import { importExamPlan } from "@/lib/exam/plan-store";
 import { defaultExamQuestionTypes, examQuestionTypes, type ExamQuestionType } from "@/lib/exam/question-types";
-import { buildAtlas, placeAtlas } from "@/lib/knowledge-atlas/graph";
-import { atlasSubjects, type AtlasNode } from "@/lib/knowledge-atlas/topics";
-import { statusLabel, useLearningMemory } from "@/lib/learning-agent/memory";
+import { statusLabel } from "@/lib/learning-agent/memory";
 import { record } from "@/lib/learning-agent/state";
 import { createExamPaper, useExamPapers } from "@/lib/exam/paper-store";
 import { PaperDetail, PaperStatus } from "./paper-detail";
-import "../atlas/atlas.css";
 import "../review/review.css";
 import "./exam.css";
 
@@ -30,13 +30,11 @@ type ExamView="scope"|"history"|{paperId:string;fromHistory:boolean};
 const dateFormat=new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"});
 
 export function ExamWorkspace() {
-  const memory=useLearningMemory();
   const router=useRouter();
-  const atlas=useMemo(()=>buildAtlas(memory),[memory]);
-  const byId=useMemo(()=>new Map(memory.map(topic=>[topic.topicId,topic])),[memory]);
-  const subjects=atlasSubjects(atlas.nodes);
-  const [subject,setSubject]=useState("");
   const [checked,setChecked]=useState<ReadonlySet<string>>(new Set());
+  const explorer=useAtlasExplorer({checkedIds:checked});
+  const {memory, atlas, subjects}=explorer;
+  const byId=useMemo(()=>new Map(memory.map(topic=>[topic.topicId,topic])),[memory]);
   const [questionTypes,setQuestionTypes]=useState<readonly ExamQuestionType[]>(defaultExamQuestionTypes);
   const [budget,setBudget]=useState("");
   const [plan,setPlan]=useState<{scope:string;items:ExamPlanItem[];budgetMinutes?:number} | null>(null);
@@ -47,20 +45,10 @@ export function ExamWorkspace() {
   const request=useRef<AbortController|null>(null);
   const selected=atlas.nodes.filter(node=>checked.has(node.id));
   const scope=JSON.stringify(selected.map(node=>node.id));
-  const activeSubject=subjects.find(name=>name===subject) ?? "";
-  const {visible,graph}=useMemo(()=>{
-    const matching=atlas.nodes.filter(node=>node.subject===subject);
-    const visible=matching.length ? matching : atlas.nodes;
-    const ids=new Set(visible.map(node=>node.id));
-    const graph=placeAtlas({
-      nodes:visible.map(node=>({...node,parentIds:node.parentIds.filter(id=>ids.has(id))})),
-      edges:atlas.edges.filter(edge=>ids.has(edge.from) && ids.has(edge.to)),
-    });
-    return {visible,graph};
-  },[atlas,subject]);
-  const allVisible=visible.length>0 && visible.every(node=>checked.has(node.id));
+  // A node deleted in another tab must not re-enter the exam when restored.
+  if (selected.length !== checked.size) setChecked(new Set(selected.map(node=>node.id)));
   const planToShow=plan?.scope===scope ? plan : null;
-  useEffect(()=>()=>request.current?.abort(),[]);
+  useEffect(()=>()=>request.current?.abort(),[scope]);
 
   function navigate(next:ExamView) {
     if (request.current) {
@@ -75,7 +63,7 @@ export function ExamWorkspace() {
     });
   }
 
-  function setScope(nodes:readonly AtlasNode[], include:boolean) {
+  function setScope(ids:ReadonlySet<string>, include:boolean) {
     if (request.current) {
       request.current.abort();
       request.current=null;
@@ -84,15 +72,11 @@ export function ExamWorkspace() {
     setError(null);
     setChecked(previous=>{
       const next=new Set(previous);
-      for (const node of nodes) {
-        if (include) next.add(node.id); else next.delete(node.id);
+      for (const id of ids) {
+        if (include) next.add(id); else next.delete(id);
       }
       return next;
     });
-  }
-  function toggle(id:string) {
-    const node=visible.find(item=>item.id===id);
-    if (node) setScope([node],!checked.has(id));
   }
 
   function makePlan() {
@@ -172,7 +156,7 @@ export function ExamWorkspace() {
     {papers.length ? <ul className="ex-history" aria-label="往期考卷">
       {papers.map(paper=><li key={paper.id}>
         <button type="button" className="ex-history-row" onClick={()=>navigate({paperId:paper.id,fromHistory:true})}>
-          <strong>{paper.title}</strong><PaperStatus paper={paper}/>
+          <strong><InlineMath text={paper.title}/></strong><PaperStatus paper={paper}/>
           <time dateTime={new Date(paper.createdAt).toISOString()}>{dateFormat.format(paper.createdAt)}</time>
           <ArrowRight size={17} aria-hidden="true"/>
         </button>
@@ -180,74 +164,75 @@ export function ExamWorkspace() {
     </ul> : <p className="ex-model-note">从考试范围生成的模拟卷会保存在这里。</p>}
   </div>;
 
-  return <div className="rv-page ex-page wb-wrap">
-    <header className="rv-title"><h1>考试</h1><p>圈出考试范围，安排考前复习或生成一份模拟卷。</p></header>
-    <div className="ex-navigation ex-history-entry">
-      <button className="ex-secondary" type="button" onClick={()=>navigate("history")}><History size={17} aria-hidden="true"/>往期考卷</button>
+  const actions = <>
+    <div className="ex-selection">
+      <h2 id="exam-scope-title">考试范围</h2>
+      <span className="ex-count" aria-live="polite">已选 {selected.length}</span>
+      <button type="button" className="ex-clear" disabled={!selected.length} onClick={()=>setScope(checked,false)}>清空选择</button>
     </div>
-    {!atlas.nodes.length ? <section className="rv-empty">
-      <h2>还没有可选的考试范围</h2><p>学过的知识点会出现在考试范围里。</p>
-      <Link className="rv-primary" href="/learn">开始学习 <ArrowRight size={16} aria-hidden="true"/></Link>
-    </section> : <section className="ka-page ex-scope" aria-labelledby="exam-scope-title">
-      <h2 id="exam-scope-title">选择考试范围</h2>
-      <div className="ex-scope-tools">
-        <div className="ka-toolbar ka-subjects" role="group" aria-label="按学科查看考试范围">
-          <button type="button" className="ka-filter" aria-pressed={!activeSubject} onClick={()=>setSubject("")}>全部学科</button>
-          {subjects.map(name=><button key={name} type="button" className="ka-filter" aria-pressed={activeSubject===name} onClick={()=>setSubject(name)}>{name}</button>)}
-        </div>
-        <button type="button" className="ex-bulk" onClick={()=>setScope(visible,!allVisible)}>
-          {allVisible?"取消全选":"全选"}{activeSubject || "全部知识点"}
+    {selected.length > 0 ? <ul className="ex-chosen" aria-label="已选知识点">{selected.map(node=>
+      <li key={node.id} data-status={node.status}>
+        <button type="button" className="ex-locate" title={`定位到${labelText(node.title)}`} onClick={()=>explorer.pick(node.id)}>
+          <i className="ka-dot" aria-hidden="true"/><span><InlineMath text={node.title}/></span>
         </button>
+        <button type="button" className="ex-remove" aria-label={`移除${labelText(node.title)}`}
+          onClick={()=>setScope(new Set([node.id]),false)}><X size={15}/></button>
+      </li>
+    )}</ul> : <p className="ex-scope-caption">在目录或图谱中勾选知识点，可跨学科选择。</p>}
+    <div className="ex-action-buttons">
+      <form className="ex-plan-actions" onSubmit={event=>{event.preventDefault();makePlan();}}>
+        <button type="submit" className="rv-primary" disabled={!selected.length}>
+          <ListChecks size={17} aria-hidden="true"/>生成复习计划
+        </button>
+        <details className="rv-rules ex-plan-disclosure">
+          <summary>指定复习时间 <ChevronDown size={14} aria-hidden="true"/></summary>
+          <label className="ex-plan-budget">预计复习时间（分钟）
+            <input type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1} inputMode="numeric"
+              value={budget} placeholder="留空则全部复习" onChange={event=>{setBudget(event.target.value);setPlan(null);}}
+              onInvalid={event=>{
+                const disclosure=event.currentTarget.closest("details");
+                if (disclosure) disclosure.open=true;
+              }}/>
+          </label>
+        </details>
+      </form>
+      <fieldset className="ex-question-types" disabled={busy}>
+        <legend>个性化试卷</legend>
+        <div className="ex-question-options">{examQuestionTypes.map(type=><label key={type}>
+          <input type="checkbox" checked={questionTypes.includes(type)} onChange={event=>changeQuestionType(type,event.target.checked)}/>
+          {type}
+        </label>)}</div>
+        {!questionTypes.length && <p className="ex-model-note" role="status">请至少勾选一种题型。</p>}
+      </fieldset>
+      <button type="button" className="ex-secondary" disabled={!selected.length || !questionTypes.length || busy} onClick={makePaper}>
+        <FileText size={17} aria-hidden="true"/>{busy?"正在生成模拟卷…":"生成考前模拟卷"}
+      </button>
+    </div>
+    <p className="ex-model-note">出卷时，所选知识点的学习情况会发送给已连接的模型。</p>
+    {busy && <p className="ex-progress" role="status">正在依据考试范围和记忆情况出题。</p>}
+    {error && <p className="rv-error" role="alert">{error.message}{error.settings && <> <Link href="/settings">前往设置</Link></>}</p>}
+  </>;
+
+  return <div className="rv-page ex-page ka-page ka-library ex-scope wb-wrap">
+    <header className="ka-header">
+      <div><h1>考试</h1>
+        {atlas.nodes.length > 0 && <span>{subjects.length} 个学科 <b>·</b> {atlas.nodes.length} 个知识点</span>}
       </div>
-      <div className="ka-board ex-board">
-        <AtlasDiagram graph={graph} checkedIds={checked} onToggle={toggle}/>
-        <aside className="ka-details ex-actions" id="exam-actions" tabIndex={-1} aria-label="考试操作">
-          <div className="ex-selection">
-            <p className="ex-count" aria-live="polite"><strong>{selected.length}</strong> 个知识点已选</p>
-            <button type="button" className="ex-clear" disabled={!selected.length} onClick={()=>setScope(selected,false)}>清空选择</button>
-          </div>
-          <p className="ex-scope-caption">{selected.length ? atlasSubjects(selected).join("、") : "点击图谱节点可勾选或取消。"}</p>
-          <div className="ex-action-buttons">
-            <form className="ex-plan-actions" onSubmit={event=>{event.preventDefault();makePlan();}}>
-              <button type="submit" className="rv-primary" disabled={!selected.length}>
-                <ListChecks size={17} aria-hidden="true"/>生成复习计划
-              </button>
-              <details className="rv-rules ex-plan-disclosure">
-                <summary>指定复习时间 <ChevronDown size={14} aria-hidden="true"/></summary>
-                <label className="ex-plan-budget">预计复习时间（分钟）
-                  <input type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1} inputMode="numeric"
-                    value={budget} placeholder="留空则全部复习" onChange={event=>{setBudget(event.target.value);setPlan(null);}}
-                    onInvalid={event=>{
-                      const disclosure=event.currentTarget.closest("details");
-                      if (disclosure) disclosure.open=true;
-                    }}/>
-                </label>
-              </details>
-            </form>
-            <button type="button" className="ex-secondary" disabled={!selected.length || !questionTypes.length || busy} onClick={makePaper}>
-              <FileText size={17} aria-hidden="true"/>{busy?"正在生成模拟卷…":"生成考前模拟卷"}
-            </button>
-          </div>
-          <fieldset className="ex-question-types" disabled={busy}>
-            <legend>个性化试卷</legend>
-            <div className="ex-question-options">{examQuestionTypes.map(type=><label key={type}>
-              <input type="checkbox" checked={questionTypes.includes(type)} onChange={event=>changeQuestionType(type,event.target.checked)}/>
-              {type}
-            </label>)}</div>
-            {!questionTypes.length && <p className="ex-model-note" role="status">请至少勾选一种题型。</p>}
-          </fieldset>
-          <p className="ex-model-note">出卷时，所选知识点的学习情况会发送给已连接的模型。</p>
-          {busy && <p className="ex-progress" role="status">正在依据考试范围和记忆情况出题。</p>}
-          {error && <p className="rv-error" role="alert">{error.message}{error.settings && <> <Link href="/settings">前往设置</Link></>}</p>}
-        </aside>
+      <div className="ka-tools ex-navigation">
+        <button className="ka-filter" type="button" onClick={()=>navigate("history")}><History size={16} aria-hidden="true"/>往期考卷</button>
       </div>
-    </section>}
+    </header>
+    {!atlas.nodes.length ? <section className="ka-stage ka-empty">
+      <ListChecks size={42} strokeWidth={1.3} aria-hidden="true"/>
+      <h2>还没有可选的考试范围</h2><p>学过的知识点会出现在考试范围里。</p>
+      <Link className="wb-quiet-button" href="/learn">开始学习 <ArrowRight size={16} aria-hidden="true"/></Link>
+    </section> : <AtlasStage view={explorer} exam={{setScope, actions}}/>}
     {planToShow && <section className="ex-result" id="exam-plan" tabIndex={-1} aria-labelledby="exam-plan-title">
       <h2 id="exam-plan-title">考前复习计划</h2>
       <p>{planToShow.budgetMinutes===undefined ? "按错因、复习时机和记忆保留率排序。"
         : `预计 ${planToShow.items.reduce((total,item)=>total+item.minutes,0)} 分钟，覆盖 ${planToShow.items.length} / ${selected.length} 个知识点。`}</p>
       <ol className="ex-queue" aria-label="考前复习清单">{planToShow.items.map(({topic,reason,minutes})=><li key={topic.topicId}>
-        <div><strong className="rv-topic-name">{topic.title}</strong>
+        <div><strong className="rv-topic-name"><InlineMath text={topic.title}/></strong>
           <span>{planToShow.budgetMinutes!==undefined && `约 ${minutes} 分钟 · `}{reason}</span></div>
         <span className="rv-state" data-status={topic.status}>{statusLabel[topic.status]}</span>
       </li>)}</ol>

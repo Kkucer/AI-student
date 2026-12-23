@@ -1,4 +1,5 @@
 import { atlasSubjects, getAtlasTopic, getTopic, standardTopic, type AtlasMemoryEntry, type AtlasNode, type AtlasStatus, type AtlasTopic } from "./topics";
+import { emptyAdjustments, isRemoved, relationKey, type AtlasAdjustments } from "./adjustments";
 
 export interface AtlasEdge { from: string; to: string; kind: "prerequisite" | "related" }
 export interface Atlas { nodes: AtlasNode[]; edges: AtlasEdge[] }
@@ -13,7 +14,7 @@ function appendNode(map: Map<string, AtlasNode>, topic: AtlasTopic) {
 }
 
 /** Build the atlas from learning records and their recorded relationships. */
-export function buildAtlas(memory: readonly AtlasMemoryEntry[] = []): Atlas {
+export function buildAtlas(memory: readonly AtlasMemoryEntry[] = [], adjustments: AtlasAdjustments = emptyAdjustments): Atlas {
   const nodes = new Map<string, AtlasNode>();
   const aliases = new Map<string, string>();
   const records = memory.filter(record => record.topicId?.trim() && record.title?.trim());
@@ -56,10 +57,32 @@ export function buildAtlas(memory: readonly AtlasMemoryEntry[] = []): Atlas {
     }
   }
 
+  // Apply local edits after resolving aliases and inferred parents. Rebuilding
+  // from the original events restores the node and any still-valid links.
+  for (const node of nodes.values()) {
+    if (isRemoved(node, adjustments.removed)) nodes.delete(node.id);
+  }
+  const overrides = new Map<string, [string, string, "prerequisite" | "related" | "none"]>();
+  for (const edge of adjustments.relations) {
+    const from = aliases.get(edge.from) ?? edge.from;
+    const to = aliases.get(edge.to) ?? edge.to;
+    if (from === to || !nodes.has(from) || !nodes.has(to)) continue;
+    overrides.set(relationKey(from, to), [from, to, edge.kind]);
+  }
   const edges: AtlasEdge[] = [];
   const children = new Map([...nodes.keys()].map(id => [id, [] as string[]]));
   const seen = new Set<string>();
-  const key = (a: string, b: string) => JSON.stringify(a < b ? [a, b] : [b, a]);
+  const key = relationKey;
+  for (const [from, to, kind] of overrides.values()) {
+    if (kind === "none") seen.add(key(from, to));
+    else if (kind === "prerequisite") connections.unshift([from, to]);
+    else {
+      seen.add(key(from, to));
+      nodes.get(from)!.relatedIds.push(to);
+      nodes.get(to)!.relatedIds.push(from);
+      edges.push({from, to, kind});
+    }
+  }
   function canReach(start: string, goal: string) {
     const queue = [start];
     const visited = new Set<string>();
@@ -73,7 +96,7 @@ export function buildAtlas(memory: readonly AtlasMemoryEntry[] = []): Atlas {
     return false;
   }
   for (const [from, to] of connections) {
-    if (from === to || seen.has(key(from, to))) continue;
+    if (from === to || !nodes.has(from) || !nodes.has(to) || seen.has(key(from, to))) continue;
     if (canReach(to, from)) {
       // Conflicting historical prerequisites remain navigable as a cross-link.
       references.push([from, to]);
@@ -85,7 +108,7 @@ export function buildAtlas(memory: readonly AtlasMemoryEntry[] = []): Atlas {
     edges.push({ from, to, kind: "prerequisite" });
   }
   for (const [from, to] of references) {
-    if (from === to || seen.has(key(from, to))) continue;
+    if (from === to || !nodes.has(from) || !nodes.has(to) || seen.has(key(from, to))) continue;
     seen.add(key(from, to));
     nodes.get(from)!.relatedIds.push(to);
     nodes.get(to)!.relatedIds.push(from);
@@ -101,7 +124,7 @@ const insetX = 30;
 const bandInset = 46;
 const bandGap = 20;
 export type SubjectBand = { subject: string; top: number; bottom: number };
-export type PlacedNode = AtlasNode & { x: number; y: number; rank: number };
+export type PlacedNode = AtlasNode & { x: number; y: number; rank: number; column: number };
 export interface PlacedAtlas {
   nodes: PlacedNode[];
   edges: (AtlasEdge & { path: string; crossSubject: boolean })[];
@@ -111,7 +134,7 @@ export interface PlacedAtlas {
 }
 
 /** Longest prerequisite depth fixes every edge's direction. Primary subtrees reserve disjoint leaf rows. */
-export function placeAtlas(atlas: Atlas): PlacedAtlas {
+export function placeAtlas(atlas: Atlas, { packIsolated = false } = {}): PlacedAtlas {
   const { nodes, edges } = atlas;
   const byId = new Map(nodes.map(node => [node.id, node]));
   const outgoing = new Map(nodes.map(node => [node.id, [] as string[]]));
@@ -136,13 +159,15 @@ export function placeAtlas(atlas: Atlas): PlacedAtlas {
     if (primary) tree.get(primary)!.push(id);
     rootOf.set(id, primary ? rootOf.get(primary)! : id);
   }
-  // Keep connected trees adjacent, even when the connection is only a cross-link.
+  // Interactive overviews reveal lateral links on selection. They must not
+  // reorder the trees or pull a previously packed topic into a new row.
+  const layoutEdges = packIsolated ? edges.filter(edge => edge.kind === "prerequisite") : edges;
   const groups = new Map<string, string>();
   function groupOf(root: string) {
     while (groups.has(root)) root = groups.get(root)!;
     return root;
   }
-  for (const { from, to } of edges) {
+  for (const { from, to } of layoutEdges) {
     if (byId.get(from)!.subject !== byId.get(to)!.subject) continue;
     const first = groupOf(rootOf.get(from)!);
     const second = groupOf(rootOf.get(to)!);
@@ -182,17 +207,34 @@ export function placeAtlas(atlas: Atlas): PlacedAtlas {
     rootsBySubject.set(subject,members);
   }
   const bands: SubjectBand[] = [];
+  const linked = new Set(layoutEdges.flatMap(edge => [edge.from, edge.to]));
+  const packed = new Map<string, number>();
   let top = 0;
   for (const subject of atlasSubjects(nodes)) {
     let cursor = top + bandInset;
-    for (const root of rootsBySubject.get(subject) ?? []) cursor = placeTree(root,cursor);
+    const isolated: AtlasNode[] = [];
+    for (const root of rootsBySubject.get(subject) ?? []) {
+      if (packIsolated && !linked.has(root.id)) isolated.push(root);
+      else cursor = placeTree(root,cursor);
+    }
+    // Singletons share rows below the trees without inventing prerequisites.
+    for (let i = 0; i < isolated.length; i++) {
+      const id = isolated[i].id;
+      packed.set(id, i % 3);
+      y.set(id, cursor + Math.floor(i / 3) * (nodeSize.height + rowGap));
+    }
+    if (isolated.length) cursor += Math.ceil(isolated.length / 3) * (nodeSize.height + rowGap) + 9;
     const bottom = cursor - rowGap - 9 + 24;
     bands.push({subject,top,bottom});
     top = bottom + bandGap;
   }
-  const placed = ordered.map(id => ({ ...byId.get(id)!, rank: rank.get(id)!, x: insetX + rank.get(id)! * (nodeSize.width + colGap), y: y.get(id)! }));
+  const placed = ordered.map(id => {
+    const column = packed.get(id) ?? rank.get(id)!;
+    return { ...byId.get(id)!, rank: rank.get(id)!, column,
+      x: insetX + column * (nodeSize.width + colGap), y: y.get(id)! };
+  });
   const columns: PlacedNode[][] = [];
-  for (const node of placed) (columns[node.rank] ??= []).push(node);
+  for (const node of placed) (columns[node.column] ??= []).push(node);
   const width = 2 * insetX + Math.max(1, columns.length) * (nodeSize.width + colGap) - colGap;
   const height = Math.max(200, top - bandGap);
   const positions = new Map(placed.map(node => [node.id, node]));
@@ -219,18 +261,18 @@ function smoothLine(points: Point[]) {
   return `${path} L ${points[points.length - 1].join(" ")}`;
 }
 function edgePath(a: PlacedNode, b: PlacedNode, columns: PlacedNode[][], upperLane: number, lowerLane: number): string {
-  const [from, to] = a.rank <= b.rank ? [a, b] : [b, a];
+  const [from, to] = a.column <= b.column ? [a, b] : [b, a];
   const x = from.x + nodeSize.width;
   const y = from.y + nodeSize.height / 2;
   const end = to.x;
   const bottom = to.y + nodeSize.height / 2;
-  if (from.rank === to.rank) return smoothLine([[x, y], [x + 18, y], [x + 18, bottom], [x, bottom]]);
-  if (to.rank === from.rank + 1) {
+  if (from.column === to.column) return smoothLine([[x, y], [x + 18, y], [x + 18, bottom], [x, bottom]]);
+  if (to.column === from.column + 1) {
     const middle = (x + end) / 2;
     return `M ${x} ${y} C ${middle} ${y}, ${middle} ${bottom}, ${end} ${bottom}`;
   }
   // Long cross-branch links turn in the gutters, passing between the cards in intervening columns.
-  const between = columns.slice(from.rank + 1, to.rank).flat();
+  const between = columns.slice(from.column + 1, to.column).flat();
   const targetY = (y + bottom) / 2;
   const lanes = [targetY, upperLane, lowerLane];
   for (const node of between) lanes.push(node.y - 10, node.y + nodeSize.height + 10);

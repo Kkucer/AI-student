@@ -22,7 +22,7 @@ export function studySelection(id: string | undefined, topic?: TopicMemory): Stu
 }
 
 export function studyLink(topic: AtlasTopic, entry: StudyFocus) {
-  return "/learn?" + new URLSearchParams({ topic: topic.id, mode: entry.mode, focus: entry.id });
+  return "/learn?" + new URLSearchParams({ topic: topic.id, focus: entry.id });
 }
 
 export function studyQuestion(topic: AtlasTopic, entry: StudyFocus & { body?: string }) {

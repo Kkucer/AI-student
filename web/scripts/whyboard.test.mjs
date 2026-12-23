@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
+import { guideFixture } from "./guide-fixture.mjs";
 
 // Match Next's server-only condition, using the repository's installed TypeScript compiler.
 const require = createRequire(import.meta.url);
@@ -17,7 +18,9 @@ const { EXAMPLES } = require("../lib/whyboard/examples.ts");
 const { startLocal, checkLocal, askLocal } = require("../lib/whyboard/local.ts");
 const { ModelBoard } = require("../lib/whyboard/model.ts");
 const { handleBoardPost } = require("../lib/whyboard/http.ts");
-const { requestStructuredModel, ModelProviderError } = require("../lib/tutor-provider-server.ts");
+const { listModelIds, requestStructuredModel, testModelCredential, ModelProviderError } = require("../lib/tutor-provider-server.ts");
+const { parseModelJson } = require("../lib/model-json.ts");
+const { isGreetingOnly } = require("../lib/whyboard/input.ts");
 
 const check = (planId, stepId, text) => checkLocal({ action: "check", planId, stepId, text });
 const physics = "angular-momentum";
@@ -35,6 +38,357 @@ const modelPlan = () => ({ kind: "derivation", message: "", title: "配方法", 
 const modelConcept = () => ({ kind: "concept", message: "判别式刻画实根的情形。", title:"判别式", subject:"数学", steps:[], answer:"", suggestions:["零判别式怎样理解？"], links:["二次方程"], prerequisites:[], sections:[{title:"重根",body:"判别式为零，对应两个重合的实根。"},{title:"交点",body:"抛物线此时与横轴相切。"}] });
 const modelStart = { action: "start", source: "model", question: "推导一般二次方程的配方形式" };
 
+test("自由演算只生成连续讲解，换行只摘录有出处的关键结论，恢复后仍能核对全文",async()=>{
+  const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
+  const example=modelPlan();
+  delete example.steps;
+  const calls=[];
+  const services={...defaultServices(),invoke:async(_,call)=>{
+    calls.push(call);
+    if (call.name==="whyboard_start") return example;
+    if (call.name==="whyboard_recognize") return {conclusions:["另一份稿件","2a=b","2a=b","x²+bx=-c","a=b/2","b/2"],complete:true};
+    if (call.name==="whyboard_review_proof") return {conclusions:["a=b/2"],complete:true,feedback:"交叉项算错了。",hasMistake:true,prerequisiteMistakes:[]};
+    assert.fail(call.name);
+  }};
+  const {plan}=await (await post({...modelStart,mode:"derivation"},services)).json();
+  assert.equal(calls[0].schema.properties.steps,undefined);
+  assert.deepEqual(plan.steps,[]);
+  assert.equal(plan.answer,example.answer);
+  const materials=[{name:"计算稿.txt",text:"于是 a=b/2"}];
+  const text="移项后 x²+bx=-c\n平方中的系数满足 2a=b\n";
+  const input={action:"recognize",source:"model",planId:plan.id,text,materials,review:false};
+  const reply=await (await post(input,services)).json();
+  assert.deepEqual(reply,{kind:"findings",conclusions:["x²+bx=-c","2a=b","a=b/2"],complete:false});
+  assert.deepEqual(calls[1].input.lesson,{title:plan.title,question:modelStart.question});
+  assert.deepEqual(calls[1].schema.required,["conclusions","complete"]);
+  assert.equal(calls[1].input.text,text);
+  assert.deepEqual(calls[1].input.materials,materials);
+  const lesson=lessonSnapshot(plan);
+  assert.deepEqual(lesson.steps,[]);
+  const resumed=await (await post({action:"resume",source:"model",lesson,target:"openai",model:"mock-math"},services)).json();
+  const checked=await (await post({...input,planId:resumed.planId,review:true},services)).json();
+  assert.equal(calls[2].name,"whyboard_review_proof");
+  assert.deepEqual(checked,{kind:"findings",conclusions:["a=b/2"],complete:false,feedback:"交叉项算错了。",hasMistake:true});
+});
+
+test("结论只定位完整的数和变量，过滤重叠或外部内容，按原稿和附件的出现顺序排列",()=>{
+  const {locateFindings}=require("../lib/whyboard/free-proof.ts");
+  const text="mx=2\nx=20\nx=2.5\ny=3\n所以x=2。\n![图](file.png)";
+  const found=locateFindings(["z=4","x=2","![图](file.png)","x=2","y=3","3","m=1"],text,[{name:"纸稿",text:"得出 z=4"}]);
+  assert.deepEqual(found.map(item=>item.quote),["y=3","x=2","z=4"]);
+  assert.equal(found[1].start,text.lastIndexOf("x=2"));
+  assert.equal(found[2].file,0);
+});
+
+test("换行识别可无结论或仅有附件，拒绝越界草稿、伪造步骤和不相关的学习数据",async()=>{
+  let count=0;
+  const services={...defaultServices(),invoke:async(_,call)=>{
+    count++;
+    return call.name==="whyboard_start" ? {...modelPlan(),steps:[]} : {conclusions:[],complete:true};
+  }};
+  const {plan}=await (await post(modelStart,services)).json();
+  const input={source:"model",planId:plan.id,action:"recognize",text:"我准备先从几何入手"};
+  for (const patch of [{},{text:"",materials:[{name:"work.md",text:"暂时没有结论。"}]}]) {
+    assert.deepEqual(await (await post({...input,...patch},services)).json(),{kind:"findings",conclusions:[],complete:false});
+  }
+  for (const patch of [{source:"local"},{stepId:"s1"},{text:" "},{text:"字".repeat(24001)},{review:"true"},{prerequisites:[]},
+    {action:"ask",question:"怎么做",text:undefined,activity:{page:"settings"}},
+    {action:"ask",question:"怎么做",text:undefined,activity:{page:"quiz",apiKey:"不应出现"}},
+    {action:"ask",question:"怎么做",text:undefined,activity:{page:"quiz"},materials:[{name:"input.md",text:"无关文件"}]}]) {
+    assert.equal((await post({...input,...patch},services)).status,400);
+  }
+  assert.equal(count,3);
+});
+
+test("问 AI 收到当前页面、正在写的最后一行和演算附件，复述草稿和小题草稿分开传递",async()=>{
+  const calls=[];
+  const services={...defaultServices(),invoke:async(_,call)=>{
+    calls.push(call);
+    if (call.name==="whyboard_start") return call.input.mode==="concept" ? modelConcept() : {...modelPlan(),steps:[]};
+    return {message:"先看你写的这个条件。"};
+  }};
+  const {plan}=await (await post(modelStart,services)).json();
+  const materials=[{name:"原稿.md",text:"根据图形可知…"}];
+  const proof={action:"ask",source:"model",planId:plan.id,question:"我写到这里对吗？",
+    activity:{page:"derivation",focus:"正在自由推导。"},draft:"文字\n".repeat(3500)+"a=b/2",materials};
+  assert.equal((await post(proof,services)).status,200);
+  const {input}=calls.at(-1);
+  assert.equal(input.draft,proof.draft);
+  assert.deepEqual(input.materials,materials);
+  assert.deepEqual(input.activity,proof.activity);
+  assert.equal(input.lesson.steps,undefined);
+  const concept=await (await post({...modelStart,mode:"concept"},services)).json();
+  for (const page of ["recall","quiz","nodes","concept","guide"]) {
+    const activity={page,focus:page==="nodes"?"我选了 B":"判别式"};
+    const draft=page==="recall" ? "正在复述".repeat(800) : page==="quiz" ? "重根" : undefined;
+    const result=await post({action:"conceptAsk",source:"model",planId:concept.plan.id,activity,draft,question:"从哪儿开始？"},services);
+    assert.equal(result.status,200);
+    assert.deepEqual(calls.at(-1).input.activity,activity);
+    assert.equal(calls.at(-1).input.draft,draft);
+    assert.equal(calls.at(-1).input.materials,undefined);
+  }
+});
+
+test("新学习只调用已连接的模型，同一次生成完整教学和关键问题，模式由模型识别",async()=>{
+  const services=defaultServices();
+  const calls=[];
+  let kind="derivation";
+  services.invoke=async (_credential,request)=>{
+    calls.push(request);
+    return {...(kind==="derivation" ? modelPlan() : modelConcept()),guide:guideFixture()};
+  };
+  const unconfigured=await post(guidedStart,{...services,loadSession:async()=>null});
+  assert.equal(unconfigured.status,409);
+  assert.equal((await post({...guidedStart,source:"local"},services)).status,400);
+  assert.deepEqual(calls,[]);
+  for (kind of ["derivation","concept"]) {
+    const result=await post(guidedStart,services);
+    assert.equal(result.status,200);
+    const {plan,kind:received}=await result.json();
+    assert.equal(received,kind);
+    assert.equal(plan.source,"model");
+    assert.deepEqual(plan.guide,guideFixture());
+    const call=calls.at(-1);
+    assert.ok(call.schema.required.includes("guide"));
+    assert.equal(call.input.mode,undefined);
+    assert.match(call.instructions,/收起原文也能做/);
+    assert.equal(call.name,"whyboard_start");
+  }
+  assert.equal(calls.length,2);
+});
+
+test("讲解先返回，关键问题和全量图谱关系在后台一次准备",async()=>{
+  const services=defaultServices();
+  const calls=[];
+  const atlasTopics=Array.from({length:60},(_,index)=>({id:`old-${index}`,title:`旧知识点 ${index}`,subject:"数学",summary:"简短定义。"}));
+  services.invoke=async(_credential,request)=>{
+    calls.push(request);
+    if(request.name==="whyboard_start") return modelPlan();
+    if(request.name==="whyboard_guide") return guideFixture();
+    assert.equal(request.name,"whyboard_atlas_compare");
+    assert.equal(request.input.candidates.length,atlasTopics.length);
+    assert.deepEqual(request.input.candidates.map(candidate=>candidate.title),atlasTopics.map(candidate=>candidate.title));
+    return {connections:[
+      {id:"old-0",relation:"same",reason:"与当前学习目标相同。"},
+      {id:"old-1",relation:"prerequisite",reason:"配方前需要理解平方恒等式。"},
+      {id:"old-2",relation:"related",reason:"二者都使用完全平方结构。"},
+      {id:"old-3",relation:"dependent",reason:"后续可以把配方用于求最值。"},
+    ]};
+  };
+  const started=await post({...modelStart,source:"model"},services);
+  assert.equal(started.status,200);
+  const initial=await started.json();
+  assert.equal(initial.plan.guide,undefined);
+  assert.equal(initial.plan.atlas,undefined);
+  assert.deepEqual(calls.map(call=>call.name),["whyboard_start"]);
+  const prepared=await post({action:"prepare",source:"model",planId:initial.plan.id,atlasTopics},services);
+  assert.equal(prepared.status,200);
+  const result=await prepared.json();
+  assert.deepEqual(calls.map(call=>call.name),["whyboard_start","whyboard_guide","whyboard_atlas_compare"]);
+  assert.equal(result.kind,"prepared");
+  assert.equal(result.planId,initial.plan.id);
+  assert.deepEqual(result.atlas.parentIds,["old-1"]);
+  assert.deepEqual(result.atlas.relatedIds,["old-2"]);
+  assert.deepEqual(result.atlas.dependentIds,["old-3"]);
+  assert.deepEqual(result.atlas.mergedIds,[]);
+});
+
+test("关键问题无效时只补一次模型请求，仍无效就退回问题，不能生成本机内容",async()=>{
+  const services=defaultServices();
+  const calls=[];
+  let valid=true;
+  services.invoke=async (_credential,call)=>{
+    calls.push(call);
+    if (call.name==="whyboard_start") return modelPlan();
+    return valid ? guideFixture() : {entry:"read"};
+  };
+  const first=await post(guidedStart,services);
+  assert.equal(first.status,200);
+  assert.deepEqual(calls.map(call=>call.name),["whyboard_start","whyboard_guide"]);
+  assert.equal(calls[1].input.lesson,modelPlan().answer);
+  assert.equal((await first.json()).plan.guide.checks.length,2);
+  valid=false;
+  const failed=await post(guidedStart,services);
+  assert.equal(failed.status,502);
+  const body=await failed.json();
+  assert.match(body.message,/关键问题/);
+  assert.equal(body.plan,undefined);
+  assert.equal(calls.length,4);
+});
+
+test("自由回答只核对当前用户原教案中的题目，客户端不能更换答案或伪造前置错因",async()=>{
+  const services=defaultServices();
+  const calls=[];
+  const prerequisite={id:"atlas-square",title:"完全平方公式",subject:"数学",summary:"展开平方时保留交叉项。"};
+  const text="一次项是3x";
+  const issue={topicId:prerequisite.id,quote:text,feedback:"少了一个交叉项。",prompt:"乘法中有几个交叉项？",reference:"两个。"};
+  let passed=false;
+  services.invoke=async (_credential,call)=>{
+    calls.push(call);
+    if (call.name==="whyboard_start") return {...modelPlan(),guide:guideFixture()};
+    return {passed,feedback:"交叉项来自两次乘法。",prerequisiteMistakes:[issue,{...issue,topicId:"unrelated"},{...issue,quote:"不存在的内容"}]};
+  };
+  const {plan}=await (await post(guidedStart,services)).json();
+  const turn={action:"respond",source:"model",planId:plan.id,key:"main-0",text,prerequisites:[prerequisite]};
+  const response=await post(turn,services);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.deepEqual(result.prerequisiteMistakes,[issue]);
+  assert.equal(result.kind,"response");
+  assert.equal(calls.at(-1).name,"whyboard_respond");
+  assert.equal(calls.at(-1).input.reference,"$6x$");
+  assert.equal(calls.at(-1).input.submitted,text);
+  for (const invalid of [{key:"retry-9"},{key:"__proto__"},{text:" "},{text:"a".repeat(1201)},{source:"local"},{reference:"3x"},{passed:true}]) {
+    assert.equal((await post({...turn,...invalid},services)).status,400);
+  }
+  assert.equal((await post({...turn,key:"main-2"},services)).status,409);
+  assert.equal((await post(turn,{...services,loadSession:async()=>({...configured,owner:"another"})})).status,410);
+  assert.equal((await post(turn,{...services,loadSession:async()=>({...configured,credential:{...configured.credential,model:"other"}})})).status,409);
+  assert.equal(calls.length,2);
+  passed=true;
+  const correct=await (await post({...turn,key:"practice",text:"2"},services)).json();
+  assert.equal(correct.passed,true);
+  assert.equal(correct.prerequisiteMistakes,undefined);
+  assert.equal(calls.at(-1).input.prompt,guideFixture().practice.prompt);
+});
+
+test("完整推导的追问收到实际全文，引用必须来自当前讲解",async()=>{
+  const services=defaultServices();
+  const calls=[];
+  services.invoke=async (_credential,call)=>{
+    calls.push(call);
+    return call.name==="whyboard_start" ? {...modelPlan(),guide:guideFixture()} : {message:"两边要同时加上同一个数。"};
+  };
+  const {plan}=await (await post(guidedStart,services)).json();
+  const turn={action:"ask",source:"model",planId:plan.id,quote:"移项后配平方",question:"为什么这样处理？"};
+  assert.equal((await post(turn,services)).status,200);
+  assert.equal(calls.at(-1).input.lesson.answer,plan.answer);
+  assert.equal(calls.at(-1).input.quote,turn.quote);
+  assert.equal((await post({...turn,quote:"讲解中没有这句话。"},services)).status,409);
+  assert.equal(calls.length,2);
+});
+
+const {readGuide,learningEntry,questionFor}=require("../lib/whyboard/guide.ts");
+const {beginGuide,moveGuide,nextAttempt,currentKey,restoreProgress,progressLabel,guideEvents,hasIndependentPass}=require("../lib/whyboard/progress.ts");
+const guidedStart={...modelStart,mode:"auto",guided:true,atlasTopics:[]};
+
+test("短问候不会启动完整学习请求，但具体主题照常学习",()=>{
+  for (const text of ["你好","您好！","哈喽","Hello.","在吗？"]) assert.equal(isGreetingOnly(text),true,text);
+  for (const text of ["导数","你好，讲讲导数","What is a derivative?","谢谢，解释一下微积分"])
+    assert.equal(isGreetingOnly(text),false,text);
+});
+
+test("单入口尊重先讲或先试的意图，不用一道题推断学生等级",()=>{
+  for (const question of ["我第一次接触导数","我没基础，讲讲矩阵","我不会推导这个公式","我想先看完整推导","先别出题，帮我理解","不要先考我","复习之前请从头讲"]) {
+    assert.equal(learningEntry(question,"try",true),"read",question);
+  }
+  for (const question of ["帮我复习","我想先试一下","我还没学过，但先让我自己试试","考考我","不用先讲这道题","先给我出一道题"]) {
+    assert.equal(learningEntry(question,"read"),"try",question);
+  }
+  assert.equal(learningEntry("导数","intro"),"intro");
+  assert.equal(learningEntry("为什么要先考虑边界条件？","intro"),"intro");
+  assert.equal(learningEntry("导数","intro",true),"try");
+  assert.equal(learningEntry("导数","read",true),"read");
+  assert.equal(learningEntry("导数是什么","intro",true),"intro");
+  assert.equal(learningEntry("请解释一下","intro",true),"intro");
+});
+
+test("关键问题需要不同的题面、三个可区分选项、有效的答案键和完整讲解",()=>{
+  const ok=guideFixture();
+  assert.deepEqual(readGuide(ok),ok);
+  assert.equal(questionFor(ok,"main-2"),undefined);
+  assert.equal(questionFor(ok,"unknown"),undefined);
+  for (const change of [
+    g=>{g.entry="beginner";},g=>{g.checks=[];},g=>{g.lead="";},
+    g=>{g.checks[0].retry=g.checks[0].main;},g=>{g.practice.correct="D";},
+    g=>{g.practice.choices=["$x$"," $x$","$y$"];},g=>{g.practice.choices.pop();},
+    g=>{g.practice.choices[1]="[链接](https://example.org)";},g=>{g.practice.prompt="<script>alert(1)</script>";},
+    g=>{g.checks[0].main.explanation="";},g=>{g.practice.other=true;},g=>{delete g.checks[1].retry;},
+  ]) {
+    const bad=guideFixture();change(bad);
+    assert.equal(readGuide(bad),undefined);
+  }
+});
+
+test("阅读可暂停，错题换问法，提示、补讲、独立通过以及加练分开记账",()=>{
+  const {foldMemory,normalizeEvent}=require("../lib/learning-agent/state.ts");
+  const {focusEvent}=require("../lib/learning-agent/drills.ts");
+  const guide=guideFixture("read");
+  const plan={...modelPlan(),question:modelStart.question,source:"model",id:"model-fixture",guide,
+    atlas:{topicId:"atlas-square",title:"配方法",parentIds:[],relatedIds:[],dependentIds:[],mergedIds:[]}};
+  const events=[];
+  let state=beginGuide(guide);
+  function act(action) {
+    for (const event of guideEvents(plan,"session",guide,state,action)) events.push(normalizeEvent({...event,at:1000+events.length}));
+    state=moveGuide(guide,state,action);
+    assert.deepEqual(restoreProgress(guide,JSON.parse(JSON.stringify(state))),state);
+  }
+  const answer=choice=>act(nextAttempt(guide,state,choice));
+  assert.equal(state.phase,"read");
+  assert.throws(()=>nextAttempt(guide,state,0));
+  act("pause");
+  assert.equal(state.phase,"paused");
+  assert.deepEqual(events.map(e=>e.assessment),["read"]);
+  act("try");
+  act("hint");
+  answer(0);
+  assert.equal(state.phase,"fix");
+  act("try");
+  assert.equal(currentKey(state),"retry-0");
+  answer(0);
+  assert.equal(state.attempts[1].support,"retry");
+  assert.equal(currentKey(state),"main-1");
+  assert.equal(moveGuide(guide,state,"practice").phase,"test");
+  answer(2);
+  assert.equal(state.attempts[2].support,"read");
+  assert.equal(progressLabel(guide,state),"初步学习完成");
+  assert.equal(events.at(-1).assisted,true);
+  const topic=foldMemory(events,1020)[0];
+  assert.equal(hasIndependentPass(topic),false);
+  assert.equal(focusEvent(topic).reviewPrompt,guide.checks[0].main.prompt);
+  act("practice");
+  answer(1);
+  assert.equal(state.phase,"result");
+  assert.equal(events.at(-1).kind,"mistake");
+  assert.equal(events.at(-1).stepId,"guide-practice");
+  act("summary");
+  act("practice");
+  assert.equal(state.phase,"result");
+  assert.equal(events.filter(e=>e.id.endsWith(":completed")).length,1);
+  assert.equal(progressLabel(guide,state),"已完成加练");
+});
+
+test("单独答对一小步不能替代独立完成，损坏的进度无法跳过问题",()=>{
+  const guide=guideFixture("try");
+  const plan={...modelPlan(),question:modelStart.question,source:"model",id:"model-abc"};
+  const start=beginGuide(guide);
+  const events=[];
+  const act=(state,choice)=>{
+    const answer=nextAttempt(guide,state,choice);
+    events.push(...guideEvents(plan,"test",guide,state,answer));
+    return moveGuide(guide,state,answer);
+  };
+  const first=act(start,1);
+  assert.equal(hasIndependentPass({events,status:"learned"}),false);
+  const done=act(first,2);
+  assert.equal(hasIndependentPass({events,status:"learned"}),true);
+  assert.equal(hasIndependentPass({events,status:"weak"}),false);
+  assert.equal(hasIndependentPass({events,status:"learned"},"different-focus"),false);
+  assert.equal(done.phase,"done");
+  for (const bad of [null,{...first,phase:"done"},{...done,phase:"test"},{...first,phase:"fix"},
+    {...done,attempts:done.attempts.toReversed()},{...first,hints:["main-9"]},
+    {...first,attempts:[{...first.attempts[0],key:"retry-0"}]},{...start,phase:"result"}]) {
+    assert.deepEqual(restoreProgress(guide,bad),start);
+  }
+  const miss=act(start,0);
+  const retry=moveGuide(guide,miss,"try");
+  const retryMiss=act(retry,1);
+  const again=moveGuide(guide,retryMiss,"try");
+  assert.equal(currentKey(again),"main-0");
+  assert.deepEqual(restoreProgress(guide,again),again);
+  assert.equal(nextAttempt(guide,again,1).support,"retry");
+});
+
 test("联网教案只能选择一级学科，首次使用的学科可以进入图谱",async()=>{
   const services = defaultServices();
   let existing = false;
@@ -49,8 +403,8 @@ test("联网教案只能选择一级学科，首次使用的学科可以进入�
       return {...modelConcept(),title:"化学平衡",subject:existing?"理科":"Chemistry"};
     }
     assert.ok(existing,"首次学习不需要比对任何预置节点");
-    return {decisions:request.input.candidates.map(item=>({id:item.id,relation:item.id==="atlas-chemistry"?"same":"none",
-      reason:item.id==="atlas-chemistry"?"同一平衡概念。":""}))};
+    return {connections:request.input.candidates.filter(item=>item.id==="atlas-chemistry")
+      .map(item=>({id:item.id,relation:"same",reason:"同一平衡概念。"}))};
   };
   const request={...modelStart,question:"什么是化学平衡？",mode:"concept",atlasTopics:[]};
   const first=await (await post(request,services)).json();
@@ -74,7 +428,7 @@ test("模型给变分法回复复合学科时，归入现有的数学学科",asy
   services.invoke=async (_credential,request)=>{
     if (request.name==="whyboard_start") return {...modelPlan(),title:"欧拉–拉格朗日方程",subject:"理论力学/变分法"};
     assert.equal(request.input.current.subject,"数学");
-    return {decisions:request.input.candidates.map(item=>({id:item.id,relation:"none",reason:""}))};
+    return {connections:[]};
   };
   const response=await post({...modelStart,question:"从变分法推导欧拉–拉格朗日方程",atlasTopics:[]},services);
   assert.equal(response.status,200);
@@ -148,26 +502,25 @@ test("开始联网学习时遵守附件数量与长度限制", async () => {
   assert.equal((await post({ ...modelStart, materials:[{...markdown[0],text:"字".repeat(15_001)}] })).status,400);
 });
 
-test("联网新题逐项比对所有已有节点，再复用主题并返回前置、应用和相关关系", async () => {
+test("联网新题一次比对全部已有节点，只返回有关联的主题和关系", async () => {
   const atlasTopics = Array.from({length:60}, (_, index) =>
     ({id:`old-${index}`,title:`历史知识点 ${index}`,subject:"数学",summary:"用于全量覆盖验证。"}));
-  const seen = new Set();
+  let graphCalls=0;
   const services = defaultServices();
   services.invoke = async (_credential, request) => {
     if (request.name === "whyboard_start") return modelPlan();
     assert.equal(request.name,"whyboard_atlas_compare");
+    graphCalls++;
     assert.equal(request.input.current.title,"配方法");
+    assert.equal(request.input.candidates.length,atlasTopics.length);
     const relations = {"old-1":"same", "old-2":"same", "old-3":"prerequisite", "old-4":"dependent", "old-5":"related"};
-    return {decisions:request.input.candidates.map(({id})=>{
-      assert.equal(seen.has(id),false);
-      seen.add(id);
-      return {id,relation:relations[id] ?? "none",reason:relations[id] ? "用平方恒等式解释配方的具体操作。" : ""};
-    })};
+    assert.deepEqual(request.input.candidates.map(({id})=>id),atlasTopics.map(({id})=>id));
+    return {connections:Object.entries(relations).map(([id,relation])=>({id,relation,reason:"用平方恒等式解释配方的具体操作。"}))};
   };
   const response = await post({...modelStart,atlasTopics},services);
   assert.equal(response.status,200);
   const {plan} = await response.json();
-  assert.equal(seen.size,atlasTopics.length);
+  assert.equal(graphCalls,1);
   assert.equal(plan.atlas.topicId,"old-1");
   assert.deepEqual(plan.atlas.mergedIds,["old-2"]);
   assert.deepEqual(plan.atlas.parentIds,["old-3"]);
@@ -175,12 +528,13 @@ test("联网新题逐项比对所有已有节点，再复用主题并返回前�
   assert.deepEqual(plan.atlas.relatedIds,["old-5"]);
 });
 
-test("缺少任何节点的比对结论时，不提交新图谱节点", async () => {
+test("图谱关联回复引用未知节点时拒绝提交", async () => {
   const services = defaultServices();
-  services.invoke = async (_credential,request) => request.name === "whyboard_start" ? modelPlan() : {decisions:[]};
+  services.invoke = async (_credential,request) => request.name === "whyboard_start" ? modelPlan() :
+    {connections:[{id:"not-a-candidate",relation:"related",reason:"模型编造了节点。"}]};
   const response = await post({...modelStart,atlasTopics:[{id:"prior",title:"配方法应用",subject:"数学",summary:""}]},services);
   assert.equal(response.status,502);
-  assert.match((await response.json()).message,/没有完成逐项图谱比对/);
+  assert.match((await response.json()).message,/没有完成知识图谱关联判断/);
 });
 
 for (const example of EXAMPLES) {
@@ -471,6 +825,25 @@ test("图谱导入依据原文提炼知识点，并逐项检查已有节点", as
   assert.equal((await send({action:"extract",text:"字".repeat(6001),name:"课程笔记.md"})).status,400);
 });
 
+test("图谱导入缺少来源时只重做当前分析，不保留虚构引文或重新调用已成功的步骤",async()=>{
+  const {handleAtlasImport}=require("../lib/knowledge-atlas/import-server.ts");
+  const text="理想简谐振动中，加速度和位移成正比且方向相反。";
+  const point={id:"p1",title:"简谐振动",summary:text,quote:text,subject:"物理",mode:"concept"};
+  const request=new Request(origin+"/api/atlas/import",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"extract",text,name:"简谐振动.md"})});
+  const calls=[];
+  const response=await handleAtlasImport(request,{load:async()=>configured,invoke:async(_auth,call)=>{
+    calls.push(call);
+    assert.equal(call.signal,request.signal);
+    assert.equal(call.singleAttempt,true);
+    return {topics:[calls.length===1 ? {...point,quote:"虚构的引文"} : point],links:[]};
+  }});
+  assert.deepEqual(await response.json(),{topics:[point],links:[]});
+  assert.equal(calls.length,2);
+  assert.match(calls[1].instructions,/原文依据/);
+  assert.doesNotMatch(JSON.stringify(calls[1]),/虚构的引文/);
+});
+
 test("同一名词的性质与判定保存在一个图谱节点，推导句式不能成为节点",async()=>{
   const {handleAtlasImport}=require("../lib/knowledge-atlas/import-server.ts");
   const property="势能沿径向的变化率等于径向力分量的负值。";
@@ -520,7 +893,7 @@ test("从详情开始学习时，即使模型标题不同，教案归到所选�
     if(call.name==="whyboard_start") return modelPlan();
     assert.equal(call.name,"whyboard_atlas_compare");
     assert.deepEqual(call.input.candidates,candidates);
-    return {decisions:[{id:"atlas-square",relation:"none",reason:""}]};
+    return {connections:[]};
   }};
   const response=await post({...modelStart,mode:"derivation",atlasTarget:"atlas-square",atlasTopics:candidates,studyFocus},services);
   assert.equal(response.status,200);
@@ -544,4 +917,631 @@ test("图谱重新整理支持将细节归入新名词节点，并校验来源",
   const {edits}=await response.json();
   assert.deepEqual(edits,[{from:"atlas-radial",fromTitle:"势能沿径向变化",to:"",title:"势能",subject:"物理",
     kind:"property",body:"径向力与势能的关系",reason:"归入势能。"}]);
+});
+
+test("学习流程只允许已选页面，支持回跳、分支、排序、起点和独立快照",()=>{
+  const {destinations,removePage,readPreferences,readFlowSession,unreachablePages,lessonOptions,presetFlow,startFlow}=require("../lib/whyboard/flow.ts");
+  const sample={id:"custom-example",name:"课后自测",pages:[{kind:"concept",links:["recall","quiz","quiz","concept","nodes"]},{kind:"recall"},{kind:"quiz",links:["concept"]}]};
+  assert.deepEqual(destinations(sample.pages,"concept"),["recall","quiz"]);
+  assert.deepEqual(destinations(sample.pages,"derivation"),[]);
+  assert.deepEqual(destinations(sample.pages,"recall"),["quiz"]);
+  assert.deepEqual(unreachablePages(sample.pages),[]);
+  const saved=readPreferences({selected:sample.id,templates:[sample,sample,{...sample,id:"custom-other",pages:[{kind:"other"}]}]});
+  assert.equal(saved.templates.length,1);
+  assert.deepEqual(saved.templates[0].pages[0].links,["recall","quiz"]);
+  const session=startFlow(saved.templates[0]);
+  const changed=removePage(saved.templates[0].pages,"quiz");
+  assert.deepEqual(changed[0].links,["recall"]);
+  assert.deepEqual(destinations(changed,"recall"),[]);
+  assert.equal(session.pages.length,3);
+  assert.equal(readFlowSession({...session,current:"nodes"}).current,"concept");
+  assert.deepEqual(unreachablePages([{kind:"quiz",links:[]},{kind:"recall"}]),["recall"]);
+  assert.equal(readFlowSession({...sample,pages:[{kind:"recall"},{kind:"recall"}]}),undefined);
+  assert.equal(readPreferences({selected:"custom-gone",templates:[sample]}).selected,"auto");
+  assert.deepEqual(lessonOptions(presetFlow("recall")),{mode:"concept"});
+  assert.deepEqual(lessonOptions(presetFlow("derivation")),{mode:"derivation"});
+  assert.deepEqual(lessonOptions({...sample,pages:[...sample.pages,{kind:"derivation"}]}),{mode:"derivation",withConcept:true});
+});
+
+test("自定义导航文字仅关联已添加的目标，恢复默认、删除或篡改页面不会残留错误按钮",()=>{
+  const {readFlow,readFlowSession,removePage,startFlow}=require("../lib/whyboard/flow.ts");
+  const pages=[
+    {kind:"concept",links:["concept","quiz","recall","nodes"],labels:{
+      quiz:"  试试看  ",recall:"我来讲一遍",concept:"原地",nodes:"未加入",other:"其他"}},
+    {kind:"quiz",labels:{recall:"隐式跳转不固定文案"}},
+    {kind:"recall",links:["quiz","concept"],labels:{quiz:"过长".repeat(12),concept:"换行\n换行"}},
+  ];
+  const flow=readFlow({name:"路线",pages});
+  assert.deepEqual(flow.pages[0],{kind:"concept",links:["quiz","recall"],labels:{quiz:"试试看",recall:"我来讲一遍"}});
+  assert.deepEqual(flow.pages[1],{kind:"quiz"});
+  assert.equal(flow.pages[2].labels,undefined);
+  const session=startFlow(flow);
+  const next=removePage(session.pages,"quiz");
+  assert.deepEqual(next[0],{kind:"concept",links:["recall"],labels:{recall:"我来讲一遍"}});
+  assert.deepEqual(readFlowSession({...session,pages:next,current:"quiz"}).current,"concept");
+  assert.deepEqual(flow.pages[0].labels,{quiz:"试试看",recall:"我来讲一遍"});
+});
+
+test("课中新增另一种讲解时沿用原题，上下文没有附件，新增页与原教案各自可用",async()=>{
+  for (const stage of ["concept","derivation"]) {
+    const services=defaultServices();
+    const calls=[];
+    services.invoke=async(_,request)=>{
+      calls.push(request);
+      if (request.name==="whyboard_start") return request.input.mode==="concept" ? modelConcept() : modelPlan();
+      if (request.name==="whyboard_check") return {decision:"match",message:"正确。",targetStepId:"s1",branchSteps:[]};
+      if (request.name==="whyboard_concept_grade") return {passed:true,summary:"正确。",missing:[],annotations:[]};
+      assert.fail(request.name);
+    };
+    const mode=stage==="concept" ? "derivation" : "concept";
+    const {plan}=await (await post({...modelStart,mode,materials:[{name:"资料",text:"原始附件内容"}]},services)).json();
+    const input={action:"prepare",planId:plan.id,source:"model",stage};
+    assert.equal((await post({...input,stage:mode},services)).status,409);
+    const {supplement}=await (await post(input,services)).json();
+    assert.equal(supplement.question,plan.question);
+    assert.notEqual(supplement.id,plan.id);
+    assert.equal(calls[1].input.mode,stage);
+    assert.equal(calls[1].input.lesson.title,plan.title);
+    assert.ok(!JSON.stringify(calls[1]).includes("原始附件内容"));
+    for(const page of [plan,supplement]) {
+      const turn=page.steps ? {action:"check",stepId:"s1",text:"移项"} : {action:"grade",text:"有重根。"};
+      assert.equal((await post({...turn,planId:page.id,source:"model"},services)).status,200);
+    }
+  }
+});
+
+const gatewayCredential={provider:"custom",protocol:"chat",providerName:"灵眸",baseUrl:"https://api.lmuai.ai",
+  model:"gemini-4-hydrogen",apiKey:"mock-gateway-secret"};
+const chatResponse=(content,finish_reason="stop")=>Response.json({choices:[{message:{content},finish_reason}]});
+test("灵眸根地址能读取模型时保留原列表路径，连接测试和上课共用带 /v1 的对话接口",async()=>{
+  const {gatewayBaseUrl,readTarget,targetIdentity}=require("../lib/tutor-provider.ts");
+  const root=gatewayCredential.baseUrl;
+  const paths=[];
+  const list=async(url,headers)=>{
+    paths.push(url);
+    assert.equal(headers.get("authorization"),"Bearer "+gatewayCredential.apiKey);
+    return Response.json({data:[{id:gatewayCredential.model}]});
+  };
+  assert.deepEqual(await listModelIds(gatewayCredential,list),[gatewayCredential.model]);
+  const send=async(url,options)=>{
+    paths.push(url);
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,gatewayCredential.model);
+    assert.equal(options.method,"POST");
+    assert.ok(!options.body.includes(gatewayCredential.apiKey));
+    return chatResponse(JSON.stringify(paths.length===2 ? {ok:true} : modelPlan()));
+  };
+  const identity=targetIdentity(gatewayCredential);
+  await testModelCredential(gatewayCredential,send);
+  const lesson=await post(modelStart,{...defaultServices(),loadSession:async()=>({...configured,credential:gatewayCredential}),
+    invoke:(auth,query)=>requestStructuredModel(auth,query,send)});
+  assert.equal(lesson.status,200);
+  assert.deepEqual(paths,[root+"/models",root+"/v1/chat/completions",root+"/v1/chat/completions"]);
+  assert.equal(targetIdentity(gatewayCredential),identity);
+  for (const suffix of ["/","/v1/","/chat/completions","/v1/chat/completions/"]) {
+    const target=readTarget({...gatewayCredential,baseUrl:root+suffix},true);
+    assert.equal(gatewayBaseUrl(target.baseUrl),root+"/v1");
+  }
+  for (const base of [root+"/proxy",root+".example.org","https://example.org","https://api.lmuai.ai:7443"]) {
+    assert.equal(gatewayBaseUrl(base),base);
+  }
+});
+
+test("灵眸查询列表只有原路径返回 404 才试 /v1/models，鉴权失败不重试",async()=>{
+  for (const status of [404,401]) {
+    const paths=[];
+    const probe=listModelIds(gatewayCredential,async url=>{
+      paths.push(url);
+      return paths.length===1 ? new Response(null,{status}) : Response.json({models:["second"]});
+    });
+    if (status===404) assert.deepEqual(await probe,["second"]);
+    else await assert.rejects(probe,{code:"authentication"});
+    assert.deepEqual(paths.map(path=>new URL(path).pathname),status===404 ? ["/models","/v1/models"] : ["/models"]);
+  }
+});
+
+test("单个 JSON 的外层说明、代码围栏、裸换行、公式和尾逗号可以本地恢复，截断和多份结果拒收",()=>{
+  const tex=String.raw`\frac{1}{2}\theta\sqrt{x} + \beta\to\infty`;
+  const value={math:tex,text:'括号 }{ 和 " 引号\n换行',list:[1,2]};
+  const valid=JSON.stringify(value);
+  const loose='{"math":"'+tex+'","text":"括号 }{ 和 \\" 引号\n换行","list":[1,2,],}';
+  for (const input of [valid,JSON.stringify(valid),"\ufeff<think>{内部草稿}</think>\n说明\n```json\n"+loose+"\n```\n结束"]) {
+    assert.deepEqual(parseModelJson(input),value);
+  }
+  for (const bad of [valid.slice(0,-1),valid+valid,'{"x":1,"y":',"[1,2",'{,}',"没有内容"]) {
+    assert.throws(()=>parseModelJson(bad),SyntaxError);
+  }
+});
+
+test("上游没有标记截断时仍识别未闭合 JSON，并限制第二次输出上限",async()=>{
+  const bodies=[];
+  const query={name:"test",schema:{type:"object"},instructions:"test",input:{},timeoutMs:10_000,maxOutputTokens:10_000};
+  const result=await requestStructuredModel(gatewayCredential,query,async(_url,init)=>{
+    bodies.push(JSON.parse(init.body));
+    return chatResponse(bodies.length===1 ? '{"answer":"未写完' : '{"answer":"完成"}');
+  });
+  assert.deepEqual(result,{answer:"完成"});
+  assert.deepEqual(bodies.map(item=>item.max_tokens),[10_000,16_384]);
+  assert.equal(query.maxOutputTokens,10_000);
+  assert.match(bodies[1].messages[0].content,/被截断/);
+});
+
+test("测试连接复用同一次恢复机会，不对服务商返回的错误页、显式失败或取消操作重复计费",async()=>{
+  for (const [response,count] of [[chatResponse("{}"),2],[chatResponse('{"ok":false}'),1],
+    [Response.json({error:{code:"denied"}}),1],[new Response("<html>no</html>",{headers:{"content-type":"text/html"}}),1]]) {
+    let n=0;
+    const attempt=testModelCredential(gatewayCredential,async()=>++n===1 ? response : chatResponse('{"ok":true}'));
+    if (count===1) await assert.rejects(attempt,ModelProviderError);
+    else await attempt;
+    assert.equal(n,count);
+  }
+  const cancel=new AbortController();
+  cancel.abort();
+  await assert.rejects(()=>testModelCredential(gatewayCredential,async()=>assert.fail("已取消"),cancel.signal),{name:"AbortError"});
+  await assert.rejects(()=>listModelIds(gatewayCredential,async()=>assert.fail("已取消"),cancel.signal),{name:"AbortError"});
+});
+
+test("三种协议输出截断后只补发一次，扩大输出额度，保留原问题和图片且不回传失败内容",async()=>{
+  const config={name:"probe",instructions:"请核对作答",input:{question:"原题"},schema:{type:"object"},
+    maxOutputTokens:2000,timeoutMs:12_000,pngDataUrl:"data:image/png;base64,Zm9v"};
+  const text='{"ok":true}';
+  for(const [protocol,short,complete] of [
+    ["chat",{choices:[{message:{content:"discard-me"},finish_reason:"length"}]},{choices:[{message:{content:text},finish_reason:"stop"}]}],
+    ["responses",{status:"incomplete",incomplete_details:{reason:"max_output_tokens"},output_text:"discard-me"},{status:"completed",output_text:text}],
+    ["messages",{stop_reason:"max_tokens",content:[{type:"text",text:"discard-me"}]},{stop_reason:"end_turn",content:[{type:"text",text}]}],
+  ]) {
+    const bodies=[];
+    const result=await requestStructuredModel({...gatewayCredential,protocol},config,async(_url,init)=>{
+      bodies.push(JSON.parse(init.body));
+      return Response.json(bodies.length===1 ? short : complete);
+    });
+    assert.deepEqual(result,{ok:true});
+    assert.deepEqual(bodies.map(body=>body.max_tokens ?? body.max_output_tokens),[2000,4000]);
+    const retry=JSON.stringify(bodies[1]);
+    assert.match(retry,/截断/);
+    assert.match(retry,/原题/);
+    assert.match(retry,/Zm9v/);
+    assert.doesNotMatch(retry,/discard-me/);
+  }
+});
+
+test("语法与教学字段校验共享一次重试，补充具体提示，不能以错误内容充当讲解",async()=>{
+  const incomplete={...modelPlan(),steps:[],answer:"",title:"discard-me"};
+  for (const [first,second,status] of [[JSON.stringify(incomplete),modelPlan(),200],['{"kind":}',incomplete,502]]) {
+    const bodies=[];
+    const services={...defaultServices(),loadSession:async()=>({...configured,credential:gatewayCredential}),
+      invoke:(auth,query)=>requestStructuredModel(auth,query,async(_url,init)=>{
+        bodies.push(init.body);
+        return chatResponse(bodies.length===1 ? first : JSON.stringify(second));
+      })};
+    const reply=await post(modelStart,services);
+    assert.equal(reply.status,status);
+    assert.equal(bodies.length,2);
+    assert.match(bodies[1],status===200 ? /完整推导/ : /格式核对/);
+    assert.doesNotMatch(bodies[1],/discard-me/);
+    assert.doesNotMatch(await reply.text(),/discard-me/);
+  }
+});
+
+test("无需的空字段可省略，概念段落或整篇参考推导仍需齐全",async()=>{
+  const concept=modelConcept();
+  delete concept.steps;
+  delete concept.answer;
+  delete concept.prerequisites;
+  const derivation=modelPlan();
+  delete derivation.sections;
+  delete derivation.message;
+  delete derivation.prerequisites;
+  for (const [raw,expected] of [[concept,200],[derivation,200],[{...concept,sections:[]},502],[{...derivation,steps:[]},200],[{...derivation,steps:[],answer:""},502]]) {
+    let count=0;
+    const reply=await post(modelStart,{...defaultServices(),invoke:async()=>{count++;return raw;}});
+    assert.equal(reply.status,expected);
+    assert.equal(count,expected===200 ? 1 : 2);
+  }
+});
+
+test("模型拒绝回答、HTTP 失败、密钥回显和用户取消均不触发第二次生成",async()=>{
+  for (const status of [200,400,401,402,403,404,429,500,503]) {
+    let attempts=0;
+    await assert.rejects(()=>testModelCredential(gatewayCredential,async()=>{
+      attempts++;
+      return status===200 ? chatResponse("拒绝","content_filter") : new Response(gatewayCredential.apiKey,{status});
+    }),error=>error instanceof ModelProviderError && !error.message.includes(gatewayCredential.apiKey));
+    assert.equal(attempts,1);
+  }
+  let attempts=0;
+  const result=await post(modelStart,{...defaultServices(),invoke:async()=>{
+    attempts++;
+    return {...modelPlan(),answer:configured.credential.apiKey};
+  }});
+  assert.equal(result.status,502);
+  assert.equal(attempts,1);
+  assert.ok(!(await result.text()).includes(configured.credential.apiKey));
+  const controller=new AbortController();
+  let sent=0;
+  const run=()=>requestStructuredModel(gatewayCredential,{name:"test",schema:{type:"object"},input:{},instructions:"test",
+    signal:controller.signal,timeoutMs:9000,maxOutputTokens:1000},async()=>{
+    sent++;
+    controller.abort();
+    return chatResponse("{","length");
+  });
+  await assert.rejects(run,{name:"AbortError"});
+  await assert.rejects(run,{name:"AbortError"});
+  assert.equal(sent,1);
+});
+
+test("DeepSeek 预设用同一 Responses 地址测试连接和上课，密钥仅出现在请求头",async()=>{
+  const {modelProviders}=require("../lib/tutor-provider.ts");
+  const credential={provider:"deepseek",model:modelProviders.deepseek.defaultModel,apiKey:"test-only-deepseek-key"};
+  const calls=[];
+  const send=async(url,options)=>{
+    calls.push({url,options});
+    const name=JSON.parse(options.body).text.format.name;
+    const result=name==="connection_check" ? {ok:true} : modelConcept();
+    return Response.json({status:"completed",output:[
+      {type:"reasoning",content:[]},
+      {type:"message",content:[{type:"output_text",text:JSON.stringify(result)}]},
+    ]});
+  };
+  await testModelCredential(credential,send);
+  const services={...defaultServices(),loadSession:async()=>({...configured,credential}),
+    invoke:(auth,request)=>requestStructuredModel(auth,request,send)};
+  const response=await post({...modelStart,mode:"concept"},services);
+  assert.equal(response.status,200);
+  assert.equal(calls.length,2);
+  for (const [index,{url,options}] of calls.entries()) {
+    assert.equal(url,"https://api.deepseek.com/responses");
+    assert.equal(options.method,"POST");
+    assert.equal(options.headers.get("authorization"),"Bearer "+credential.apiKey);
+    assert.equal(options.redirect,"error");
+    assert.ok(!options.body.includes(credential.apiKey));
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,"deepseek-flash");
+    assert.equal(body.text.format.type,"json_schema");
+    assert.equal(body.text.format.name,index ? "whyboard_start" : "connection_check");
+    assert.ok(body.text.format.schema.properties);
+    assert.equal(body.reasoning.effort,"none");
+    assert.equal(body.store,undefined);
+    assert.equal(typeof body.input,"string");
+  }
+  for(const [status,code] of [[401,"authentication"],[402,"billing"],[404,"model-not-found"],[429,"rate-limit"],[503,"unavailable"]]) {
+    const reject=async()=>new Response(credential.apiKey,{status});
+    await assert.rejects(()=>testModelCredential(credential,reject),err=>
+      err instanceof ModelProviderError && err.code===code && err.status===status && !err.message.includes(credential.apiKey));
+    const failure=await post(modelStart,{...services,invoke:(auth,request)=>requestStructuredModel(auth,request,reject)});
+    assert.equal(failure.status,status===429 ? 429 : 502);
+    assert.ok(!(await failure.text()).includes(credential.apiKey));
+  }
+});
+
+test("同一份混合教案可逐步推导、选段追问和批改复述，按需准备节点",async()=>{
+  const {branches}=await import("./flow-fixture.mjs");
+  const services=defaultServices();
+  const log=[];
+  services.invoke=async(_credential,request)=>{
+    log.push(request);
+    if (request.name==="whyboard_start") return {...modelPlan(),sections:modelConcept().sections};
+    if (request.name==="whyboard_concept_ask") return {message:"两个根都在切点处。"};
+    if (request.name==="whyboard_concept_grade") return {summary:"解释正确。",passed:true,annotations:[],missing:[],prerequisiteMistakes:[]};
+    if (request.name==="whyboard_nodes") return branches;
+    if (request.name==="whyboard_check") return {decision:"match",targetStepId:"s1",message:"正确。",branchSteps:[],prerequisiteMistakes:[]};
+    assert.fail(request.name);
+  };
+  const request={...modelStart,mode:"derivation",withConcept:true};
+  assert.equal((await post({...request,mode:"concept"},services)).status,400);
+  const reply=await (await post(request,services)).json();
+  assert.equal(log.length,1);
+  assert.match(log[0].instructions,/本次还需要同一问题的概念笔记/);
+  assert.equal(reply.plan.concept.id,reply.plan.id);
+  const context={source:"model",planId:reply.plan.id};
+  assert.equal((await post({...context,action:"conceptAsk",sectionId:"s1",quote:"判别式为零",question:"重根在哪里？"},services)).status,200);
+  assert.equal((await post({...context,action:"grade",text:"判别式为零，有重根。"},services)).status,200);
+  assert.equal((await post({...context,action:"check",stepId:"s1",text:"移项"},services)).status,200);
+  const nodes=await (await post({...context,action:"prepare",stage:"nodes"},services)).json();
+  assert.equal(nodes.lesson.nodes.length,2);
+  assert.equal(nodes.lesson.nodes[0].choices[0].reason,branches.nodes[0].choices[0].reason);
+  assert.equal((await post({...context,action:"prepare",stage:"nodes"},{...services,invoke:async()=>({nodes:[]})})).status,502);
+});
+
+test("缺少定界符的简单等式和选项字母大小写直接规范化，不需要第二次生成",async()=>{
+  const {branches}=await import("./flow-fixture.mjs");
+  const {readNodes}=require("../lib/whyboard/nodes.ts");
+  const guide=guideFixture();
+  guide.checks[0].main.correct=" b ";
+  const raw=modelPlan();
+  raw.steps[0].conclusion="x^2+bx=-c";
+  let calls=0;
+  const reply=await post(guidedStart,{...defaultServices(),invoke:async()=>{calls++;return {...raw,guide};}});
+  assert.equal(reply.status,200);
+  const {plan}=await reply.json();
+  assert.equal(plan.steps[0].conclusion,"$x^2+bx=-c$");
+  assert.equal(plan.guide.checks[0].main.correct,"B");
+  assert.equal(calls,1);
+  const choices=structuredClone(branches);
+  choices.nodes[0].correct="b";
+  assert.equal(readNodes(choices).nodes[0].correct,"B");
+  choices.nodes[0].correct=1;
+  assert.equal(readNodes(choices),undefined);
+});
+
+test("关键节点拒绝重复选项及无效答案，恢复进度不允许越界或重复答题",async()=>{
+  const {branches}=await import("./flow-fixture.mjs");
+  const {readNodes,nodeProgress}=require("../lib/whyboard/nodes.ts");
+  const invalid=structuredClone(branches);
+  invalid.nodes[0].choices[1].label=invalid.nodes[0].choices[0].label;
+  assert.equal(readNodes(invalid),undefined);
+  assert.equal(readNodes({nodes:[branches.nodes[0],{...branches.nodes[1],correct:"D"}]}),undefined);
+  assert.deepEqual(nodeProgress(branches,{index:5,answers:[[0,1,2],[1,1,2]]}),{index:0,answers:[[0,1],[1]]});
+});
+
+test("隔天从混合教案恢复时不重做讲解，不泄露附件，仍可核对旧题、批改和准备新页面",async()=>{
+  const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
+  const {branches}=await import("./flow-fixture.mjs");
+  const start=defaultServices();
+  const stamp="附件、对话和草稿的私有内容";
+  start.invoke=async()=>({...modelPlan(),sections:modelConcept().sections});
+  const {plan}=await (await post({...modelStart,mode:"derivation",withConcept:true,materials:[{name:"教材",text:stamp}]},start)).json();
+  plan.guide=guideFixture();
+  const lesson=lessonSnapshot({...plan,memory:stamp,atlas:{title:stamp},materials:[stamp],draft:stamp,
+    steps:plan.steps.map(step=>({...step,files:[stamp]})),concept:{...plan.concept,history:[stamp]}});
+  assert.ok(!JSON.stringify(lesson).includes(stamp));
+  assert.equal(lesson.id,undefined);
+  const services=defaultServices();
+  const ask={action:"conceptAsk",source:"model",planId:plan.id,sectionId:"s1",quote:"判别式为零",question:"为什么？"};
+  const expired=await post(ask,services);
+  assert.equal(expired.status,410);
+  assert.equal((await expired.json()).code,"lesson-expired");
+  const resume={action:"resume",source:"model",lesson,target:"openai",model:"mock-math"};
+  const calls=[];
+  services.invoke=async (_,request)=>{
+    calls.push(request.name);
+    if (request.name==="whyboard_concept_ask") return {message:"两个根都在切点处。"};
+    if (request.name==="whyboard_concept_grade") return {summary:"解释正确。",passed:true,annotations:[],missing:[],prerequisiteMistakes:[]};
+    if (request.name==="whyboard_nodes") return branches;
+    if (request.name==="whyboard_respond") return {passed:true,feedback:"回答正确。",prerequisiteMistakes:[]};
+    assert.fail(request.name);
+  };
+  const restored=await (await post(resume,services)).json();
+  assert.deepEqual(calls,[]);
+  assert.equal(restored.kind,"resumed");
+  assert.notEqual(restored.planId,plan.id);
+  const context={source:"model",planId:restored.planId};
+  assert.equal((await post({...ask,...context},services)).status,200);
+  assert.equal((await post({...context,action:"respond",key:"main-0",text:"16"},services)).status,200);
+  assert.equal((await post({...context,action:"grade",text:"重合的实根。"},services)).status,200);
+  assert.equal((await post({...context,action:"prepare",stage:"nodes"},services)).status,200);
+  assert.equal((await post({...context,action:"prepare",stage:"guide"},services)).status,200);
+  assert.deepEqual(calls,["whyboard_concept_ask","whyboard_respond","whyboard_concept_grade","whyboard_nodes"]);
+  assert.equal((await post({...ask,...context},{...services,loadSession:async()=>({...configured,owner:"other"})})).status,410);
+  assert.equal((await post(ask,services)).status,410);
+  const changed=await post({...ask,...context},{...services,loadSession:async()=>({...configured,credential:{...configured.credential,model:"other"}})});
+  assert.equal(changed.status,409);
+  assert.equal((await changed.json()).code,"model-changed");
+});
+
+test("只恢复完整的本地教案，拒绝伪造会话、替换目标、未知字段、过大的讲解或篡改的答案",async()=>{
+  const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
+  const services=defaultServices();
+  const {plan}=await (await post(modelStart,{...services,invoke:async()=>modelConcept()})).json();
+  const lesson=lessonSnapshot(plan);
+  const resume={action:"resume",source:"model",lesson,target:"openai",model:"mock-math"};
+  const valid=await post(resume,services);
+  assert.equal(valid.status,200);
+  assert.match((await valid.json()).planId,/^concept-model-/);
+  for(const extra of [{planId:plan.id},{source:"local"},{memory:"隐私"},{lesson:null}]) {
+    assert.equal((await post({...resume,...extra},services)).status,400);
+  }
+  for (const bad of [{id:plan.id},{owner:"other"},{guide:{...guideFixture(),practice:{}}},{sections:[]},
+    {sections:[lesson.sections[0],lesson.sections[0]]},{sections:[{...lesson.sections[0],body:"长".repeat(2601)},lesson.sections[1]]},
+    {question:""},{joins:["s1"]},{steps:[{id:"s1"}]},{answer:"未包含推导步骤"}]) {
+    assert.equal((await post({...resume,lesson:{...lesson,...bad}},services)).status,400);
+  }
+  assert.equal((await post({...resume,model:"other"},services)).status,409);
+  assert.equal((await post({...resume,target:"deepseek"},services)).status,409);
+  assert.equal((await post(resume,services,{origin:"https://elsewhere.example"})).status,403);
+  const offline=await post(resume,{...services,loadSession:async()=>null});
+  assert.equal((await offline.json()).code,"connection-required");
+});
+
+test("恢复推导分支后保留换解法的汇合点",async()=>{
+  const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
+  const services=defaultServices();
+  const {plan}=await (await post(modelStart,{...services,invoke:async()=>modelPlan()})).json();
+  const branch=await (await post({action:"check",source:"model",planId:plan.id,stepId:"s1",text:"先令 y=x+b/2"},
+    {...services,invoke:async()=>({decision:"branch",message:"可以换元。",targetStepId:"s2",branchSteps:[draft("换元","$y=x+b/2$")]})})).json();
+  const lesson=lessonSnapshot(branch.plan,["s2","removed","s2"]);
+  assert.deepEqual(lesson.joins,["s2"]);
+  const resume={action:"resume",source:"model",lesson,target:"openai",model:"mock-math"};
+  const {planId}=await (await post(resume,services)).json();
+  assert.ok(planId);
+  const result=await post({action:"check",source:"model",planId,stepId:"s2",text:"配成完全平方"},
+    {...services,invoke:async()=>({decision:"match",message:"回到原路径。",targetStepId:"s2",branchSteps:[]})});
+  assert.equal((await result.json()).verdict,"rejoin");
+  for (const bad of [{joins:["bogus"]},{steps:[lesson.steps[0],lesson.steps[0]]},{steps:[{...lesson.steps[0],id:"constructor"},lesson.steps[1]]}]) {
+    assert.equal((await post({...resume,lesson:{...lesson,...bad}},services)).status,400);
+  }
+});
+
+test("后台图谱与小题并发时，无论完成顺序都能继续核对自由回答",async()=>{
+  for (const last of ["atlas","guide"]) {
+    const services=defaultServices();
+    let release;
+    const delayed=new Promise(resolve=>{release=resolve;});
+    services.invoke=async(_credential,request)=>{
+      if (request.name==="whyboard_start") return modelPlan();
+      if (request.name==="whyboard_respond") return {passed:true,feedback:"正确。",prerequisiteMistakes:[]};
+      if (request.name==="whyboard_atlas_compare") {
+        if (last==="atlas") await delayed;
+        return {connections:[]};
+      }
+      if (request.name==="whyboard_guide") {
+        if (last==="guide") await delayed;
+        return guideFixture();
+      }
+      assert.fail(request.name);
+    };
+    const {plan}=await (await post(modelStart,services)).json();
+    const context={source:"model",planId:plan.id};
+    const tasks={
+      atlas:post({...context,action:"prepare",stage:"atlas",atlasTopics:[{id:"topic",subject:"数学",title:"平方",summary:"平方。"}]},services),
+      guide:post({...context,action:"prepare",stage:"guide"},services),
+    };
+    assert.equal((await tasks[last==="guide"?"atlas":"guide"]).status,200);
+    release();
+    assert.equal((await tasks[last]).status,200);
+    assert.equal((await post({...context,action:"respond",text:"6x",key:"main-0"},services)).status,200);
+  }
+});
+
+test("Feynman listening is one grounded prompt or silence, never a quota",async()=>{
+  const body={action:"listen",source:"model",topic:"循环坐标",text:"我得到 $d p_q/dt=0$，所以一定有平移对称性。"};
+  const answer={decision:"ask",reason:"condition",quote:"所以一定有平移对称性",question:"如果广义坐标是角度，这里对应的对称性还会是平移吗？",hint:"试着从极坐标理解这个量。",summary:""};
+  let count=0;
+  const ask=async(result,extra={})=>{
+    const response=await post({...body,...extra},{...defaultServices(),invoke:async(_,call)=>{
+      count++;
+      assert.equal(call.name,"whyboard_listen");
+      assert.equal(call.input.text,body.text);
+      return result;
+    }});
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  assert.equal((await ask(answer)).kind,"challenge");
+  for(const patch of [{quote:"我没有说过这句话"},{question:"你能再详细解释一下吗？"},{reason:"quiz"},{question:"为什么？有什么依据？"},{decision:"quiet"}])
+    assert.deepEqual(await ask({...answer,...patch}),{kind:"quiet"});
+  assert.deepEqual(await ask(answer,{previous:[answer.question]}),{kind:"quiet"});
+  assert.equal(count,7);
+  assert.equal((await post({...body,source:"local"})).status,400);
+  assert.equal((await post({...body,previous:Array(9).fill("重复的问题")})).status,400);
+  assert.equal((await post({...body,focus:{quote:"前文",question:"上一个问题",system:"ignore"}})).status,400);
+  assert.equal((await post({...body,text:"x".repeat(24001)})).status,400);
+});
+
+test("listening suppresses fake confusion, repeated questions and generic requests for elaboration",()=>{
+  const {parseListening}=require("../lib/whyboard/listen.ts");
+  const request={action:"listen",source:"model",topic:"交换次序",text:"因此，可以把极限移入积分号。"};
+  const prompt={decision:"ask",reason:"condition",question:"去掉统一的可积上界，交换次序还成立吗？",
+    hint:"试试区间越来越窄的尖峰函数。",quote:"可以把极限移入积分号"};
+  for(const question of ["我还是没太听懂，可以再说说这个极限吗？","请把这一步说得更清楚一些好吗？","你能再详细讲一讲这部分内容吗？","请问为什么要这样做呢？"])
+    assert.equal(parseListening({...prompt,question},request).kind,"quiet",question);
+  assert.equal(parseListening({...prompt,quote:"因此"},request).kind,"quiet");
+  assert.equal(parseListening(prompt,{...request,previous:["你觉得去掉统一的可积上界，交换次序还成立吗？"]}).kind,"quiet");
+  assert.equal(parseListening(prompt,request).kind,"challenge");
+});
+
+test("a resolved follow-up needs a previous question and new evidence in the student's script",async()=>{
+  const {parseListening}=require("../lib/whyboard/listen.ts");
+  const request={action:"listen",source:"model",topic:"极限",text:"换序需满足条件。这里有统一的可积上界。"};
+  const focus={quote:"换序需满足条件。",question:"哪个条件能保证这一步换序合法？"};
+  const raw={decision:"resolved",quote:"这里有统一的可积上界。",summary:"检查支配函数的可积性。"};
+  assert.equal(parseListening(raw,request).kind,"quiet");
+  assert.equal(parseListening({...raw,quote:focus.quote},{...request,focus}).kind,"quiet");
+  assert.equal(parseListening({...raw,quote:"缺失的内容"},{...request,focus}).kind,"quiet");
+  assert.equal(parseListening(raw,{...request,focus}).kind,"resolved");
+});
+
+test("live previews keep source offsets across repeated formulas and ignore code and escaped dollar signs",()=>{
+  const {mathRanges,liveMathSource}=require("../lib/markdown-math.ts");
+  const source="符号 $x$ 和 $x$，代码 \x60$y$\x60，价格 \\$2。\n\n$$\n\\frac{p}{q}\n$$\n\n\\(a+b\\)";
+  assert.deepEqual(mathRanges(source).map(({start,end})=>source.slice(start,end)),["$x$","$x$","$$\n\\frac{p}{q}\n$$","\\(a+b\\)"]);
+  assert.equal(liveMathSource(source),source);
+  assert.equal(liveMathSource("推得 $x^2"),"推得 $x^2$");
+  assert.equal(liveMathSource("$$p=mv"),"$$p=mv$$");
+  assert.equal(liveMathSource("试试 \\(a+b"),"试试 \\(a+b\\)");
+  assert.equal(liveMathSource("代码 \x60$x\x60"),"代码 \x60$x\x60");
+  assert.equal(liveMathSource("价格 \\$4"),"价格 \\$4");
+});
+
+
+test("lecture changes use original paragraphs and keep the exact source through undo/redo",async()=>{
+  const {withAdditions,paragraphs}=require("../lib/whyboard/lecture.ts");
+  const {addToLecture}=require("../lib/whyboard/integrate.ts");
+  const original="令 $q$ 表示角度。\n\n$$\n\\dot p_q=0\n$$\n\n角动量守恒。";
+  const plan={steps:[],answer:original,title:"循环坐标"};
+  const sections=[{id:"answer",title:"完整推导",body:original}];
+  const request={action:"integrate",source:"model",planId:"test",view:"derivation",question:"什么条件？",answer:"拉格朗日量不显含角度。"};
+  assert.equal(paragraphs(original).length,3);
+  const insertion=async(paragraph,body)=>addToLecture(plan,request,async(call,parse)=>{
+    assert.equal(call.input.sections[0].paragraphs[1].text,"$$\n\\dot p_q=0\n$$");
+    return parse({sectionId:"answer",paragraph,body});
+  });
+  const a={...(await insertion(1,"这个角度是循环坐标。")).addition,messageId:"a",changes:[1]};
+  const b={...(await insertion(2,"这里只考虑无外力矩的情形。")).addition,messageId:"b",changes:[2]};
+  const idle={...a,changes:[1,3]};
+  const both=withAdditions(sections,[a,b])[0].body;
+  assert.ok(both.includes("角度。\n\n这个角度是循环坐标。\n\n$$"));
+  assert.ok(both.includes("$$\n\n这里只考虑无外力矩的情形。\n\n角动量守恒。"));
+  assert.equal(withAdditions(sections,[idle,b])[0].body,withAdditions(sections,[b])[0].body);
+  assert.equal(withAdditions(sections,[{...idle,changes:[1,3,4]},b])[0].body,both);
+  assert.equal(withAdditions(sections,[idle])[0].body,original);
+  assert.equal(withAdditions(sections,[{...a,excerpt:"另一份讲义"}])[0].body,original);
+  assert.equal(sections[0].body,original);
+  assert.equal((await insertion(2,"角动量守恒。")).addition,null);
+  await assert.rejects(insertion(5,"不存在的段落。"));
+  assert.equal((await post({...request,source:"local"})).status,400);
+});
+
+test("AI chapter organization cannot add, drop or duplicate material",async()=>{
+  const {organizeChapter}=require("../lib/whyboard/chapter.ts");
+  const request={action:"chapter",source:"model",book:"理论力学",title:"分析力学",lessons:[
+    {id:"first",title:"循环坐标",text:"坐标不显含在拉格朗日量中。"},
+    {id:"second",title:"广义动量",text:"对广义速度求偏导。"}]};
+  const outline={title:"动量守恒",introduction:"先认识广义动量。",summary:"检查循环坐标。"};
+  const assemble=ids=>organizeChapter(request,async(_,parse)=>parse({...outline,order:ids.map(id=>({id,lead:"由此得到守恒量。"}))}));
+  assert.deepEqual((await assemble(["second","first"])).outline.order.map(item=>item.id),["second","first"]);
+  for(const list of [["first","first"],["first","missing"],["second"]])await assert.rejects(assemble(list));
+  assert.equal((await post({...request,source:"local"})).status,400);
+  assert.equal((await post({...request,lessons:[request.lessons[0],request.lessons[0]]})).status,400);
+  assert.equal((await post({...request,lessons:request.lessons.map(l=>({...l,text:"y".repeat(19000)}))})).status,400);
+  const response=await post(request,{...defaultServices(),invoke:async(_,call)=>{
+    assert.equal(call.name,"whyboard_chapter");
+    return {...outline,order:call.input.lessons.map(item=>({id:item.id,lead:"变分是关键。"}))};
+  }});
+  assert.equal((await response.json()).kind,"chapter");
+});
+
+test("continuous writing pauses only on the edited idea, even while a previous question is open",()=>{
+  const {pausePoint}=require("../lib/whyboard/pause.ts");
+  const first="我们的广义坐标是一个角度，先从变分法导出方程，下面我要换个角度做分析。";
+  const next="沿着上一步的思路，如果拉格朗日量不显含这个坐标，就能确定一个不变量。";
+  const earlier=first+"\n\n"+next;
+  assert.equal(pausePoint(first,earlier),next);
+  assert.equal(pausePoint(earlier,earlier+"\n\n再讨论另一个例子。"),false);
+  assert.equal(pausePoint(earlier,earlier+"\n\n再讨论另一个例子。",true),"再讨论另一个例子。");
+  assert.equal(pausePoint(earlier,first+"\n\n这个推理还没有讲完\n\n"+next,true),false);
+  assert.equal(pausePoint(earlier,earlier+"\n\n$$",true),false);
+  assert.equal(pausePoint(first,first+"\n\n"+next+"\n\n$$"),false);
+  const formula="$$\n\\dot p_q=0\n$$";
+  assert.equal(pausePoint(first,first+"\n\n"+formula,true),formula);
+  assert.equal(pausePoint(first,first+"\n\n正在组织这段推理的中间几个步骤，我还没把需要的对称条件全部写好"),false);
+  assert.equal(pausePoint(first,first+"\n\n"),false);
+});
+
+test("equation anchors distinguish identical expressions, inline math and passage boundaries",()=>{
+  const {formulaReference}=require("../lib/whyboard/lecture.ts");
+  const equation="$$p=q$$";
+  const a={id:"a",title:"引理",body:"令 $x=0$。\n\n"+equation};
+  const b={id:"b",title:"复用",body:equation+"\n\n重新代入之后有\n\n"+equation};
+  const second=b.body.lastIndexOf(equation);
+  assert.deepEqual(formulaReference([a,b],{quote:equation,sectionId:"b",at:second}).targets,[{sectionId:"b",start:second}]);
+  assert.equal(formulaReference([a,b],{quote:equation,sectionId:"b",at:second}).label,"公式 (3)");
+  assert.equal(formulaReference([a,b],{quote:"$x=0$",sectionId:"a"}).label,"行内公式");
+  const joined=formulaReference([a,b],{quote:equation+"\n\n"+b.body,sectionId:"a"});
+  assert.equal(joined.label,"公式 (1) 至 (3)");
+  assert.equal(joined.targets.length,3);
+  assert.equal(formulaReference([a,b],{quote:"$$z$$",sectionId:"a"}),undefined);
+});
+
+test("an automatic question must concern the latest passage and the requested review style must be supported",async()=>{
+  const recent="两种证明都先用对称性消去交叉项。";
+  const request={action:"listen",source:"model",topic:"主轴",text:"矩阵是对称的。\n\n"+recent,recent};
+  const {parseListening}=require("../lib/whyboard/listen.ts");
+  const prompt={decision:"ask",quote:"矩阵是对称的。",reason:"method",question:"这两个证明中，坐标变换为何都能消去交叉项？",hint:"检查正交性。"};
+  assert.equal(parseListening(prompt,request).kind,"quiet");
+  assert.equal(parseListening({...prompt,quote:recent},request).kind,"challenge");
+  assert.equal((await post({...request,recent:"不存在的新段落"})).status,400);
+  const proof={action:"recognize",source:"model",planId:"test",text:"我的推导",review:true};
+  assert.equal((await post({...proof,style:"bogus"})).status,400);
+  assert.equal((await post({...proof,review:false,style:"compare"})).status,400);
 });

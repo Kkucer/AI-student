@@ -2,8 +2,10 @@
 
 import { useSyncExternalStore } from "react";
 import type { Plan } from "@/lib/whyboard/types";
+import type { Progress } from "@/lib/whyboard/progress";
+import type { FlowChange, FlowSession } from "@/lib/whyboard/flow";
 
-export type SavedSession = { sessionId: string; plan: Plan; completed: number; total: number; updated: number };
+export type SavedSession = { lecture?:boolean; sessionId: string; plan: Plan; completed: number; total: number; updated: number; progress?: Progress; flow?: FlowSession };
 const key = "whyboard:sessions:v1";
 const empty: SavedSession[] = [];
 let cached: SavedSession[] = empty;
@@ -18,7 +20,7 @@ function validSession(value: unknown): value is SavedSession {
     typeof plan.id === "string" && typeof plan.title === "string" && typeof plan.question === "string" &&
     typeof plan.subject === "string" && (plan.source === "local" || plan.source === "model") &&
     typeof plan.answer === "string" && (plan.links === undefined || (Array.isArray(plan.links) && plan.links.every(link => typeof link === "string"))) && Array.isArray(plan.suggestions) && plan.suggestions.every(item => typeof item === "string") &&
-    Array.isArray(plan.steps) && plan.steps.length > 0 && plan.steps.every(step => step && [step.id,step.title,step.result,step.hint].every(field => typeof field === "string"));
+    Array.isArray(plan.steps) && (plan.steps.length > 0 || !!plan.answer.trim()) && plan.steps.every(step => step && [step.id,step.title,step.result,step.hint].every(field => typeof field === "string"));
 }
 
 function snapshot(): SavedSession[] {
@@ -50,11 +52,26 @@ function save(records: SavedSession[]) {
   window.dispatchEvent(new Event("whyboard-saved"));
   return !memoryOnly;
 }
-export function createSession(plan: Plan) {
+export function createSession(plan: Plan, flow?:FlowSession, lecture=false) {
   const sessionId = crypto.randomUUID();
-  const session = { sessionId, plan, completed: 0, total: plan.steps.length, updated: Date.now() };
+  const session = { sessionId, plan, flow, lecture, completed: 0, total: 1, updated: Date.now() };
   save([session,...snapshot()]);
   return sessionId;
+}
+export function savePreparedPlan(sessionId: string, plan: Pick<Plan,"id"|"guide"> & Partial<Pick<Plan,"subject"|"atlas">>) {
+  const rows = snapshot();
+  const session = rows.find(row => row.sessionId === sessionId);
+  if (session && session.plan.id === plan.id) save([{...session,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
+}
+export function saveDeskFlow(sessionId: string, change:FlowChange) {
+  const rows=snapshot();
+  const session=rows.find(row=>row.sessionId===sessionId);
+  if (session?.flow) save([{...session,flow:{...session.flow,...change},updated:Date.now()},...rows.filter(row=>row!==session)]);
+}
+export function saveGuideProgress(sessionId: string, progress: Progress) {
+  const rows = snapshot();
+  const session = rows.find(row => row.sessionId === sessionId);
+  if (session) save([{...session,progress,updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function keepProgress(event: Event) {
   const info: unknown = (event as CustomEvent).detail;

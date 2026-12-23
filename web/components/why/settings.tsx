@@ -3,52 +3,112 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, KeyRound, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { isModelId, modelProviders, type ModelProvider } from "@/lib/tutor-provider";
-import { useConnection, readConnection, settingsEndpoint, type Connection } from "./connection";
+import { apiPaths, apiProtocolFromUrl, gatewayBaseUrl, isModelId, modelProviders, presetProtocol, readTarget, type ApiProtocol, type CustomTarget, type ModelConfig, type Preset } from "@/lib/tutor-provider";
+import { getConnection, useConnection, readConnection, settingsEndpoint, settingsFailure, settingsJson, type Connection } from "./connection";
+import { clearDrafts } from "./drafts";
 
-type Operation = "save" | "test" | "remove";
-const providerIds = Object.keys(modelProviders) as ModelProvider[];
+type Operation = "save" | "test" | "remove" | "models";
+const presets = Object.keys(modelProviders) as Preset[];
+type FormFields = CustomTarget & {model:string};
 
+function presetFields(id:Preset):FormFields {
+  const preset=modelProviders[id];
+  return {providerName:preset.label,baseUrl:preset.baseUrl,protocol:presetProtocol(id),model:preset.defaultModel};
+}
+function initialFields(saved:Connection):FormFields {
+  if (saved.provider && saved.provider!=="custom") return {...presetFields(saved.provider),model:saved.model ?? modelProviders[saved.provider].defaultModel};
+  return {providerName:saved.providerName ?? "",model:saved.model ?? "",baseUrl:saved.baseUrl ?? "",protocol:saved.protocol ?? "chat"};
+}
+function sameTarget(a:CustomTarget,b:CustomTarget) {
+  return a.providerName===b.providerName && a.baseUrl===b.baseUrl && a.protocol===b.protocol;
+}
 function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connection)=>void}) {
-  const [provider,setProvider] = useState<ModelProvider>(saved.provider ?? "deepseek");
-  const [model,setModel] = useState(saved.model ?? modelProviders[provider].defaultModel);
+  const [fields,setFields] = useState(()=>initialFields(saved));
+  const {providerName,baseUrl,protocol,model}=fields;
   const [operation,setOperation] = useState<Operation | null>(null);
+  const [catalog,setCatalog] = useState<{url:string;models:string[]} | null>(null);
+  // Only remember the destination. The unsaved key stays in the password input.
+  const [keyUrl,setKeyUrl]=useState("");
+  const [approvedUrl,setApprovedUrl]=useState("");
+  const [hasDraftKey,setHasDraftKey]=useState(false);
   const [feedback,setFeedback] = useState<{error:boolean; text:string} | null>(null);
   const keyInput = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
-  const retain = saved.configured && saved.provider === provider;
+  const target=readTarget({...fields,baseUrl:baseUrl.trim()},saved.scope==="local");
+  const address=readTarget({...fields,providerName:"draft",baseUrl:baseUrl.trim()},saved.scope==="local");
+  const url=address ? gatewayBaseUrl(address.baseUrl) : "";
+  const changedUrl=!!(keyUrl && url && keyUrl!==url);
+  const models=catalog?.url===url ? catalog.models : [];
+  const preset=presets.find(id=>modelProviders[id].label.toLowerCase()===providerName.trim().toLowerCase());
+  const retain = saved.configured && !!target && sameTarget(initialFields(saved),target);
+  const unchanged=retain && saved.model===model.trim() && !hasDraftKey;
+  function change(values:Partial<FormFields>) {
+    const next={...fields,...values};
+    if (next.baseUrl!==baseUrl) setApprovedUrl("");
+    if (!keyUrl && hasDraftKey && values.providerName && values.baseUrl) setKeyUrl(gatewayBaseUrl(values.baseUrl));
+    setFields(next);
+    setFeedback(null);
+  }
   useEffect(()=>()=>controller.current?.abort(),[]);
   async function perform(action: Operation) {
     if (controller.current) return;
     const key = keyInput.current?.value.trim();
+    let config:ModelConfig | undefined;
     if (action !== "remove") {
-      if (!isModelId(model.trim())) {setFeedback({error:true,text:"请填写服务商提供的模型 ID。"});return;}
-      if (!key && !retain) {setFeedback({error:true,text:"请填写此服务商的 API Key。"});keyInput.current?.focus();return;}
+      if (!providerName.trim()) {setFeedback({error:true,text:"请填写供应商名称。"});return;}
+      if (action!=="models" && !isModelId(model.trim())) {setFeedback({error:true,text:"请填写模型 ID，支持带组织名和斜杠的模型名称。"});return;}
+      if (!target) {setFeedback({error:true,text:"请核对 API 地址和接口格式。地址中请勿包含查询参数或密钥。"});return;}
+      if (!key && !retain) {setFeedback({error:true,text:"请填写当前供应商的 API Key。"});keyInput.current?.focus();return;}
+      if (key && changedUrl && approvedUrl!==url) {
+        setFeedback({error:true,text:"地址已更换。请确认是否向新地址使用这把 API Key，或填入新的密钥。"});
+        return;
+      }
+      if (key) setKeyUrl(url);
+      config = preset && sameTarget(target,presetFields(preset)) ? {provider:preset,model:model.trim()} : {provider:"custom",...target,model:model.trim()};
     }
     const request = new AbortController();
     controller.current = request;
-    const timeout = window.setTimeout(()=>request.abort("timeout"),42000);
+    const timeout = window.setTimeout(()=>request.abort("timeout"),saved.scope==="local" && (action==="save" || action==="remove") ? 12_000 : 42_000);
     setOperation(action); setFeedback(null);
     try {
-      const response = await fetch(action === "test" ? `${settingsEndpoint}/test` : settingsEndpoint,{
-        signal:request.signal,cache:"no-store",method:action==="remove"?"DELETE":action==="test"?"POST":"PUT",
+      const probe=action==="test" || action==="models";
+      const response = await fetch(probe ? `${settingsEndpoint}/${action}` : settingsEndpoint,{
+        signal:request.signal,cache:"no-store",method:action==="remove"?"DELETE":probe?"POST":"PUT",
         headers:{"Content-Type":"application/json"},
-        ...(action!=="remove" ? {body:JSON.stringify({provider,model:model.trim(),...(key ? {apiKey:key}: {})})}:{}),
+        ...(action!=="remove" ? {body:JSON.stringify({...config,...(key ? {apiKey:key}: {})})}:{}),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : "模型设置暂时无法保存。请重试。");
-      if (action === "test") {
+      const data = await settingsJson(response);
+      if (action==="models") {
+        if (!Array.isArray(data.models) || !data.models.length || !data.models.every(isModelId)) {
+          throw new Error("没有获取到可用模型。可以直接填写模型 ID。");
+        }
+        setCatalog({url,models:data.models});
+      } else if (action === "test") {
         if (data.ok !== true) throw new Error("未收到连接测试结果，请重试。");
-        setFeedback({error:false,text:"模型已响应测试请求。"});
+        setFeedback({error:false,text:"连接测试通过。模型已返回测试结果，测试不会自动保存配置。"});
       } else {
         const updated = readConnection(data);
+        if (action==="save" && saved.scope==="local") {
+          // Verify the browser can use the HttpOnly session cookie before clearing the field.
+          const confirmed=await getConnection(request.signal);
+          if (!confirmed.configured || !sameTarget(initialFields(confirmed),initialFields(updated)) || confirmed.model!==updated.model) {
+            throw new Error("没有读回刚保存的连接。请允许本站使用 Cookie，并确认本机服务未重启后再保存。");
+          }
+        }
         if (keyInput.current) keyInput.current.value="";
+        setHasDraftKey(false);
+        setKeyUrl("");
+        setApprovedUrl("");
+        if (action==="remove") setCatalog(null);
+        setFields(initialFields(updated));
         onSaved(updated);
-        setFeedback({error:false,text:action==="save" ? "连接已保存。现在可以返回学习，选择联网模型。" : "连接已移除。"});
+        setFeedback({error:false,text:action==="save" ? "连接已保存。返回学习即可提问。" : "连接已移除。"});
       }
     } catch (error) {
       if (!request.signal.aborted || request.signal.reason === "timeout") {
-        setFeedback({error:true,text:request.signal.aborted ? "连接请求超时，请重试。" : error instanceof Error && error.name !== "TypeError" ? error.message : "无法连接设置服务，请重试。"});
+        const message=!request.signal.aborted && error instanceof Error && !(error instanceof TypeError) ?
+          error.message : settingsFailure(saved.scope==="local",request.signal.aborted);
+        setFeedback({error:true,text:(action==="test" ? "模型测试失败。" : action==="models" ? "查询列表失败。" : "")+message});
       }
     } finally { clearTimeout(timeout);controller.current=null;setOperation(null); }
   }
@@ -56,28 +116,62 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
   const busy = operation !== null;
   return <form className="wb-settings-form" onSubmit={e=>{e.preventDefault();void perform("save");}}>
     <div className="wb-form-head"><h2><KeyRound size={21} strokeWidth={1.6} aria-hidden="true"/>模型连接</h2>
-      <span className="wb-connection-state" data-configured={saved.configured}><i/>{saved.configured ? "已保存" : "待配置"}</span></div>
+      <span className="wb-connection-state" data-configured={unchanged}><i/>{unchanged ? "已保存" : saved.configured ? "修改未保存" : "未保存"}</span></div>
     <fieldset disabled={busy || saved.scope==="unavailable"}>
-      <div className="wb-fields-row"><label>服务商<select value={provider} onChange={e=>{
-        const next=e.target.value as ModelProvider;setProvider(next);setModel(next===saved.provider && saved.model?saved.model:modelProviders[next].defaultModel);
-        if (keyInput.current) keyInput.current.value="";setFeedback(null);
-      }}>{providerIds.map(id=><option key={id} value={id}>{modelProviders[id].label}</option>)}</select></label>
-      <label>模型 ID<input type="text" autoComplete="off" spellCheck={false} value={model} list="wb-model-options" maxLength={160} onChange={e=>{setModel(e.target.value);setFeedback(null);}} required/>
-        <datalist id="wb-model-options">{modelProviders[provider].models.map(item=><option key={item.id} value={item.id}/>)}</datalist></label></div>
-      <label>API Key<input ref={keyInput} type="password" spellCheck={false} autoComplete="off" maxLength={1024} placeholder={retain ? "已保存密钥，留空可继续使用" : "粘贴服务商提供的密钥"}/></label>
-      <p className="wb-field-note">{saved.reason || "密钥由服务端保存。可以先测试连接，再保存配置。"}</p>
+      <div className="wb-presets">
+        <span>快速填入</span>
+        {presets.map(id=><button type="button" key={id} onClick={()=>change(presetFields(id))}>{modelProviders[id].label}</button>)}
+      </div>
+      <div className="wb-fields-row">
+        <label>供应商名称<input type="text" autoComplete="off" spellCheck={false} value={providerName} maxLength={64}
+          placeholder="自定义名称" onChange={e=>change({providerName:e.target.value})} required/></label>
+        <label>接口格式<select value={protocol} onChange={e=>{
+          const next=e.target.value as ApiProtocol;
+          const suffix=apiProtocolFromUrl(baseUrl);
+          change({protocol:next,...(suffix && {baseUrl:baseUrl.trim().replace(/\/+$/,"").slice(0,-apiPaths[suffix].length)})});
+        }}>
+          <option value="chat">OpenAI Chat Completions</option>
+          <option value="responses">OpenAI Responses</option>
+          <option value="messages">Anthropic Messages</option>
+        </select></label>
+      </div>
+      <label>API 地址<input type="url" autoComplete="off" autoCapitalize="none" spellCheck={false} value={baseUrl} maxLength={1024}
+        placeholder="https://api.example.com/v1" onChange={e=>change({baseUrl:e.target.value,protocol:apiProtocolFromUrl(e.target.value) ?? protocol})}
+        onBlur={()=>{if (!keyUrl && url && keyInput.current?.value.trim()) setKeyUrl(url);}} required/></label>
+      <p className="wb-field-note wb-endpoint">{address ? <>请求地址 <code>{url + apiPaths[protocol]}</code>
+        {address.baseUrl!==url && <>（已补齐 /v1）</>}</> :
+        <>支持基础地址或完整接口地址。{saved.scope==="local" ? "外部 API 请用 HTTPS，本机可用 localhost 或 127.0.0.1。" : "请使用 HTTPS。"}</>}</p>
+      <label>API Key<input ref={keyInput} type="password" spellCheck={false} autoComplete="off" maxLength={1024}
+        onChange={e=>{const filled=!!e.target.value.trim();setHasDraftKey(filled);setKeyUrl(filled ? url : "");setApprovedUrl("");setCatalog(null);setFeedback(null);}}
+        placeholder={retain ? "已保存密钥，留空可继续使用" : saved.configured ? "原连接的密钥已保留，请填写此连接的密钥" : "粘贴供应商或中转站提供的密钥"}/></label>
+      {changedUrl && <label className="wb-key-destination"><input type="checkbox" checked={approvedUrl===url}
+        onChange={event=>{setApprovedUrl(event.target.checked ? url : "");setFeedback(null);}}/>
+        <span>允许在新地址 <bdi>{url}</bdi> 使用已填的 API Key</span></label>}
+      <div className="wb-model-row">
+        <label>模型 ID<input type="text" autoComplete="off" spellCheck={false} value={model} list="wb-model-options" maxLength={160}
+          placeholder="手动输入模型 ID，或从列表选择" onChange={e=>change({model:e.target.value})} required/>
+          <datalist id="wb-model-options">{(models.length ? models : preset ? modelProviders[preset].models.map(item=>item.id) : []).map(id=><option key={id} value={id}/>)}</datalist>
+        </label>
+        {models.length ? <select aria-label="可用模型" value={models.includes(model)?model:""} onChange={e=>change({model:e.target.value})}>
+          <option value="" disabled>选择模型（{models.length}）</option>
+          {models.map(id=><option key={id} value={id}>{id}</option>)}
+        </select> :
+          <button type="button" className="wb-quiet-button" onClick={()=>void perform("models")}>{operation==="models"?"正在获取…":"获取模型"}</button>}
+      </div>
+      {models.length>0 && <p className="wb-field-note wb-catalog-note">已获取 {models.length} 个模型。{!feedback && "点「测试连接」可验证所选模型能否实际回复。"}</p>}
+      <p className="wb-field-note">{saved.reason || "密钥由服务端保存。可以先测试连接，再保存配置。"}
+        输出被截断或格式有误时，系统最多自动重试一次，可能产生额外费用。</p>
       <div className="wb-form-actions"><button className="wb-button" type="submit">{operation === "save" ? "正在保存…" : "保存连接"}<Check size={17} aria-hidden="true"/></button>
         <button className="wb-quiet-button" type="button" onClick={()=>void perform("test")}>{operation === "test" ? "正在测试…" : "测试连接"}</button>
         {saved.configured && <button className="wb-remove-connection" type="button" onClick={()=>void perform("remove")}>{operation === "remove" ? "正在移除…" : "移除连接"}</button>}
       </div>
     </fieldset>
-    {saved.scope === "unavailable" && <p role="status" className="wb-settings-unavailable">{saved.reason}</p>}
     {feedback && <p className={`wb-form-feedback ${feedback.error ? "error" : "success"}`} role={feedback.error?"alert":"status"}>{feedback.text}</p>}
   </form>;
 }
 
-const learningKeys = new Set(["whyboard:atlas-reorganizations:v1", "whyboard:sessions:v1", "whyboard:concept:sessions:v1", "whyboard:exam-plan:v1"]);
-const learningPrefixes = ["whyboard:desk:v1:", "whyboard:concept:notes:v1:", "whyboard:memory:v1:event:", "whyboard:exam-paper:v1:"];
+const learningKeys = new Set(["whyboard:books:v1", "whyboard:atlas-reorganizations:v1", "whyboard:sessions:v1", "whyboard:concept:sessions:v1", "whyboard:exam-plan:v1"]);
+const learningPrefixes = ["whyboard:teach:v1:", "whyboard:desk:v1:", "whyboard:desk:v2:", "whyboard:concept:notes:v1:", "whyboard:memory:v1:event:", "whyboard:exam-paper:v1:"];
 
 function LearningReset() {
   const [confirm,setConfirm]=useState(false);
@@ -87,13 +181,13 @@ function LearningReset() {
       const storage=window.localStorage;
       const keys=Array.from({length:storage.length},(_,index)=>storage.key(index));
       for (const key of keys) if (key && (learningKeys.has(key) || learningPrefixes.some(prefix=>key.startsWith(prefix)))) storage.removeItem(key);
-      window.sessionStorage.removeItem("whyboard:question-draft:v1");
+      clearDrafts();
       window.location.replace("/learn");
     } catch { setError(true); }
   }
   return <section aria-label="学习数据" className="wb-learning-reset">
     {confirm ? <>
-      <p>清空当前浏览器的学习记录、图谱、复习进度和往期考卷后无法恢复。模型连接会保留。</p>
+      <p>清空当前浏览器的学习记录、讲稿、个人教材、图谱、复习进度和往期考卷后无法恢复。模型连接会保留。</p>
       <div className="wb-form-actions">
         <button type="button" className="wb-quiet-button" onClick={()=>{setConfirm(false);setError(false);}}>取消</button>
         <button type="button" className="wb-quiet-button" onClick={clear}>确认清空学习数据</button>
@@ -107,7 +201,7 @@ export function ModelSettings() {
   const {connection,error,setConnection,reload}=useConnection();
   return <section className="wb-settings-page wb-wrap"><div className="wb-settings-content">
     <Link href="/learn" className="wb-back"><ArrowLeft size={16} aria-hidden="true"/> 返回学习</Link>
-    <div className="wb-page-title"><h1>模型设置</h1><p>连接自己的模型，学习自选题目，批阅复述或进行问答复习。</p></div>
+    <div className="wb-page-title"><h1>模型设置</h1><p>连接模型供应商或 API 中转站。请使用该站点提供的接口地址和密钥。</p></div>
     {connection ? <ConnectionForm saved={connection} onSaved={setConnection}/> : error ? <div className="wb-form-feedback error" role="alert">{error} <button className="wb-inline-action" type="button" onClick={reload}>重新读取</button></div> : <p className="wb-reading-status" role="status"><LoaderCircle size={16} className="wb-spin"/>正在读取连接…</p>}
     <p className="wb-settings-foot"><Link href="/learn">开始学习 <ArrowRight size={15} aria-hidden="true"/></Link></p>
     <LearningReset/>

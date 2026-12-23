@@ -5,11 +5,12 @@ import type { NextResponse } from "next/server";
 import { applicationOrigin, authClient, privateResponse } from "./account-server";
 import { BodyReadError, readBoundedJson } from "./bounded-body";
 import { credentialKey, credentialLoopback, protectCredential, recoverCredential } from "./credential-protection-server";
-import { isModelId, isModelProvider, type ModelCredential } from "./tutor-provider";
+import { isModelId, isModelProvider, readTarget, targetIdentity, type ModelConfig, type ModelCredential } from "./tutor-provider";
+import { allowedModelHost } from "./custom-model-server";
 
 type Settings = { scope: "local" | "account" | "unavailable"; configured: boolean; reason?: string }
-  & Partial<Pick<ModelCredential, "provider" | "model">>;
-type SettingInput = Pick<ModelCredential, "provider" | "model"> & Partial<Pick<ModelCredential, "apiKey">>;
+  & Partial<ModelConfig>;
+type SettingInput = ModelConfig & {apiKey?:string};
 type AccountVault = { scope: "account"; owner: string; key: Buffer; client: ReturnType<typeof databaseClient> };
 type LocalVault = { scope: "local"; origin: string; cookieName: string; legacyName: string; token?: string; legacyToken?: string };
 type Vault = AccountVault | LocalVault | { scope: "unavailable"; reason: string };
@@ -17,10 +18,10 @@ type LocalEntry = { origin: string; expires: number; timer: NodeJS.Timeout; cred
 type TestBudget = { expires: number; count: number };
 
 const localLifetime = 12 * 60 * 60 * 1000;
-const localReason = "密钥仅保存在本机开发服务的内存中，12 小时后到期，重启服务会清除配置。";
+const localReason = "密钥仅保存在本机服务内存中，12 小时后或服务重启时清除。";
 const tokenPattern = /^[a-zA-Z0-9_-]{43}$/;
 const keyPattern = /^[!-~]{8,1024}$/;
-const maxInputBytes = 2048;
+const maxInputBytes = 4096;
 
 const cache = globalThis as typeof globalThis & {
   feynmanTutorCredentialMemory?: {
@@ -59,7 +60,7 @@ function databaseClient(url: string, serviceRole: string) {
 
 async function selectVault(request: Request, requireOrigin = false): Promise<Vault> {
   const origin = trustedOrigin(request, requireOrigin);
-  if (credentialLoopback(request, origin)) {
+  if (credentialLoopback(request, origin, true)) {
     const suffix = createHash("sha256").update(origin).digest("hex").slice(0, 12);
     const cookieName = "feynman_tutor_api_" + suffix;
     const legacyName = "feynman_tutor_" + suffix;
@@ -115,22 +116,37 @@ function clearLocal(vault: LocalVault) {
   memory.local.delete(vault.token);
 }
 
-function associatedData(vault: AccountVault, provider: ModelCredential["provider"]) {
-  return Buffer.from(JSON.stringify(["feynman-tutor-key-v1", vault.owner, provider]));
+function associatedData(vault: AccountVault, config: ModelConfig) {
+  return Buffer.from(JSON.stringify(["feynman-tutor-key-v1", vault.owner, targetIdentity(config)]));
 }
 
 function protect(vault: AccountVault, credential: ModelCredential) {
-  return protectCredential(vault.key, associatedData(vault, credential.provider), credential.apiKey);
+  return protectCredential(vault.key, associatedData(vault, credential), credential.apiKey);
+}
+
+function publicTarget(config: ModelConfig) {
+  return config.provider==="custom" ?
+    {providerName:config.providerName,baseUrl:config.baseUrl,protocol:config.protocol} : undefined;
+}
+
+function parseConfig(provider:unknown,model:unknown,fields:unknown,local:boolean,listOnly=false):ModelConfig {
+  if (!isModelProvider(provider) || (!isModelId(model) && !(listOnly && model===""))) throw new SettingsError(400,"请检查供应商和模型 ID。");
+  if (provider!=="custom") return {provider,model};
+  const target=fields && typeof fields==="object" ? readTarget(fields,local) : undefined;
+  if (!target || !allowedModelHost(new URL(target.baseUrl).hostname,local)) {
+    throw new SettingsError(400,local ? "请检查供应商、接口格式和 API 地址。仅本机回环地址可用 HTTP。" : "请填写有效的供应商和公网 HTTPS 接口地址。");
+  }
+  return {provider,model,...target};
 }
 
 function recover(vault: AccountVault, row: unknown): ModelCredential | null {
   if (!row) return null;
-  const { provider, model, encrypted_key: encrypted } = row as { provider?: unknown; model?: unknown; encrypted_key?: unknown };
+  const { provider, model, target, encrypted_key: encrypted } = row as Record<string,unknown>;
   try {
-    if (!isModelProvider(provider) || !isModelId(model)) throw new Error();
-    const apiKey = recoverCredential(vault.key, associatedData(vault, provider), encrypted);
+    const config=parseConfig(provider,model,target,false);
+    const apiKey = recoverCredential(vault.key, associatedData(vault, config), encrypted);
     if (!keyPattern.test(apiKey)) throw new Error();
-    return { provider, model, apiKey };
+    return { ...config, apiKey };
   } catch {
     throw new SettingsError(409, "已保存的密钥无法读取，请重新填写并保存。");
   }
@@ -157,7 +173,7 @@ export async function loadTutorCredentialSession(request: Request): Promise<{ ow
 function settings(vault: Vault, credential?: ModelCredential | null, reason?: string): Settings {
   return {
     scope: vault.scope, configured: !!credential,
-    ...credential ? { provider: credential.provider, model: credential.model } : {},
+    ...credential ? { provider: credential.provider, model: credential.model, ...publicTarget(credential) } : {},
     reason: reason ?? (vault.scope === "unavailable" ? vault.reason : vault.scope === "local" ? localReason : undefined),
   };
 }
@@ -175,7 +191,7 @@ export async function getTutorSettings(request: Request) {
   }
 }
 
-async function readInput(request: Request, optional: boolean): Promise<SettingInput | undefined> {
+async function readInput(request: Request, optional: boolean, local:boolean, listOnly=false): Promise<SettingInput | undefined> {
   if (!request.body) {
     if (optional) return;
     throw new SettingsError(400, "请填写服务商和模型。");
@@ -192,12 +208,12 @@ async function readInput(request: Request, optional: boolean): Promise<SettingIn
   }
   if (optional && value && typeof value === "object" && !Array.isArray(value) && !Object.keys(value).length) return;
   if (!value || typeof value !== "object" || Array.isArray(value) ||
-    Object.keys(value).some(key => key !== "provider" && key !== "model" && key !== "apiKey") ||
-    !isModelProvider(value.provider) || !isModelId(value.model) ||
+    Object.keys(value).some(key => !["provider","model","apiKey"].includes(key) &&
+      (value.provider!=="custom" || !["providerName","baseUrl","protocol"].includes(key))) ||
     (value.apiKey !== undefined && (typeof value.apiKey !== "string" || !keyPattern.test(value.apiKey)))) {
     throw new SettingsError(400, "请检查服务商、模型名和 API 密钥格式。");
   }
-  return { provider: value.provider, model: value.model, apiKey: value.apiKey };
+  return { ...parseConfig(value.provider,listOnly ? "" : value.model,value,local,listOnly), apiKey: value.apiKey };
 }
 
 function available(vault: Vault): asserts vault is AccountVault | LocalVault {
@@ -205,15 +221,15 @@ function available(vault: Vault): asserts vault is AccountVault | LocalVault {
 }
 
 function completeCredential(input: SettingInput, previous: ModelCredential | null) {
-  const apiKey = input.apiKey ?? (previous?.provider === input.provider ? previous.apiKey : undefined);
-  if (!apiKey) throw new SettingsError(400, "请填写该服务商的 API 密钥。");
-  return { provider: input.provider, model: input.model, apiKey };
+  const apiKey = input.apiKey ?? (previous && targetIdentity(previous)===targetIdentity(input) ? previous.apiKey : undefined);
+  if (!apiKey) throw new SettingsError(400, "请为该供应商和 API 地址填写密钥。");
+  return { ...input, apiKey };
 }
 
 export async function saveTutorSettings(request: Request) {
   const vault = await selectVault(request, true);
   available(vault);
-  const input = await readInput(request, false);
+  const input = await readInput(request, false, vault.scope==="local");
   if (!input) throw new SettingsError(400, "请填写服务商和模型。");
   if (vault.scope === "local") {
     const credential = completeCredential(input, getLocal(vault));
@@ -225,6 +241,7 @@ export async function saveTutorSettings(request: Request) {
   const encrypted = input.apiKey ? protect(vault, { ...input, apiKey: input.apiKey }) : null;
   const { data, error } = await vault.client.rpc("write_tutor_credentials", {
     p_owner: vault.owner, p_provider: input.provider, p_model: input.model, p_encrypted_key: encrypted,
+    ...(input.provider==="custom" && {p_target:publicTarget(input)}),
   });
   if (error) throw new SettingsError(503, "暂时无法保存账户模型配置。");
   const credential = recover(vault, data);
@@ -246,10 +263,10 @@ export async function deleteTutorSettings(request: Request) {
   return privateResponse(settings(vault));
 }
 
-export async function testTutorSettings(request: Request, run: (credential: ModelCredential) => Promise<void>) {
+export async function testTutorSettings(request: Request, run: (credential: ModelCredential) => Promise<void | string[]>, listOnly=false) {
   const vault = await selectVault(request, true);
   available(vault);
-  const input = await readInput(request, true);
+  const input = await readInput(request, true, vault.scope==="local",listOnly);
   const identity = vault.scope === "account" ? "account:" + vault.owner :
     "local:" + (vault.token && getLocal(vault) ? vault.token : vault.origin);
   const now = Date.now();
@@ -265,8 +282,8 @@ export async function testTutorSettings(request: Request, run: (credential: Mode
     const saved = input?.apiKey ? null : await readCredential(vault);
     const credential = input ? completeCredential(input, saved) : saved;
     if (!credential) throw new SettingsError(400, "请填写模型配置后再测试。");
-    await run(credential);
-    return privateResponse({ ok: true });
+    const models=await run(credential);
+    return privateResponse(models ? {models} : {ok:true});
   } finally {
     memory.activeTests.delete(identity);
   }
