@@ -1,6 +1,7 @@
 "use client";
 
 import { InlineMath } from "@/components/inline-math";
+import { StudySheet } from "@/components/why/study-sheet";
 import { LessonAccess, useLessonRequest } from "@/components/why/lesson-request";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,6 +13,7 @@ import { isConceptPlan, saveConceptFlow, saveConceptProgress, savePreparedConcep
 import { DerivationWorkspace } from "@/components/derivation/workspace";
 import { isPlan } from "@/components/derivation/state";
 import { GuideWorkspace } from "@/components/guide/workspace";
+import { Lecture } from "@/components/guide/lecture";
 import { MarkdownView } from "@/components/markdown";
 import { saveDeskFlow, saveGuideProgress, savePreparedPlan, type SavedSession } from "@/components/why/library";
 import { memoryContext, recordLearningBatch } from "@/lib/learning-agent/memory";
@@ -33,6 +35,8 @@ export function FlowWorkspace({row,flow}:Props) {
   const {plan,sessionId}=row;
   const {current,pages}=flow;
   const targets=destinations(pages,current);
+  const guided=flow.automatic;
+  const index=pages.findIndex(page=>page.kind===current);
   const [editing,setEditing]=useState(false);
   const [opened,setOpened]=useState<PageKind[]>([current]);
   const guide=readGuide(plan.guide);
@@ -64,8 +68,9 @@ export function FlowWorkspace({row,flow}:Props) {
     }
     if (reading) {
       if (!notes) return null;
-      const notebook=<ConceptWorkspace key={current} view={current==="recall"?"recall":"read"}
-        plan={{...notes,atlas:plan.atlas,subject:plan.subject}} sessionId={sessionId} onExit={exit}/>;
+      const concept={...notes,atlas:plan.atlas,subject:plan.subject};
+      if(current==="concept") return <Lecture row={row} concept={concept} onPractice={targets.includes("quiz") ? ()=>visit("quiz") : undefined}/>;
+      const notebook=<ConceptWorkspace row={{sessionId,plan:concept,updated:row.updated}} embedded onExit={exit}/>;
       return notes===extra ? <LessonAccess plan={notes}>{notebook}</LessonAccess> : notebook;
     }
     if (current==="quiz") {
@@ -83,14 +88,14 @@ export function FlowWorkspace({row,flow}:Props) {
   }
   return <div className="wf-session" data-page={current} ref={stage} tabIndex={-1}>
     <div className="wf-bar wb-wrap">
-      <Link className="wf-back" href="/learn"><ArrowLeft size={16} aria-hidden="true"/>返回学习</Link>
+      <Link className="wb-study-back" href="/learn"><ArrowLeft size={16} aria-hidden="true"/>返回学习</Link>
       <div className="wf-current" aria-current="step">
-        {!Object.values(pageNames).includes(flow.name) && <span>{flow.name}</span>}
+        {!Object.values(pageNames).includes(flow.name) && <span>{flow.name}{guided && ` · ${index+1}/${pages.length}`}</span>}
         <strong><PageIcon kind={current}/>{pageNames[current]}</strong>
       </div>
-      <button type="button" className="wf-adjust" onClick={()=>setEditing(true)} aria-label="调整本次流程" title="调整本次流程">
+      {guided ? index>0 && <button type="button" className="wf-adjust" onClick={()=>apply(pages,pages[index-1].kind)}><ArrowLeft size={16}/>上一步</button> : <button type="button" className="wf-adjust" onClick={()=>setEditing(true)} aria-label="调整本次流程" title="调整本次流程">
         <Route size={17} aria-hidden="true"/><span>调整流程</span>
-      </button>
+      </button>}
       <nav aria-label="本页导航" className="wf-nav">
         {targets.length ? <PageLinks pages={pages} current={current} onVisit={visit}/> :
           <Link href="/learn">结束学习<Check size={16} aria-hidden="true"/></Link>}
@@ -153,12 +158,11 @@ function PrepareActivity({row,stage,visible}:{row:Row;stage:Activity;visible:boo
   },[stage,id,retry]);
   if (!visible) return null;
   return <section className="wg-stage wb-wrap"><StudyDiscussion plan={row.plan} sessionId={row.sessionId}
-    work={{page:stage==="guide" ? "quiz" : stage,focus:preparing[stage]}}>{trigger=><article className="wg-page">
-    <div className="cx-topic-bar"><h1><InlineMath text={title}/></h1>{trigger}</div>
-    <div className="wg-preparing" role={error?"alert":"status"}>{error ?
+    work={{page:stage==="guide" ? "quiz" : stage,focus:preparing[stage]}}>{trigger=><StudySheet title={title} actions={trigger}>
+    <div className="wb-study-content wf-preparing" role={error?"alert":"status"}>{error ?
       <>{error}<button type="button" className="wb-inline-action" onClick={()=>{setError("");setRetry(n=>n+1);}}>重试</button></> :
       <><LoaderCircle size={17} className="wb-spin" aria-hidden="true"/>{preparing[stage]} </>}</div>
-  </article>}</StudyDiscussion></section>;
+  </StudySheet>}</StudyDiscussion></section>;
 }
 
 function KeyNodes({row,flow,lesson}:Props & {lesson:NodeLesson}) {
@@ -207,26 +211,25 @@ function KeyNodes({row,flow,lesson}:Props & {lesson:NodeLesson}) {
     ...attempts.map(i=>"我选了 "+letters[i]+"。"+node.choices[i].reason)].join("\n");
   return <section className="wg-stage wf-nodes wb-wrap">
     <StudyDiscussion plan={plan} sessionId={sessionId} work={{page:"nodes",focus:context}}>
-    {trigger=><>
-    <div className="cx-topic-bar"><h1><InlineMath text={plan.title}/></h1>{trigger}</div>
-    <div className="wf-node-layout">
+    {trigger=><StudySheet className="wf-node-sheet" title={plan.title} actions={trigger}>
+    <div className="wf-node-layout wb-study-content">
       <nav className="wf-outline" aria-label="选择讲解节点">
         {nodes.map((item,i)=><button type="button" key={i} aria-current={i===index?"step":undefined}
           aria-label={`节点 ${i+1}，${item.title}${solved[i]?"，已完成":""}`} onClick={()=>open(i)}>
           <span data-done={solved[i]}>{solved[i]?<Check size={15}/>:i+1}</span><strong><InlineMath text={item.title}/></strong>
         </button>)}
       </nav>
-      <article className="wf-branch">
+      <section className="wf-branch">
         <h2 ref={heading} tabIndex={-1}><InlineMath text={node.title}/></h2>
         <MarkdownView source={node.lead} className="wf-lead"/>
-        <MarkdownView source={node.prompt} className="wf-prompt"/>
+        <MarkdownView source={node.prompt} className="wg-prompt"/>
         <div className="wg-choices" role="group" aria-label="选择推理方向">
           {node.choices.map((choice,i)=><button type="button" key={i} disabled={solved[index] || attempts.includes(i)}
             data-result={attempts.includes(i) ? letters[i]===node.correct?"right":"wrong" : undefined} onClick={()=>choose(i)}>
             <span className="wg-letter">{letters[i]}</span><MarkdownView source={choice.label}/>
           </button>)}
         </div>
-        {last!==undefined && <div ref={feedback} tabIndex={-1} role="status" className="wf-why" data-passed={solved[index]}>
+        {last!==undefined && <div ref={feedback} tabIndex={-1} role="status" className="wf-why wb-study-feedback" data-passed={solved[index]}>
           <strong>{solved[index]?<CircleCheck size={18}/>:<RotateCcw size={16}/>}{solved[index]?"这条思路成立":"再想想这个条件"}</strong>
           <MarkdownView source={node.choices[last].reason}/>
           {attempts.length>1 && <details><summary>回看其他选择的解释</summary>
@@ -235,9 +238,9 @@ function KeyNodes({row,flow,lesson}:Props & {lesson:NodeLesson}) {
         </div>}
         {complete ? <p className="wf-node-done"><Check size={18}/>已走完全部关键节点，可点选节点回看。</p> :
           solved[index] && <button type="button" className="wb-button" onClick={()=>open(nextIndex)}>下一节点<ArrowRight size={16}/></button>}
-      </article>
+      </section>
     </div>
-    </>}
+    </StudySheet>}
     </StudyDiscussion>
   </section>;
 }

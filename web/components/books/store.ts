@@ -1,4 +1,11 @@
-import { getNotebook, type ConceptSession } from "@/components/concept/store";
+import { getNotebook, isConceptPlan, type ConceptSession } from "@/components/concept/store";
+import { isPlan } from "@/components/derivation/state";
+import { buildAtlas } from "@/lib/knowledge-atlas/graph";
+import { readAtlasPlacement } from "@/lib/knowledge-atlas/placement";
+import { studyDetails } from "@/lib/knowledge-atlas/study-options";
+import { topicDetailLabels } from "@/lib/knowledge-atlas/topic-details";
+import { standardTopic } from "@/lib/knowledge-atlas/topics";
+import type { TopicMemory } from "@/lib/learning-agent/state";
 import { loadPaper } from "@/components/derivation/paper";
 import { scripts, scriptTitle } from "@/components/teach/store";
 import type { SavedSession } from "@/components/why/library";
@@ -6,7 +13,9 @@ import { lessonSections, withAdditions } from "@/lib/whyboard/lecture";
 import type { ChapterOutline, ConceptSection } from "@/lib/whyboard/types";
 import { isRecord, readable } from "@/lib/whyboard/validation";
 
-export type Source={id:string;title:string;subject:string;sections:ConceptSection[];work:ConceptSection[];href?:string};
+export type Source={id:string;title:string;subject:string;sections:ConceptSection[];work:ConceptSection[];href?:string;topicId?:string};
+export const noteId=(topic:string)=>"note:"+topic;
+export const noteHref=(id:string)=>"/library?note="+encodeURIComponent(id);
 type Ordering={title:string; items:string[]; outline?:ChapterOutline};
 export type Chapter=Ordering & {id:string;before?:Ordering};
 export type Book={id:string;title:string;chapters:Chapter[];includeWork:boolean};
@@ -36,7 +45,7 @@ export function originalOrder({id,items,before}:Chapter):Chapter|undefined{
 }
 function isChapter(value:unknown):value is Chapter{
   return isRecord(value) && readable(value.id,100) && typeof value.title==="string" && value.title.length<=140 &&
-    Array.isArray(value.items) && value.items.every(id=>readable(id,100)) && new Set(value.items).size===value.items.length &&
+    Array.isArray(value.items) && value.items.every(id=>readable(id,220)) && new Set(value.items).size===value.items.length &&
     (value.outline===undefined || isOutline(value.outline,value.items));
 }
 function isBook(value:unknown):value is Book{
@@ -59,8 +68,8 @@ export function saveBook(book:Book){
 }
 
 /** Books store links to original work, never a second, stale copy of a long solution. */
-export function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
-  const lessons:Source[]=rows.toSorted((a,b)=>b.updated-a.updated).map(({plan,sessionId})=>{
+function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
+  const lessons:Source[]=rows.toSorted((a,b)=>b.updated-a.updated).map(({plan,sessionId,flow})=>{
     const notes=getNotebook(sessionId);
     const {paper}=loadPaper(plan,sessionId);
     const work:ConceptSection[]=[];
@@ -68,7 +77,11 @@ export function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
     if(paper.feedback)work.push({id:"feedback",title:"推导反馈",body:paper.feedback});
     if(notes.draft.trim())work.push({id:"recall",title:"我的复述",body:notes.draft});
     if(notes.assessment)work.push({id:"review",title:"复述反馈",body:[notes.assessment.summary,...notes.assessment.missing].join("\n\n")});
-    return {id:sessionId,title:plan.title,subject:plan.subject,sections:withAdditions(lessonSections(plan),notes.revisions),work,
+    const extra=flow?.supplement;
+    const companion="steps" in plan && isConceptPlan(plan.concept) ? plan.concept :
+      (isConceptPlan(extra) || isPlan(extra)) && extra.question===plan.question ? extra : undefined;
+    const sections=[...lessonSections(plan),...(companion ? lessonSections(companion) : [])];
+    return {id:sessionId,title:plan.title,subject:plan.subject,sections:withAdditions(sections,notes.revisions),work,
       href:"/learn?"+("steps" in plan?"session":"concept")+"="+encodeURIComponent(sessionId)};
   });
   const personal:Source[]=scripts().filter(doc=>doc.text.trim()).map(doc=>({
@@ -76,6 +89,83 @@ export function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
     work:doc.prompts.filter(prompt=>prompt.summary).map(prompt=>({id:prompt.id,title:"讲稿追问",body:prompt.question+"\n\n"+prompt.summary})),
   }));
   return [...lessons,...personal];
+}
+
+/** Resolve topic aliases on each read. Saved books keep references, including pre-notebook session IDs. */
+export function noteCatalog(sessions:(SavedSession|ConceptSession)[],memory:readonly TopicMemory[]){
+  const originals=sourceList(sessions);
+  const byId=new Map(originals.map(item=>[item.id,item]));
+  const bySession=new Map(sessions.map(row=>[row.sessionId,row.plan]));
+  const aliases=new Map<string,string>();
+  const records=new Map<string,TopicMemory>();
+  for(const record of memory){
+    const id=standardTopic(record)?.id ?? record.topicId;
+    records.set(id,record);
+    for(const key of [record.topicId,...record.aliasIds??[]]) aliases.set(key,id);
+  }
+  const nodes=new Map(buildAtlas(memory).nodes.map(node=>[node.id,node]));
+  const grouped=new Map<string,Source[]>();
+  const personal:Source[]=[];
+  for(const source of originals){
+    const plan=bySession.get(source.id);
+    if(!plan){personal.push(source);continue;}
+    const placement=readAtlasPlacement(plan.atlas);
+    const raw=placement?.studyFocus?.originalTopicId ?? (placement?.topicId.startsWith("pending-") ? placement.mergedIds[0] ?? placement.topicId : placement?.topicId)
+      ?? (plan.source==="model" ? plan.title : plan.id);
+    const id=aliases.get(raw) ?? standardTopic({topicId:raw,title:source.title})?.id ?? raw;
+    const group=grouped.get(id) ?? [];
+    group.push(source);
+    grouped.set(id,group);
+  }
+  const rows:Source[]=[];
+  for(const topicId of new Set([...grouped.keys(),...nodes.keys()])){
+    const lessons=grouped.get(topicId) ?? [];
+    const topic=nodes.get(topicId);
+    const record=records.get(topicId);
+    const title=topic?.title ?? lessons[0].title;
+    const sections:ConceptSection[]=[];
+    const seen=new Set<string>();
+    function add(title:string,body?:string){
+      if(typeof body!=="string" || !body.trim() || seen.has(body.trim()))return;
+      seen.add(body.trim());
+      sections.push({id:`section-${sections.length}`,title,body});
+    }
+    for(const lesson of lessons){
+      const plan=bySession.get(lesson.id)!;
+      add("概念速览",plan.overview);
+      for(const part of lesson.sections)add(lessons.length>1 && lesson.title!==title ? `${lesson.title} · ${part.title}` : part.title,part.body);
+    }
+    if(!lessons.length && topic?.summary!==title && topic?.summary!==topic?.question)add("概念速览",topic?.summary);
+    for(const part of studyDetails(record))add(part.originalTopicId ? part.label : topicDetailLabels[part.kind],part.body);
+    for(const event of record?.events ?? [])if(event.kind==="imported" && !event.topicDetails?.length)add(event.materialName ?? "资料摘录",event.evidence);
+    if(!sections.length){
+      for(const event of record?.events ?? [])add(event.reviewPrompt ?? "学习记录",event.reviewAnswer);
+      if(!sections.length)add("思考问题",topic?.question ?? `什么是${title}？`);
+    }
+    const id=noteId(topicId);
+    const note={id,title,topicId,subject:topic?.subject ?? lessons[0].subject,sections,href:lessons[0]?.href,
+      work:lessons.flatMap(lesson=>lesson.work.map(part=>({...part,id:lesson.id+":"+part.id})))};
+    rows.push(note);
+    byId.set(id,note);
+    for(const lesson of lessons){
+      byId.set(noteId(lesson.id),note);
+      // Links saved while the graph was still being prepared must survive placement.
+      byId.set(noteId("pending-"+bySession.get(lesson.id)!.id),note);
+    }
+  }
+  for(const [key,id] of aliases){
+    const source=byId.get(noteId(id));
+    if(source)byId.set(noteId(key),source);
+  }
+  return {rows:[...rows,...personal],byId};
+}
+
+export function chapterTitle(chapter:Chapter,sources:Map<string,Source>){
+  const explicit=chapter.title.trim();
+  if(explicit && explicit!=="未命名章节")return explicit;
+  const names=[...new Set(chapter.items.map(id=>sources.get(id)?.title).filter(Boolean))];
+  if(!names.length)return chapter.items.length ? "待恢复的笔记" : "";
+  return names.length===1 ? names[0]! : names.length===2 ? names.join("与") : `${names[0]}等 ${names.length} 个主题`;
 }
 export function chapterInput(sources:Source[],includeWork:boolean){
   const budget=Math.floor(36_000/Math.max(sources.length,1));

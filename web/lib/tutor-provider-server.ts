@@ -3,6 +3,7 @@ import { apiPaths, gatewayBaseUrl, isModelId, isModelProvider, modelProviders, p
 import { readModelStream, StreamFailure } from "./provider-sse";
 import { requestGateway } from "./custom-model-server";
 import { IncompleteModelJson, parseModelJson } from "./model-json";
+import { reserveSharedCall, sharedModel } from "./shared-model-server";
 
 type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
 
@@ -80,6 +81,9 @@ function failureCode(status: number): ProviderErrorCode {
 }
 
 function gatewayOptions(credential:ModelCredential) {
+  if (credential.sharedQuota && (credential.provider !== sharedModel.provider || credential.model !== sharedModel.model)) {
+    throw new ModelProviderError(credential.provider, "request");
+  }
   const custom=credential.provider==="custom";
   const protocol=custom ? credential.protocol : presetProtocol(credential.provider);
   const baseUrl=custom ? gatewayBaseUrl(credential.baseUrl) : modelProviders[credential.provider].baseUrl;
@@ -123,7 +127,8 @@ export async function listModelIds(credential:ModelCredential,send:typeof reques
 async function callModel(credential:ModelCredential,request:TextModelRequest|ModelRequest,fetcher:typeof fetch):Promise<string> {
   const { provider, model, apiKey } = credential;
   request.signal?.throwIfAborted();
-  const { instructions, input, maxOutputTokens, timeoutMs, pngDataUrl, imageDetail = "low" } = request;
+  const { instructions, input, timeoutMs, pngDataUrl, imageDetail = "low" } = request;
+  const maxOutputTokens = credential.sharedQuota ? Math.min(request.maxOutputTokens, 8192) : request.maxOutputTokens;
   const format = "schema" in request ? request : null;
   const pngPrefix = "data:image/png;base64,";
   if (!isModelProvider(provider)) throw new TypeError("Unknown model provider");
@@ -165,6 +170,20 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   try {
     const send=async(stream:boolean)=>{
       const serialized=JSON.stringify(stream ? {...body,stream:true} : body);
+      if (credential.sharedQuota) {
+        if (Buffer.byteLength(serialized) > 65_536) {
+          const error = new ModelProviderError(provider, "request", 413);
+          error.message = "内容超过公共模型单次限制，请分段提交或在设置里使用自己的连接。";
+          throw error;
+        }
+        const { owner, perUser, total } = credential.sharedQuota;
+        if (!await reserveSharedCall(owner, perUser, total)) {
+          const error = new ModelProviderError(provider, "rate-limit", 429);
+          error.message = "今日公共模型额度已用完，北京时间零点恢复。也可以在设置里使用自己的连接。";
+          throw error;
+        }
+        signal.throwIfAborted();
+      }
       headers.set("Accept",stream ? "text/event-stream, application/json" : "application/json");
       if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized);
       return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
@@ -176,7 +195,8 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
       signal.throwIfAborted();
       response=await send(false);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ModelProviderError) throw error;
     request.signal?.throwIfAborted();
     throw new ModelProviderError(provider, signal.aborted ? "timeout" : "unavailable");
   }

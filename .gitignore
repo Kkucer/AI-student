@@ -4,6 +4,10 @@
 /web/.pnpm-store/
 /web/.taste-skill/
 /web/*.tsbuildinfo
+**/.env
+**/.env.*
+!**/.env.example
+**/.whyboard/
 **/__pycache__/
 .DS_Store
 .impeccable/review/

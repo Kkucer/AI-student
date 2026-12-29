@@ -1,7 +1,7 @@
 import "server-only";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
-import { loadTutorCredentialSession } from "../tutor-credential-server";
+import { loadStudySession } from "../tutor-credential-server";
 import { ModelProviderError, requestModelText, requestStructuredModel, withModelRecovery } from "../tutor-provider-server";
 import { streamType, type OnPreview } from "../whyboard/stream";
 import { streamResponse } from "../whyboard/stream-server";
@@ -12,7 +12,7 @@ import { BoardError, hasOnly, isRecord, readable } from "../whyboard/validation"
 import { examAnswerLimit, type PaperGrade, type PaperIssue, type PaperQuestion, type PaperTopic } from "./paper";
 import { normalizeExamMath } from "./paper-markdown";
 
-const defaults={load:loadTutorCredentialSession,grade:requestStructuredModel,text:requestModelText};
+const defaults={load:loadStudySession,grade:requestStructuredModel,text:requestModelText};
 const active=new Set<string>();
 const str={type:"string"};
 const verdicts=["correct","incorrect","unanswered"] as const;
@@ -110,7 +110,8 @@ export async function handleExamWork(request:Request,deps=defaults) {
     if (recent!==undefined && (!Array.isArray(recent) || recent.length>6 || !recent.every(turn=>
       isRecord(turn) && (turn.role==="user" || turn.role==="assistant") && readable(turn.content,3000)))) throw new BoardError(400,"追问记录过长，请重新打开对话。");
 
-    const session=await deps.load(request);
+    const session=await deps.load(request, input);
+    if (session instanceof Response) return session;
     if (!session) return json({message:"请在设置中连接模型，再批改或追问试题。"},409);
     if (active.has(session.owner) || active.size>=8) return json({message:"还有一项考试请求在处理中，请稍后重试。"},429);
     const execute=async(signal:AbortSignal,preview?:OnPreview)=>{

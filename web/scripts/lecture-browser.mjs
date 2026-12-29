@@ -73,11 +73,12 @@ const services={
     throw new Error("Unexpected operation "+call.name);
   }
 };
-const page = await browser.newPage({baseURL:base.origin,viewport:{width:1440,height:900},reducedMotion:"reduce"});
+const context = await browser.newContext({baseURL:base.origin,viewport:{width:1440,height:900},reducedMotion:"reduce"});
+const page = await context.newPage();
 page.setDefaultTimeout(16_000);
 page.on("pageerror",error=>errors.push(error.message));
 page.on("console",m=>{if (m.type()==="error" && !/Failed to load resource/.test(m.text())) errors.push(m.text());});
-await page.route("**/*",async route=>{
+await context.route("**/*",async route=>{
   const req=route.request();
   const url=new URL(req.url());
   if (url.origin!==base.origin) return route.abort();
@@ -386,8 +387,23 @@ try {
   await button("学习记录").click();
   await link("个人教材").click();
   await page.getByLabel("教材名称").fill("理论力学");
-  await page.getByLabel("章节标题").fill("分析力学");
   await page.getByRole("checkbox",{name:/从欧拉/}).check();
+  await button("阅读教材").click();
+  await page.locator(".bk-toc").waitFor();
+  assert.match(await page.locator(".bk-chapter h2").first().innerText(),/从欧拉/);
+  assert.doesNotMatch(await page.locator(".bk-document").innerText(),/未命名章节/);
+  await link("单独阅读笔记").click();
+  await page.locator(".bk-single").waitFor();
+  assert.match(await page.locator(".bk-single").innerText(),/计算这个偏导时/);
+  await capture("note-reader",390,844);
+  await link("全部笔记").click();
+  await page.getByLabel("搜索笔记").waitFor();
+  await capture("library-notes");
+  await capture("library-notes-mobile",375,812);
+  await page.getByLabel("搜索笔记").fill("从欧拉");
+  assert.equal(await page.locator(".bk-note-row").count(),1);
+  await link("个人教材").click();
+  await page.getByLabel("章节标题").fill("分析力学");
   await page.getByRole("checkbox",{name:/循环坐标/}).check();
   await capture("lecture-book-mobile",390,844);
   await capture("lecture-book");
@@ -434,6 +450,51 @@ try {
   assert.equal(await page.locator(".bk-control:visible").count(),0);
   assert.equal(requests.filter(r=>r.action==="chapter").length,2);
   await page.emulateMedia({media:"screen"});
+  // Keep an existing book open while another tab revises the source and adds a lesson under a merged topic.
+  const peer=await context.newPage();
+  await peer.goto("/learn?notes=1");
+  await peer.waitForURL("**/library");
+  const {sessionId,linkId}=await peer.evaluate(()=>{
+    const [lesson]=JSON.parse(localStorage.getItem("whyboard:sessions:v1"));
+    const [book]=JSON.parse(localStorage.getItem("whyboard:books:v1"));
+    const key="whyboard:concept:notes:v1:"+lesson.sessionId;
+    const notes=JSON.parse(localStorage.getItem(key));
+    notes.revisions[0].changes.push(Date.now());
+    localStorage.setItem(key,JSON.stringify(notes));
+    return {sessionId:lesson.sessionId,linkId:book.chapters[0].items[1]};
+  });
+  assert.ok(linkId.startsWith("note:"));
+  await page.locator(".bk-lesson").getByText(/计算这个偏导时/).waitFor({state:"detached"});
+  await peer.evaluate(({sessionId,linkId})=>{
+    const key="whyboard:concept:notes:v1:"+sessionId;
+    const notes=JSON.parse(localStorage.getItem(key));
+    notes.revisions[0].changes.push(Date.now());
+    localStorage.setItem(key,JSON.stringify(notes));
+    const sessions="whyboard:concept:sessions:v1";
+    const rows=JSON.parse(localStorage.getItem(sessions));
+    const plan={...rows[0].plan,id:"concept-model-new",title:"守恒量的例子",overview:"平移对称性对应线动量守恒。",
+      sections:[{id:"s1",title:"例子",body:"自由质点沿直线做匀速运动。"}],
+      atlas:{topicId:"atlas-symmetry",title:"对称性与守恒",mergedIds:[linkId.slice(5)],parentIds:[],dependentIds:[],relatedIds:[]}};
+    localStorage.setItem(sessions,JSON.stringify([{sessionId:"second-study",plan,updated:Date.now()},...rows]));
+  },{sessionId,linkId});
+  const merged=page.locator(".bk-lesson").nth(1);
+  await merged.getByText(/自由质点沿直线/).waitFor();
+  assert.match(await merged.innerText(),/计算这个偏导时/);
+  await merged.getByRole("link",{name:"单独阅读笔记"}).click();
+  await page.locator(".bk-single").getByText(/自由质点沿直线/).waitFor();
+  assert.match(await page.locator(".bk-single").innerText(),/计算这个偏导时/);
+  await peer.evaluate(sessionId=>{
+    const old={id:"legacy",title:"旧教材",includeWork:false,chapters:[{id:"ch1",title:"未命名章节",items:[sessionId]}]};
+    localStorage.setItem("whyboard:books:v1",JSON.stringify([old]));
+  },sessionId);
+  await page.goto("/learn?books=1");
+  await page.waitForURL("**/library?view=books");
+  await button("阅读教材").click();
+  await page.locator(".bk-lesson").getByText(/计算这个偏导时/).waitFor();
+  assert.match(await page.locator(".bk-chapter h2").first().innerText(),/从欧拉/);
+  await link("单独阅读笔记").click();
+  await page.locator(".bk-single").getByText(/自由质点沿直线/).waitFor();
+  await peer.close();
   assert.deepEqual(errors,[]);
   console.log("Lecture, math, proof, optional quiz, listening, revision history, book and A4 export passed.");
 } catch(error){

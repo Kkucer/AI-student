@@ -53,7 +53,7 @@ const snapshot=async(name,width=1440,height=900)=>{
   const layout=await page.evaluate(()=>{
     const bad=[];
     if(document.documentElement.scrollWidth>innerWidth+1) bad.push("page");
-    for(const element of document.querySelectorAll(".wd-header,.wd-sheet,.wd-heading,.wd-findings,.wg-body,.cx-conversation,.wd-actions,.wd-footer")) {
+    for(const element of document.querySelectorAll(".wd-header,.wd-sheet,.wb-study-heading,.wd-findings,.wg-body,.cx-conversation,.wb-study-actions,.wd-footer")) {
       if(element.scrollWidth>element.clientWidth+1) bad.push(element.className);
     }
     return bad;

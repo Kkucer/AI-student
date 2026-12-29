@@ -1,7 +1,7 @@
 import "server-only";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
-import { loadTutorCredentialSession } from "../tutor-credential-server";
+import { loadStudySession } from "../tutor-credential-server";
 import { requestStructuredModel } from "../tutor-provider-server";
 import { targetIdentity } from "../tutor-provider";
 import { askLocal, checkLocal } from "./local";
@@ -16,7 +16,7 @@ const cache = globalThis as typeof globalThis & { whyboardTeachingBoardV2?: Mode
 const board = cache.whyboardTeachingBoardV2 ??= new ModelBoard();
 // Refresh methods on a development reload while keeping live learning sessions.
 if (process.env.NODE_ENV === "development" && !(board instanceof ModelBoard)) Object.setPrototypeOf(board, ModelBoard.prototype);
-const services = { loadSession: loadTutorCredentialSession, invoke: requestStructuredModel, board };
+const services = { loadSession: loadStudySession, invoke: requestStructuredModel, board };
 function json(value: object, status = 200) {
   return Response.json(value, { status, headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
 }
@@ -42,7 +42,8 @@ export async function handleBoardPost(request: Request, dependencies = services)
       return json(askLocal(turn));
     }
     if (!sameOrigin) return json({ message: "请在当前学习页内使用模型。" }, 403);
-    const session = await dependencies.loadSession(request);
+    const session = await dependencies.loadSession(request, input);
+    if (session instanceof Response) return session;
     if (!session) return json({ code:"connection-required", message: "请先在设置中连接模型，再继续学习。" }, 409);
     const { owner, credential } = session;
     const execute=(signal:AbortSignal,preview?:OnPreview)=>{

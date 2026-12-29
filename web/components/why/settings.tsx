@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, KeyRound, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { apiPaths, apiProtocolFromUrl, gatewayBaseUrl, isModelId, modelProviders, presetProtocol, readTarget, type ApiProtocol, type CustomTarget, type ModelConfig, type Preset } from "@/lib/tutor-provider";
-import { getConnection, useConnection, readConnection, settingsEndpoint, settingsFailure, settingsJson, type Connection } from "./connection";
+import { announceConnectionChange, getConnection, useConnection, readConnection, settingsEndpoint, settingsFailure, settingsJson, type Connection } from "./connection";
 import { clearDrafts } from "./drafts";
 
 type Operation = "save" | "test" | "remove" | "models";
@@ -31,6 +31,7 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
   const [keyUrl,setKeyUrl]=useState("");
   const [approvedUrl,setApprovedUrl]=useState("");
   const [hasDraftKey,setHasDraftKey]=useState(false);
+  const [deviceDefault,setDeviceDefault]=useState(false);
   const [feedback,setFeedback] = useState<{error:boolean; text:string} | null>(null);
   const keyInput = useRef<HTMLInputElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -40,7 +41,10 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
   const changedUrl=!!(keyUrl && url && keyUrl!==url);
   const models=catalog?.url===url ? catalog.models : [];
   const preset=presets.find(id=>modelProviders[id].label.toLowerCase()===providerName.trim().toLowerCase());
-  const retain = saved.configured && !!target && sameTarget(initialFields(saved),target);
+  const stored = saved.configured && !saved.shared;
+  const editingOwn = stored && !saved.localDefault;
+  const fallback = saved.shared || (saved.localDefault && !deviceDefault);
+  const retain = stored && deviceDefault===!!saved.localDefault && !!target && sameTarget(initialFields(saved),target);
   const unchanged=retain && saved.model===model.trim() && !hasDraftKey;
   function change(values:Partial<FormFields>) {
     const next={...fields,...values};
@@ -72,7 +76,9 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
     setOperation(action); setFeedback(null);
     try {
       const probe=action==="test" || action==="models";
-      const response = await fetch(probe ? `${settingsEndpoint}/${action}` : settingsEndpoint,{
+      const useDefault = action==="remove" ? saved.localDefault : deviceDefault;
+      const endpoint = probe ? `${settingsEndpoint}/${action}` : settingsEndpoint + (useDefault ? "?default=1" : "");
+      const response = await fetch(endpoint,{
         signal:request.signal,cache:"no-store",method:action==="remove"?"DELETE":probe?"POST":"PUT",
         headers:{"Content-Type":"application/json"},
         ...(action!=="remove" ? {body:JSON.stringify({...config,...(key ? {apiKey:key}: {})})}:{}),
@@ -88,11 +94,11 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
         setFeedback({error:false,text:"连接测试通过。模型已返回测试结果，测试不会自动保存配置。"});
       } else {
         const updated = readConnection(data);
-        if (action==="save" && saved.scope==="local") {
+        if (action==="save" && (saved.scope==="local" || saved.scope==="browser")) {
           // Verify the browser can use the HttpOnly session cookie before clearing the field.
           const confirmed=await getConnection(request.signal);
-          if (!confirmed.configured || !sameTarget(initialFields(confirmed),initialFields(updated)) || confirmed.model!==updated.model) {
-            throw new Error("没有读回刚保存的连接。请允许本站使用 Cookie，并确认本机服务未重启后再保存。");
+          if (!confirmed.configured || confirmed.shared || confirmed.temporary || confirmed.localDefault!==deviceDefault || !sameTarget(initialFields(confirmed),initialFields(updated)) || confirmed.model!==updated.model) {
+            throw new Error("没有读回刚保存的连接。请允许本站使用 Cookie 后重试。");
           }
         }
         if (keyInput.current) keyInput.current.value="";
@@ -101,8 +107,11 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
         setApprovedUrl("");
         if (action==="remove") setCatalog(null);
         setFields(initialFields(updated));
+        setDeviceDefault(false);
         onSaved(updated);
-        setFeedback({error:false,text:action==="save" ? "连接已保存。返回学习即可提问。" : "连接已移除。"});
+        announceConnectionChange();
+        setFeedback({error:false,text:action==="save" ? (updated.localDefault ? "已设为本机默认，允许本机其他浏览器使用。" : "个人连接已保存，下次打开会自动使用。")
+          : updated.shared ? "个人连接已移除，已切回公共模型。" : updated.localDefault ? "已移除当前连接，已恢复本机默认。" : saved.localDefault ? "本机默认连接和密钥已移除。" : "连接已移除。"});
       }
     } catch (error) {
       if (!request.signal.aborted || request.signal.reason === "timeout") {
@@ -115,8 +124,13 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
 
   const busy = operation !== null;
   return <form className="wb-settings-form" onSubmit={e=>{e.preventDefault();void perform("save");}}>
-    <div className="wb-form-head"><h2><KeyRound size={21} strokeWidth={1.6} aria-hidden="true"/>模型连接</h2>
-      <span className="wb-connection-state" data-configured={unchanged}><i/>{unchanged ? "已保存" : saved.configured ? "修改未保存" : "未保存"}</span></div>
+    <div className="wb-form-head"><h2><KeyRound size={21} strokeWidth={1.6} aria-hidden="true"/>{saved.shared ? "公共模型 · DeepSeek Flash" : saved.localDefault ? "本机默认连接" : "个人 API"}</h2>
+      <span className="wb-connection-state" data-configured={unchanged || !!fallback}><i/>{fallback ? "使用中" : unchanged ? (saved.temporary ? "临时使用中" : "已保存") : stored ? "修改未保存" : "未保存"}</span></div>
+    {saved.shared && <p className="wb-field-note">{saved.sharedSite ? `学习请求经 ${saved.sharedSite} 转发至 DeepSeek。` : "由本站提供，无需填写密钥。"}
+      {saved.sharedDailyLimit && <>每天最多调用 {saved.sharedDailyLimit} 次，受全站额度限制。一次学习可能调用多次，北京时间零点恢复。</>}
+    </p>}
+    {fallback && saved.scope!=="unavailable" && <h3 className="wb-personal-heading">{deviceDefault ? "设置本机默认" : "使用个人 API"}</h3>}
+    {(!saved.shared || saved.scope!=="unavailable") &&
     <fieldset disabled={busy || saved.scope==="unavailable"}>
       <div className="wb-presets">
         <span>快速填入</span>
@@ -143,7 +157,7 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
         <>支持基础地址或完整接口地址。{saved.scope==="local" ? "外部 API 请用 HTTPS，本机可用 localhost 或 127.0.0.1。" : "请使用 HTTPS。"}</>}</p>
       <label>API Key<input ref={keyInput} type="password" spellCheck={false} autoComplete="off" maxLength={1024}
         onChange={e=>{const filled=!!e.target.value.trim();setHasDraftKey(filled);setKeyUrl(filled ? url : "");setApprovedUrl("");setCatalog(null);setFeedback(null);}}
-        placeholder={retain ? "已保存密钥，留空可继续使用" : saved.configured ? "原连接的密钥已保留，请填写此连接的密钥" : "粘贴供应商或中转站提供的密钥"}/></label>
+        placeholder={retain ? "已保存密钥，留空可继续使用" : editingOwn ? "原连接的密钥已保留，请填写此连接的密钥" : "粘贴供应商或中转站提供的密钥"}/></label>
       {changedUrl && <label className="wb-key-destination"><input type="checkbox" checked={approvedUrl===url}
         onChange={event=>{setApprovedUrl(event.target.checked ? url : "");setFeedback(null);}}/>
         <span>允许在新地址 <bdi>{url}</bdi> 使用已填的 API Key</span></label>}
@@ -159,13 +173,20 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
           <button type="button" className="wb-quiet-button" onClick={()=>void perform("models")}>{operation==="models"?"正在获取…":"获取模型"}</button>}
       </div>
       {models.length>0 && <p className="wb-field-note wb-catalog-note">已获取 {models.length} 个模型。{!feedback && "点「测试连接」可验证所选模型能否实际回复。"}</p>}
-      <p className="wb-field-note">{saved.reason || "密钥由服务端保存。可以先测试连接，再保存配置。"}
-        输出被截断或格式有误时，系统最多自动重试一次，可能产生额外费用。</p>
+      {saved.scope==="local" && !editingOwn && <label className="wb-key-destination wb-default-model">
+        <input type="checkbox" checked={deviceDefault} onChange={event=>{setDeviceDefault(event.target.checked);setFeedback(null);}}/>
+        <span>{saved.localDefault ? "修改本机默认" : "设为本机默认"}，允许本机其他浏览器使用</span>
+      </label>}
+      <p className="wb-field-note">{deviceDefault ? "本机默认密钥以明文保存在用户目录 ~/.whyboard/，不会提交到 GitHub。" :
+        saved.temporary ? "当前连接为临时连接。直接点「保存连接」即可长期记住，无需再填密钥。" :
+        saved.scope==="account" ? "个人密钥加密保存在当前账户，随时可以移除。" :
+        fallback ? "个人密钥加密保存，仅此浏览器使用。刷新或重启后无需重填。" : saved.reason}
+      </p>
       <div className="wb-form-actions"><button className="wb-button" type="submit">{operation === "save" ? "正在保存…" : "保存连接"}<Check size={17} aria-hidden="true"/></button>
         <button className="wb-quiet-button" type="button" onClick={()=>void perform("test")}>{operation === "test" ? "正在测试…" : "测试连接"}</button>
-        {saved.configured && <button className="wb-remove-connection" type="button" onClick={()=>void perform("remove")}>{operation === "remove" ? "正在移除…" : "移除连接"}</button>}
+        {stored && <button className="wb-remove-connection" type="button" onClick={()=>void perform("remove")}>{operation === "remove" ? "正在移除…" : saved.localDefault ? "移除本机默认" : saved.temporary ? "移除临时连接" : "移除个人连接"}</button>}
       </div>
-    </fieldset>
+    </fieldset>}
     {feedback && <p className={`wb-form-feedback ${feedback.error ? "error" : "success"}`} role={feedback.error?"alert":"status"}>{feedback.text}</p>}
   </form>;
 }
@@ -198,10 +219,13 @@ function LearningReset() {
 }
 
 export function ModelSettings() {
-  const {connection,error,setConnection,reload}=useConnection();
+  const {connection,error,setConnection,reload}=useConnection(false);
   return <section className="wb-settings-page wb-wrap"><div className="wb-settings-content">
-    <Link href="/learn" className="wb-back"><ArrowLeft size={16} aria-hidden="true"/> 返回学习</Link>
-    <div className="wb-page-title"><h1>模型设置</h1><p>连接模型供应商或 API 中转站。请使用该站点提供的接口地址和密钥。</p></div>
+    <div className="wb-page-title">
+      <h1>模型设置</h1>
+      <Link href="/learn" className="wb-back"><ArrowLeft size={16} aria-hidden="true"/>返回学习</Link>
+      {!connection?.shared && <p>连接模型供应商或 API 中转站。请使用该站点提供的接口地址和密钥。</p>}
+    </div>
     {connection ? <ConnectionForm saved={connection} onSaved={setConnection}/> : error ? <div className="wb-form-feedback error" role="alert">{error} <button className="wb-inline-action" type="button" onClick={reload}>重新读取</button></div> : <p className="wb-reading-status" role="status"><LoaderCircle size={16} className="wb-spin"/>正在读取连接…</p>}
     <p className="wb-settings-foot"><Link href="/learn">开始学习 <ArrowRight size={15} aria-hidden="true"/></Link></p>
     <LearningReset/>

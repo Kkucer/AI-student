@@ -1,7 +1,7 @@
 import "server-only";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
-import { loadTutorCredentialSession } from "../tutor-credential-server";
+import { loadStudySession } from "../tutor-credential-server";
 import { ModelProviderError, requestModelText, withModelRecovery } from "../tutor-provider-server";
 import { subjectChoices } from "../knowledge-atlas/topics";
 import { statusLabel } from "../learning-agent/state";
@@ -15,7 +15,7 @@ const fields = ["id","title","subject","summary","status","retentionPercent","ev
 const subjects = new Set<string>(subjectChoices);
 const statuses = new Set<string>(Object.values(statusLabel));
 const active = new Set<string>();
-const defaults = {load:loadTutorCredentialSession,invoke:requestModelText};
+const defaults = {load:loadStudySession,invoke:requestModelText};
 const json = (data:object,status=200)=>Response.json(data,{status,headers:{
   "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff",
 }});
@@ -54,7 +54,8 @@ export async function handleExamPaper(request:Request,deps=defaults) {
 
   try {
     const {topics,questionTypes}=readScope(raw);
-    const session=await deps.load(request);
+    const session=await deps.load(request, raw);
+    if (session instanceof Response) return session;
     if (!session) return json({message:"请先在设置中保存模型连接，再生成模拟卷。"},409);
     if (active.has(session.owner) || active.size>=8) return json({message:"还有一份模拟卷正在生成，请稍后重试。"},429);
     active.add(session.owner);

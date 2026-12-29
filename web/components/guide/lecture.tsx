@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, BookOpenCheck, ListChecks, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpenCheck, ListChecks, LoaderCircle, NotebookPen } from "lucide-react";
 import { restorePreview } from "@/components/why/streaming";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { saveConceptProgress, savePreparedConceptPlan, updateNotebook, useNotebook, type ConceptSession } from "@/components/concept/store";
 import { saveGuideProgress, savePreparedPlan, type SavedSession } from "@/components/why/library";
-import { useLessonRequest } from "@/components/why/lesson-request";
+import { LessonAccess, useLessonRequest } from "@/components/why/lesson-request";
+import type { ConceptPlan } from "@/lib/whyboard/types";
 import { memoryContext, recordLearning } from "@/lib/learning-agent/memory";
 import { readGuide } from "@/lib/whyboard/guide";
 import { lessonBase, moveGuide, restoreProgress } from "@/lib/whyboard/progress";
@@ -17,7 +18,7 @@ import "./lecture.css";
 type LessonRow=SavedSession|ConceptSession;
 
 /** Reading never waits for an exercise. Generate and cache one set only on explicit request. */
-export function Lecture({row}:{row:LessonRow}) {
+export function Lecture({row,concept,onRecall,onPractice}:{row:LessonRow;concept?:ConceptPlan;onRecall?:()=>void;onPractice?:()=>void}) {
   const {sessionId,plan}=row;
   const notes=useNotebook(sessionId);
   const request=useLessonRequest();
@@ -43,6 +44,7 @@ export function Lecture({row}:{row:LessonRow}) {
     setPending(false);
   }
   async function practice(position:"top"|"end"){
+    if(onPractice){onPractice();return;}
     if(active.current)return;
     const controller=new AbortController();
     active.current=controller;
@@ -79,25 +81,27 @@ export function Lecture({row}:{row:LessonRow}) {
   }
 
   const title=guide ? row.progress?.phase==="done" ? "查看练习小结" : "继续练习" : "生成练习";
-  return <>
-    <section className="wg-stage wb-wrap wl-lecture" data-phase="read" hidden={practicing}>
-      <LessonReading plan={plan} sessionId={sessionId} suspended={practicing} toolbar={<>
+  const reading=<LessonReading plan={concept ?? plan} embedded={!!concept} sessionId={sessionId} suspended={practicing} toolbar={<>
         <button className="wg-link" type="button" onClick={pending ? stop : ()=>void practice("top")} title={pending ? "停止生成" : title}>
           {pending ? <LoaderCircle size={16} className="wb-spin"/> : <ListChecks size={17}/>}{pending ? "取消生成" : "练习"}
         </button>
       </>} notice={error?.position==="top" && <p role="alert" className="cx-error">{error.message}</p>}>
         <div className="wg-actions wg-reading-end">
           <button type="button" className="wg-link" onClick={markRead} disabled={notes.read}><BookOpenCheck size={17}/>{notes.read?"读过了":"标记已读"}</button>
+          {onRecall && <button type="button" className="wg-link" onClick={()=>{markRead();onRecall();}}><NotebookPen size={17}/>自己复述</button>}
           <button type="button" className="wb-quiet-button" onClick={pending ? stop : ()=>void practice("end")}>
             {pending ? <><LoaderCircle className="wb-spin" size={16}/>生成中，点击取消</> : <>{title}<ArrowRight size={16}/></>}
           </button>
         </div>
         {error?.position==="end" && <p role="alert" className="cx-error">{error.message}</p>}
-      </LessonReading>
+      </LessonReading>;
+  return <>
+    <section className="wg-stage wb-wrap wl-lecture" data-phase="read" hidden={practicing}>
+      {concept && concept.id!==plan.id ? <LessonAccess plan={concept}>{reading}</LessonAccess> : reading}
     </section>
     {practicing && guide && <div className="wl-practice">
-      <div className="wg-bar"><button type="button" className="wb-inline-action" onClick={back}><ArrowLeft size={16}/>返回讲解</button>
-        <Link className="wb-inline-action" href="/learn">返回提问</Link></div>
+      <div className="wg-bar"><button type="button" className="wb-study-back" onClick={back}><ArrowLeft size={16}/>返回讲解</button>
+        <Link className="wb-study-back" href="/learn">返回提问</Link></div>
       <GuideWorkspace plan={plan} sessionId={sessionId} guide={guide} progress={restoreProgress(guide,row.progress)} onProgress={save}/>
     </div>}
   </>;

@@ -11,7 +11,8 @@ import { identifyConcept, resolveSelection } from "./concepts";
 import { prerequisiteInstructions, readPrerequisiteMistakes } from "./prerequisite-mistakes";
 import { advance, branchReply, position, retry, writtenAnswer } from "./path";
 import { historyInstructions, learningHistory, asksAboutHistory, recallMistake } from "./memory";
-import { askSchema, checkSchema, startSchema, gradeSchema, guidedStartSchema, guideSchema, nodesSchema, responseSchema,
+import { isPageKind, pageKinds } from "./flow";
+import { askSchema, checkSchema, startSchema, gradeSchema, guidedStartSchema, autoFlowSchema, guideSchema, nodesSchema, responseSchema,
   findingsSchema, reviewProofSchema, parseFindings, modelOutputHint, invalidOutput, parseDrafts, outputMarkdown, parseStart, parseGrade } from "./model-protocol";
 import { correctChoice, questionFor, readGuide } from "./guide";
 import { readNodes } from "./nodes";
@@ -20,6 +21,7 @@ import type { ChapterReply, IntegrateReply, ListenReply, AskReply, BoardRequest,
 import { BoardError, hasOnly, isRecord } from "./validation";
 
 type Session = { owner: string; provider: string; model: string };
+const routeInstructions = `根据学生的目标、已有学习记录及材料，直接决定本课需要哪些页面及先后顺序。用 pages 返回按学习顺序排列的字符串数组，选 1 至 5 页，不重复。concept 是阅读概念讲解，derivation 是自己在演算纸上推导，recall 是合上讲解自己复述，nodes 是判断关键推理，quiz 是小题自测。初学可以先 concept 再 recall；复习、查漏或要求自测时优先 quiz 或 recall；希望独立证明时先 derivation，容易混淆的推理可安排 nodes。只选有用的页面，不询问学生如何编排。kind 选流程中第一个需要的讲解类型（recall 也用 concept），没有讲解页则根据题意决定。不要在讲解中出题。`;
 type LearningItem = { kind:"concept"; plan:ConceptPlan } | { kind:"derivation"; plan:Plan; joins:string[] };
 type Stored = { session:Session; item:LearningItem; expires:number };
 function conceptOf(item?:LearningItem) {
@@ -145,13 +147,19 @@ export class ModelBoard {
         const mode=request.mode??"auto";
         const subjects=request.atlasTopics && atlasSubjects(request.atlasTopics);
         const guided = request.guided === true;
-        const {result,guide}=await call({name:"whyboard_start",schema:guided ? guidedStartSchema : startSchema,
-          instructions:sharedInstructions+topicNamingInstructions+startInstructions(request.withConcept)+(guided ? "先完整讲清问题，讲解中不插入测验。另用 guide 返回以下内容。"+guideInstructions : ""),
+        const {result,guide}=await call({name:"whyboard_start",schema:request.autoFlow ? autoFlowSchema : guided ? guidedStartSchema : startSchema,
+          instructions:sharedInstructions+topicNamingInstructions+startInstructions(request.withConcept)+(request.autoFlow ? routeInstructions : guided ? "先完整讲清问题，讲解中不插入测验。另用 guide 返回以下内容。"+guideInstructions : ""),
           input:{question:request.question,...(mode!=="auto"&&{mode}),...(request.materials&&{materials:request.materials}),...(request.materialReference&&{materialReference:request.materialReference}),...(subjects && {subjects}),...memory},
           maxOutputTokens:guided || request.withConcept ? 8000 : 5600,timeoutMs:guided || request.withConcept ? 90_000 : 75_000},raw=>{
           if (!isRecord(raw)) return invalidOutput();
-          const {guide,...material}=raw;
-          return {guide,result:parseStart(guided ? material : raw,request.question,mode,request.withConcept)};
+          const {guide,pages,...material}=raw;
+          const result=parseStart(guided || request.autoFlow ? material : raw,request.question,mode,request.withConcept);
+          if (request.autoFlow && pages!==undefined) {
+            // Older adapters without pages still use the existing guide preparation path.
+            result.pages=Array.isArray(pages) && pages.length && pages.length<=pageKinds.length && pages.every(isPageKind) && new Set(pages).size===pages.length
+              ? pages : [result.kind,"quiz"];
+          }
+          return {guide,result};
         });
         if (guided) {
           let validated = readGuide(guide);

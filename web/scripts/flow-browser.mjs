@@ -39,6 +39,7 @@ const gateway=createServer(async(req,res)=>{
     value={kind:proof?"derivation":"concept",title:"完全平方公式",subject:"数学",message:proof?"":"从面积理解平方。",
       answer:proof?"先用分配律展开平方，再比较一次项的系数。":"",
       sections:proof && !mixed?[]:sections,prerequisites:[],links:["平方公式"],suggestions:["为什么会有两个交叉项？"]};
+    if(instructions.includes("用 pages 返回"))value.pages=["recall","concept","quiz"];
   }
   calls.push({input,instructions});
   res.writeHead(200,{"content-type":"application/json"});
@@ -51,12 +52,13 @@ try {
   browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:process.env.CHROME_PATH ||
     (process.platform==="darwin"?"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome":undefined)});
   page=await browser.newPage({baseURL:base.origin,viewport:{width:1440,height:900},reducedMotion:"reduce"});
+  if (process.env.WHYBOARD_THEME==="light") await page.addInitScript(()=>localStorage.setItem("whyboard:theme","light"));
   page.setDefaultTimeout(7500);
   page.on("pageerror",e=>errors.push(e.message));
   page.on("console",m=>{if (m.type()==="error" && !/Failed to load resource/.test(m.text())) errors.push(m.text());});
   await page.route("**/*",route=>new URL(route.request().url()).origin===base.origin?route.continue():route.abort());
   async function connect(model="fixture") {
-    const response=await page.request.put("/api/tutor/settings",{headers:{Origin:base.origin},data:{
+    const response=await page.request.put("/api/tutor/settings?temporary=1",{headers:{Origin:base.origin},data:{
       provider:"custom",providerName:"本机测试",baseUrl:"http://127.0.0.1:"+gateway.address().port+"/v1",
       protocol:"chat",model,apiKey:"test-only-flow-credential",
     }});
@@ -92,7 +94,7 @@ try {
     const overflow=await page.evaluate(()=>{
       const problems=[];
       if (document.documentElement.scrollWidth>innerWidth+1) problems.push("document");
-      for (const el of document.querySelectorAll(".wf-editor,.wf-editor-body,.wf-modes,.wf-modes button,.wf-nav,.wf-session button,.wf-current,.wf-branch,.wf-nodes,.wf-why,.wf-name,.wf-saved,.wf-builder,.wf-labels,.wf-link-label,.wf-link-preview")) {
+      for (const el of document.querySelectorAll(".wf-editor,.wf-editor-body,.wf-modes,.wf-modes button,.wf-nav,.wf-session button,.wf-current,.wf-branch,.wf-nodes,.wf-why,.wf-name,.wf-saved,.wf-builder,.wf-labels,.wf-link-label,.wf-link-preview,.wb-study-sheet,.wb-study-heading,.wb-study-content,.wb-study-feedback")) {
         if (!el.getClientRects().length) continue;
         const rect=el.getBoundingClientRect();
         if (rect.right>innerWidth+1 || rect.left< -1 || el.scrollWidth>el.clientWidth+2) problems.push(el.className+":"+el.innerText.slice(0,25));
@@ -101,6 +103,15 @@ try {
     });
     if (shots) await page.screenshot({path:resolve(shots,name+".png"),animations:"disabled"});
     assert.deepEqual(overflow,[],name);
+  }
+  async function taskLayout() {
+    return page.locator(".wb-study-heading").evaluate(header=>{
+      const title=header.querySelector("h1");
+      const ask=header.querySelector(".cx-launch");
+      const bounds=header.getBoundingClientRect();
+      return {top:Math.round(bounds.top+scrollY),titleSize:getComputedStyle(title).fontSize,
+        askHeight:ask.offsetHeight,askInset:Math.round(bounds.right-ask.getBoundingClientRect().right)};
+    });
   }
   async function start(question) {
     await input.fill(question);
@@ -127,6 +138,10 @@ try {
     assert.equal(input.draft,draft);
     if (field) assert.equal(await field.inputValue(),draft);
     await capture("flow-ask-"+kind,kind==="nodes"?900:1280,840);
+    assert.ok(await page.locator(".cx-chat-compose").evaluate(form=>{
+      const field=form.querySelector(".cx-chat-field").getBoundingClientRect();
+      return field.bottom<=Math.min(innerHeight,form.getBoundingClientRect().bottom)+1;
+    }),"追问记录较长时，发送框应保持完整可见");
     await page.waitForFunction(()=>{
       const viewport=document.querySelector(".cx-chat-scroll");
       return viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight<8;
@@ -184,6 +199,7 @@ try {
   assert.equal(calls.length,0);
   await page.keyboard.press("Escape");
   await button("保存并使用").click();
+  assert.ok(await page.locator('.wf-more').evaluate(el=>el===document.activeElement && getComputedStyle(el).outlineStyle==="none"));
   assert.equal(await input.inputValue(),"用面积解释完全平方公式");
   await capture("flow-saved-small",320,680);
   await page.reload();
@@ -210,9 +226,13 @@ try {
   await button("检查推导").click();
   await page.locator(".wd-quote").first().waitFor();
   await capture("flow-derivation");
+  const layout=await taskLayout();
   assert.deepEqual(await nav.getByRole("button").allTextContents(),["自己复述"]);
   await hop("自己复述");
   await active("recall");
+  await capture("flow-recall-phone",390,844);
+  await capture("flow-recall");
+  assert.deepEqual(await taskLayout(),layout);
   await button("源码模式").click();
   await discuss("recall",page.locator("#cx-recall-input"),"两个长方形各贡献一个交叉项。");
   const beforeExpiry=calls.length;
@@ -251,7 +271,10 @@ try {
   assert.equal(calls.filter(call=>call.instructions.includes("本次讲解设计一次简短")).length,1);
   assert.equal(await page.locator(".cx-reading,.wd-sheet").count(),0);
   assert.equal(await button("回看讲解").count(),0);
+  await capture("flow-quiz-phone",320,680);
   await capture("flow-quiz");
+  assert.deepEqual(await taskLayout(),layout);
+  const choiceHeight=await page.locator(".wg-choices button").first().evaluate(el=>el.offsetHeight);
   await page.locator(".wg-choices button").nth(1).click();
   await page.locator(".wg-previous").waitFor();
   await hop("自己复述");
@@ -284,6 +307,8 @@ try {
   await button("重试").click();
   await page.locator(".wf-branch").waitFor();
   await capture("flow-nodes");
+  assert.deepEqual(await taskLayout(),layout);
+  assert.equal(await page.locator(".wg-choices button").first().evaluate(el=>el.offsetHeight),choiceHeight);
   await page.locator(".wg-choices button").first().click();
   await page.getByText(/这一项只算了/).waitFor();
   assert.match(await discuss("nodes"),/我选了 A.*这一项只算了/);
@@ -352,11 +377,18 @@ try {
   ]) {
     await page.locator(".wf-more").click();
     await mode(label).click();
-    await start("完全平方公式"+label);
+    const longFormula="$"+Array.from({length:16},(_,i)=>`(x+${i+1})^2`).join("+")+"$";
+    await start(kind==="recall" ? `怎样展开 ${longFormula}？` : "完全平方公式"+label);
     await active(kind);
     await page.locator(selector).waitFor();
     assert.equal(await button("问 AI").count(),1);
-    if(kind==="recall") assert.equal(await page.locator(".cx-reading").count(),0);
+    if(kind==="recall") {
+      assert.equal(await page.locator(".cx-reading").count(),0);
+      await page.locator(".wb-study-problem .katex").first().waitFor();
+      await capture("flow-recall-math",320,680);
+      assert.ok(await page.locator(".wb-study-problem .katex").first().evaluate(el=>el.scrollWidth>el.clientWidth));
+      await capture("flow-recall-tablet",768,920);
+    }
     if(kind==="derivation") {
       const added=()=>calls.filter(call=>call.input.lesson && call.input.mode==="concept");
       await page.locator("#wd-draft").fill("这是保留在推导页的草稿");
@@ -443,6 +475,22 @@ try {
     await exit();
     if (kind==="concept") assert.equal(await page.getByLabel("我的学习流程").locator("option:checked").textContent(),"学完就推");
   }
+  await page.locator(".wf-more").click();
+  await mode("智能引导").click();
+  await start("让我先回忆完全平方公式，再看概念并自测");
+  await active("recall");
+  assert.equal(await button("调整本次流程").count(),0);
+  await hop("概念理解");
+  await page.reload();
+  await active("concept");
+  await page.locator(".wl-lecture .wl-toolbar").waitFor();
+  await capture("guided-mobile",360,780);
+  await button("上一步").click();
+  await active("recall");
+  await hop("概念理解");
+  await hop("小题练习");
+  await page.locator(".wg-quiz").waitFor();
+  await nav.getByRole("link",{name:"结束学习"}).waitFor();
   assert.deepEqual(errors,[]);
   console.log("五种模式、混合教案、导航命名、课中调整、补充讲解、教案恢复、草稿与答题进度、模板快照、节点选择及窄屏布局均通过。");
 } catch(error) {

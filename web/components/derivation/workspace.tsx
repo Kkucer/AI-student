@@ -2,7 +2,7 @@
 
 import { MarkdownEditor, type EditorHandle } from "@/components/writing/markdown-editor";
 import type { StudyMaterial } from "@/lib/whyboard/attachments";
-import { InlineMath } from "@/components/inline-math";
+import { StudySheet } from "@/components/why/study-sheet";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, BookOpen, CheckCheck, CircleCheck, Eye, FileUp, LoaderCircle, PencilLine, Sigma } from "lucide-react";
 import { ProofDiscussion } from "./chat";
@@ -156,24 +156,18 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
   if(!("steps" in plan))return null;
   const {onExit,embedded}=props;
   return <section className="wb-desk wb-wrap">
-    {!embedded && <button type="button" className="wd-tool wd-back" onClick={onExit}><ArrowLeft size={16}/>返回学习</button>}
+    {!embedded && <button type="button" className="wb-study-back" onClick={onExit}><ArrowLeft size={16}/>返回学习</button>}
     <ProofDiscussion plan={plan} sessionId={sessionId} draft={text} materials={files.materials} legacy={initial.legacy}
       focus={[context,feedback].filter(Boolean).join("\n")}>
-    {trigger=><>
-    <header className="wd-heading">
-      <div>
-        <h1><InlineMath text={plan.title}/></h1>
-        {plan.question.trim()!==plan.title.trim() && <MarkdownView className="wd-problem" source={plan.question}/>}
-      </div>
-      <div className="wd-actions">
-        <button type="button" className="wd-tool wd-reference" aria-pressed={view==="answer"} onClick={toggleReference}>
+    {trigger=><StudySheet className="wd-paper" title={plan.title} question={plan.question.trim()!==plan.title.trim() ? plan.question : undefined}
+      actions={<>
+        <button type="button" className="wb-study-tool" aria-pressed={view==="answer"} onClick={toggleReference}>
           {view==="answer" ? <><PencilLine size={17}/>回到我的推导</> : <><BookOpen size={17}/>查看参考推导</>}
         </button>
         {trigger}
-      </div>
-    </header>
+      </>}>
       {board}
-    </>}
+    </StudySheet>}
     </ProofDiscussion>
   </section>;
 }

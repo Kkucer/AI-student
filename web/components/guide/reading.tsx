@@ -19,7 +19,7 @@ import "./workspace.css";
 const Paper=dynamic(()=>import("@/components/derivation/workspace").then(mod=>mod.InlineProof),
   {loading:()=> <p role="status">正在打开推导区…</p>});
 
-type Props={plan:Plan|ConceptPlan;sessionId:string;children:ReactNode;toolbar?:ReactNode;notice?:ReactNode;suspended?:boolean};
+type Props={plan:Plan|ConceptPlan;sessionId:string;children:ReactNode;toolbar?:ReactNode;notice?:ReactNode;suspended?:boolean;embedded?:boolean};
 
 // A long derivation can move by several screens when the side column opens.
 function retainReadingPosition(event:SyntheticEvent<HTMLDivElement>){
@@ -47,14 +47,14 @@ function retainReadingPosition(event:SyntheticEvent<HTMLDivElement>){
 }
 
 /** Use one reading surface before, during and after exercise generation. */
-export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=false}:Props) {
+export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=false,embedded=false}:Props) {
   const reading=useMemo(()=> "steps" in plan ? {
     id:plan.id,title:plan.title,source:plan.source,suggestions:plan.suggestions,
     sections:lessonSections(plan),
   } : plan,[plan]);
   const [writing,setWriting]=useState(false);
   const [work,setWork]=useState<{draft:string;materials:StudyMaterial[]}>({draft:"",materials:[]});
-  const {openChat,closeChat,chat,panel,trigger,display,revisionHistory,citation,inquiry}=useLessonDiscussion(reading,lessonBase(plan,sessionId),{page:"guide",...(writing && work)});
+  const {openChat,closeChat,chat,panel,trigger,display,revisionHistory,citation,inquiry}=useLessonDiscussion(reading,lessonBase(plan,sessionId),{page:embedded && !writing ? "concept" : "guide",...(writing && work)});
   const notes=Array.isArray(plan.prerequisiteNotes) ?
     plan.prerequisiteNotes.filter(note=>note && typeof note.title==="string" && typeof note.body==="string") : [];
   const terms=notes.length ? notes :
@@ -66,7 +66,7 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
   return <div className="cx-workspace wg-reading" data-chat={chat||writing} data-paper={writing && !chat}
     onClickCapture={retainReadingPosition} onKeyDownCapture={e=>{if(e.key==="Enter" || e.key===" ")retainReadingPosition(e);}}>
     {toolbar && <div className="wg-bar wl-toolbar">
-      <Link href="/learn" className="wg-link"><ArrowLeft size={16}/><span>返回提问</span></Link>
+      {!embedded && <Link href="/learn" className="wg-link"><ArrowLeft size={16}/><span>返回提问</span></Link>}
       <div className="wl-tools">
         <button className="wg-link" type="button" onClick={togglePaper} aria-expanded={writing && !chat}>
           <PencilLine size={16}/>{writing && chat ? "回到推导" : "自主推导"}
@@ -97,7 +97,7 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
             </details>)}
           </div>}
         </header>
-        <ConceptReading plan={display} inquiry={plan.source==="model" ? inquiry : undefined} citation={citation} label="完整讲解" onAsk={openChat} footer={children}/>
+      <ConceptReading plan={display} inquiry={plan.source==="model" ? inquiry : undefined} citation={citation} label={embedded ? "概念介绍" : "完整讲解"} onAsk={openChat} footer={children}/>
       </div>
       {writing && <aside className="wl-paper" aria-label="自主推导" hidden={chat}>
         <div className="wl-paper-heading"><h2>自主推导</h2>

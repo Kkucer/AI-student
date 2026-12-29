@@ -1,8 +1,7 @@
 export const sections = [
   { href: "/", label: "首页" },
   { href: "/learn", label: "学习" },
-  { href: "/review", label: "复习" },
-  { href: "/exam", label: "考试" },
+  { href: "/library", label: "笔记与教材" },
   { href: "/map", label: "知识图谱" },
   { href: "/settings", label: "设置" },
 ] as const;

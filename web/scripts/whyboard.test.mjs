@@ -38,6 +38,171 @@ const modelPlan = () => ({ kind: "derivation", message: "", title: "配方法", 
 const modelConcept = () => ({ kind: "concept", message: "判别式刻画实根的情形。", title:"判别式", subject:"数学", steps:[], answer:"", suggestions:["零判别式怎样理解？"], links:["二次方程"], prerequisites:[], sections:[{title:"重根",body:"判别式为零，对应两个重合的实根。"},{title:"交点",body:"抛物线此时与横轴相切。"}] });
 const modelStart = { action: "start", source: "model", question: "推导一般二次方程的配方形式" };
 
+async function isolatedSettings(t) {
+  const os = require("node:os");
+  const { mkdtemp, readdir, rm, stat } = require("node:fs/promises");
+  const { join } = require("node:path");
+  const home = await mkdtemp(join(os.tmpdir(), "whyboard-settings-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  t.mock.method(os, "homedir", () => home);
+  const variables = ["WHYBOARD_SHARED_DEEPSEEK_KEY","WHYBOARD_SHARED_SITE","WHYBOARD_SHARED_PER_USER","WHYBOARD_SHARED_DAILY","APP_ORIGIN","SUPABASE_URL","SUPABASE_PUBLISHABLE_KEY"];
+  for (const name of variables) {
+    const old = process.env[name];
+    delete process.env[name];
+    t.after(() => { if (old === undefined) delete process.env[name]; else process.env[name] = old; });
+  }
+  process.env.WHYBOARD_SHARED_SITE = "";
+  return { dir:join(home,".whyboard"), readdir, stat, join };
+}
+
+test("本机默认连接跨端口恢复，隔离浏览器，不回传密钥，删除后失效", async t => {
+  const { dir, readdir, stat, join } = await isolatedSettings(t);
+  const { getTutorSettings, saveTutorSettings, loadTutorCredentialSession, deleteTutorSettings } = require("../lib/tutor-credential-server.ts");
+  const request = (method, cookie = "", body, persist = false, site = origin) =>
+    new Request(site + "/api/tutor/settings" + (persist ? "?default=1" : method === "PUT" ? "?temporary=1" : ""), {
+      method, headers: { origin: site, cookie, "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+  const cookie = response => response.headers.get("set-cookie").split(";")[0];
+  const { apiKey, ...config } = configured.credential;
+  const temporary = await saveTutorSettings(request("PUT", "", configured.credential));
+  assert.equal((await (await getTutorSettings(request("GET"))).json()).configured, false);
+  const saved = await saveTutorSettings(request("PUT", cookie(temporary), config, true));
+  assert.equal((await saved.json()).localDefault, true);
+  const files = await readdir(dir);
+  assert.equal(files.length, 1);
+  if (process.platform !== "win32") assert.equal((await stat(join(dir, files[0]))).mode & 0o777, 0o600);
+
+  const site = "http://127.0.0.1:3012";
+  const first = await getTutorSettings(request("GET", "", undefined, false, site));
+  const second = await getTutorSettings(request("GET", "", undefined, false, site));
+  assert.ok(!(await first.text()).includes(apiKey));
+  const browser = token => request("POST", token, undefined, false, site);
+  const a = await loadTutorCredentialSession(browser(cookie(first)));
+  const b = await loadTutorCredentialSession(browser(cookie(second)));
+  assert.deepEqual(a.credential, configured.credential);
+  assert.notEqual(a.owner, b.owner);
+  await assert.rejects(saveTutorSettings(request("PUT", "", { ...config, provider: "deepseek" }, true)), {status:400});
+  const remote = await getTutorSettings(request("GET", "", undefined, false, "http://example.org"));
+  assert.equal((await remote.json()).configured, false);
+  const override = await saveTutorSettings(request("PUT", "", {...configured.credential, model:"temporary"}));
+  const restored = await deleteTutorSettings(request("DELETE", cookie(override)));
+  assert.equal((await restored.json()).model, config.model);
+  await deleteTutorSettings(request("DELETE", cookie(saved), undefined, true));
+  assert.deepEqual(await readdir(dir), []);
+  assert.equal(await loadTutorCredentialSession(browser(cookie(first))), null);
+});
+
+test("个人 API 默认加密保存，隔离本机和 HTTPS 浏览器，换模型沿用密钥，移除后旧 Cookie 失效", async t => {
+  const {dir,join}=await isolatedSettings(t);
+  const api=require("../lib/tutor-credential-server.ts");
+  process.env.WHYBOARD_SHARED_DEEPSEEK_KEY="shared-credential-for-tests";
+  const profile={provider:"custom",model:"course-model",providerName:"课程",baseUrl:"https://api.example.org/v1",protocol:"chat"};
+  for (const site of [origin,"https://study.example.org"]) {
+    const req=(method,cookie="",body,host=site)=>new Request(host+"/api/tutor/settings",{
+      method,headers:{origin:host,cookie,"Content-Type":"application/json"},body:JSON.stringify(body),
+    });
+    const secret="test-secret-for-personal-api";
+    const saved=await api.saveTutorSettings(req("PUT","",{...profile,apiKey:secret}));
+    const header=saved.headers.get("set-cookie");
+    const cookie=header.split(";")[0];
+    assert.match(header,/HttpOnly/);
+    assert.match(header,/Max-Age=31536000/);
+    if (site.startsWith("https")) assert.match(header,/; Secure/);
+    assert.ok(!header.includes(secret) && !(await saved.text()).includes(secret));
+    const db=readFileSync(join(dir,"personal-models.sqlite"));
+    assert.ok(!db.includes(secret) && !db.includes(cookie.split("=")[1]));
+    const own=await api.getTutorSettings(req("GET",cookie));
+    assert.equal((await own.json()).model,profile.model);
+    assert.equal((await (await api.getTutorSettings(req("GET"))).json()).shared,true);
+    if (site===origin) {
+      const otherPort=await api.getTutorSettings(req("GET",cookie,undefined,"http://localhost:3190"));
+      assert.equal((await otherPort.json()).model,profile.model);
+    }
+    await assert.rejects(api.saveTutorSettings(req("PUT",cookie,{...profile,baseUrl:"https://other.example.org/v1"})),{status:400});
+    const updated=await api.saveTutorSettings(req("PUT",cookie,{...profile,model:"new-model"}));
+    const current=updated.headers.get("set-cookie").split(";")[0];
+    assert.equal(await api.loadTutorCredentialSession(req("POST",cookie)),null);
+    const session=await api.loadTutorCredentialSession(req("POST",current));
+    assert.equal(session.credential.apiKey,secret);
+    assert.equal(session.credential.model,"new-model");
+    const deleted=await api.deleteTutorSettings(req("DELETE",current));
+    assert.equal((await deleted.json()).shared,true);
+    assert.equal(await api.loadTutorCredentialSession(req("POST",current)),null);
+  }
+});
+
+test("公共模型仅供学习使用，个人连接优先，每次外发前核对个人和全站额度", async t => {
+  await isolatedSettings(t);
+  const api = require("../lib/tutor-credential-server.ts");
+  const { requestModelText } = require("../lib/tutor-provider-server.ts");
+  const key = "fake-shared-key-test";
+  process.env.WHYBOARD_SHARED_DEEPSEEK_KEY = key;
+  process.env.WHYBOARD_SHARED_PER_USER = "1";
+  process.env.WHYBOARD_SHARED_DAILY = "2";
+  const req = (cookie = "", method = "POST", body, extra = {}) => new Request(origin + "/api/whyboard", {
+    method, headers:{origin,cookie,"content-type":"application/json",...extra}, body:JSON.stringify(body),
+  });
+  const cookie = response => response.headers.get("set-cookie").split(";")[0];
+  const saved = await api.getTutorSettings(req("","GET"));
+  assert.ok(!(await saved.clone().text()).includes(key));
+  assert.equal((await saved.json()).shared, true);
+  const user = cookie(saved);
+  const personal = await api.saveTutorSettings(req(user,"PUT",configured.credential));
+  assert.deepEqual((await api.loadStudySession(req(cookie(personal)),modelStart)).credential,configured.credential);
+  const fallback = await api.deleteTutorSettings(req(cookie(personal),"DELETE"));
+  assert.equal((await fallback.json()).shared,true);
+  await assert.rejects(api.saveTutorSettings(req(user,"PUT",{provider:"deepseek",model:"other"})), {status:400});
+  await assert.rejects(api.testTutorSettings(req(user),()=>assert.fail("shared test key leaked")), {status:400});
+  let sent = 0;
+  const invoke = async (token, text="hello") => {
+    const session = await api.loadStudySession(req(token),modelStart);
+    return requestModelText(session.credential,{instructions:text,input:{},maxOutputTokens:16000,timeoutMs:2000},
+      async (url,options) => {
+        sent++;
+        assert.equal(url,"https://api.deepseek.com/responses");
+        assert.equal(options.headers.get("Authorization"),"Bearer "+key);
+        assert.equal(JSON.parse(options.body).max_output_tokens,8192);
+        assert.equal(JSON.parse(options.body).model,"deepseek-flash");
+        return Response.json({status:"completed",output:[{content:[{type:"output_text",text:"ok"}]}]});
+      });
+  };
+  await assert.rejects(invoke(user,"x".repeat(66000)),{status:413});
+  assert.equal(await invoke(user),"ok");
+  await assert.rejects(invoke(user),{code:"rate-limit"});
+  assert.equal(await invoke(cookie(await api.getTutorSettings(req("","GET")))),"ok");
+  await assert.rejects(invoke(cookie(await api.getTutorSettings(req("","GET")))),{code:"rate-limit"});
+  assert.equal(sent,2);
+});
+
+test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流式响应",async t=>{
+  await isolatedSettings(t);
+  const {getTutorSettings,loadStudySession} = require("../lib/tutor-credential-server.ts");
+  const site="https://study.example.org";
+  process.env.WHYBOARD_SHARED_SITE=site;
+  const settings=await getTutorSettings(new Request(origin+"/api/tutor/settings"));
+  assert.equal((await settings.json()).sharedSite,site);
+  const cookie=settings.headers.get("set-cookie").split(";")[0];
+  const request=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,cookie,
+    "Content-Type":"application/json",Authorization:"Bearer fake-local-only",Accept:"application/x-ndjson"}});
+  const sent=[];
+  t.mock.method(globalThis,"fetch",async (url, options)=>{
+    sent.push({url,options});
+    return new Response("line\n",{headers:{"Content-Type":"application/x-ndjson","Set-Cookie":"forbidden=1"}});
+  });
+  const response=await loadStudySession(request,modelStart);
+  assert.equal(await response.text(),"line\n");
+  assert.equal(response.headers.get("set-cookie"),null);
+  assert.equal(sent[0].url,site+"/api/whyboard");
+  const {headers,body,redirect}=sent[0].options;
+  assert.equal(redirect,"error");
+  assert.deepEqual(JSON.parse(body),modelStart);
+  assert.ok(!JSON.stringify(headers).includes(cookie.split("=")[1]));
+  assert.ok(!JSON.stringify(headers).includes("fake-local-only"));
+  const relayed = new Request(request.url,{method:"POST",headers:{origin,"x-whyboard-visitor":headers["x-whyboard-visitor"]}});
+  assert.equal(await loadStudySession(relayed,modelStart),null);
+  assert.equal(sent.length,1);
+});
+
 test("自由演算只生成连续讲解，换行只摘录有出处的关键结论，恢复后仍能核对全文",async()=>{
   const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
   const example=modelPlan();
@@ -917,6 +1082,28 @@ test("图谱重新整理支持将细节归入新名词节点，并校验来源",
   const {edits}=await response.json();
   assert.deepEqual(edits,[{from:"atlas-radial",fromTitle:"势能沿径向变化",to:"",title:"势能",subject:"物理",
     kind:"property",body:"径向力与势能的关系",reason:"归入势能。"}]);
+});
+
+test("智能引导保留模型选页顺序，拒绝冲突配置，选页无效时保留讲解",async()=>{
+  const request={...modelStart,autoFlow:true};
+  const services=defaultServices();
+  for(const invalid of [{mode:"derivation"},{guided:true},{source:"local"},{autoFlow:"true"}]){
+    assert.equal((await post({...request,...invalid},services)).status,400);
+  }
+  const route=["quiz","recall","concept","derivation","nodes"];
+  const fallback=["concept","quiz"];
+  for(const [pages,expected] of [[route,route],[["nodes"],["nodes"]],[[],fallback],[["quiz","quiz"],fallback],[["unknown"],fallback],["quiz",fallback],[undefined,undefined]]){
+    services.invoke=async(_credential,call)=>{
+      assert.equal(call.name,"whyboard_start");
+      assert.ok(call.schema.required.includes("pages"));
+      return {...modelConcept(),pages};
+    };
+    const response=await post(request,services);
+    assert.equal(response.status,200);
+    const result=await response.json();
+    assert.equal(result.plan.title,"判别式");
+    assert.deepEqual(result.pages,expected);
+  }
 });
 
 test("学习流程只允许已选页面，支持回跳、分支、排序、起点和独立快照",()=>{

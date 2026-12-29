@@ -1,19 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, BookOpen, Check, FileDown, LoaderCircle, PencilLine, Plus, Search, Undo2, WandSparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, BookOpen, Check, FileDown, LoaderCircle, PencilLine, Plus, Search, Undo2, WandSparkles, X } from "lucide-react";
 import { InlineMath } from "@/components/inline-math";
 import { MarkdownView } from "@/components/markdown";
-import type { ConceptSession } from "@/components/concept/store";
-import type { SavedSession } from "@/components/why/library";
+import { useNotes } from "./use-notes";
 import { post } from "@/components/why/lesson-request";
 import type { ChapterOutline } from "@/lib/whyboard/types";
-import { applyOutline, originalOrder, blankBook, blankChapter, chapterInput, isOutline, loadBooks, move, saveBook, sourceList, type Book, type Chapter } from "./store";
+import { applyOutline, originalOrder, blankBook, blankChapter, chapterInput, chapterTitle, isOutline, loadBooks, move, saveBook, type Book, type Chapter } from "./store";
 import { BookDocument } from "./reader";
-import "./shelf.css";
 
-type Props={sessions:SavedSession[];concepts:ConceptSession[]};
 function Arrows({title,index,total,onMove}:{title:string;index:number;total:number;onMove:(dir:number)=>void}){
   return <div className="bk-arrows">
     <button type="button" aria-label={"上移"+title} disabled={!index} onClick={()=>onMove(-1)}><ArrowUp size={16}/></button>
@@ -21,35 +18,27 @@ function Arrows({title,index,total,onMove}:{title:string;index:number;total:numb
   </div>;
 }
 
-export function Books({sessions,concepts}:Props){
+export function Books(){
   const [books,setBooks]=useState(loadBooks);
   const [book,setBook]=useState<Book>(()=>books[0]??blankBook());
   const [selected,setSelected]=useState(0);
   const [search,setSearch]=useState("");
   const [reading,setReading]=useState(false);
   const [saved,setSaved]=useState(true);
-  const [version,refresh]=useState(0);
   const [pending,setPending]=useState(false);
   const [proposal,setPreview]=useState<{outline:ChapterOutline;source:string}>();
   const [error,setError]=useState("");
   const request=useRef<AbortController|null>(null);
   const chapter=book.chapters[selected];
-  const sources=useMemo(()=>{
-    const rows=sourceList([...sessions,...concepts]);
-    return {version,rows,byId:new Map(rows.map(item=>[item.id,item]))};
-  },[concepts,sessions,version]);
+  const sources=useNotes();
   const available=sources.rows.filter(row=>(row.subject+row.title).toLowerCase().includes(search.trim().toLowerCase()));
   const populated=book.chapters.some(item=>item.items.length);
-  const linked=chapter.items.flatMap(id=>sources.byId.get(id)??[]);
+  const linked=chapter.items.flatMap(id=>{const source=sources.byId.get(id);return source ? [{...source,id}] : [];});
   const missing=linked.length!==chapter.items.length;
   const undo=originalOrder(chapter);
   const preview=proposal && !missing && proposal.source===JSON.stringify(chapterInput(linked,book.includeWork)) ? proposal.outline : undefined;
 
-  useEffect(()=>{
-    function changed(){refresh(v=>v+1);}
-    window.addEventListener("storage",changed);
-    return ()=>{window.removeEventListener("storage",changed);request.current?.abort();};
-  },[]);
+  useEffect(()=>()=>request.current?.abort(),[]);
   function cancel(){
     request.current?.abort();request.current=null;
     setError("");setPreview(undefined);setPending(false);
@@ -82,11 +71,14 @@ export function Books({sessions,concepts}:Props){
     setPending(true);setError("");setPreview(undefined);
     try{
       const lessons=chapterInput(linked,book.includeWork);
+      // Only send short, opaque IDs. Topic keys can contain formulas and non-ASCII text.
+      const inputs=lessons.map((lesson,i)=>({...lesson,id:`item-${i}`}));
       const reply=await post({action:"chapter",source:"model",book:book.title.trim()||"个人教材",
-        title:chapter.title.trim()||"第 "+(selected+1)+" 章",lessons},active.signal,65_000);
+        title:chapterName.slice(0,140),lessons:inputs},active.signal,65_000);
       active.signal.throwIfAborted();
-      if(reply.kind!=="chapter" || !isOutline(reply.outline,chapter.items))throw new Error("章节目录不完整，已保留原来的顺序。");
-      setPreview({outline:reply.outline,source:JSON.stringify(lessons)});
+      if(reply.kind!=="chapter" || !isOutline(reply.outline,inputs.map(item=>item.id)))throw new Error("章节目录不完整，已保留原来的顺序。");
+      const order=reply.outline.order.map(item=>({...item,id:lessons[inputs.findIndex(input=>input.id===item.id)].id}));
+      setPreview({outline:{...reply.outline,order},source:JSON.stringify(lessons)});
     }catch(cause){
       if(!active.signal.aborted)setError(cause instanceof Error && cause.name!=="TypeError" ? cause.message : "整理未完成，原来的目录已保留。");
     }finally{
@@ -99,22 +91,16 @@ export function Books({sessions,concepts}:Props){
     try{document.title=book.title.trim()||"个人教材";window.print();}
     finally{document.title=title;}
   }
-  const chapterName=chapter.title.trim() || ("第 "+(selected+1)+" 章");
-  return <section className="wb-wrap bk-shelf" aria-label="个人教材">
-    <div className="bk-bar bk-control">
-      <Link className="bk-link" href="/learn?history=1"><ArrowLeft size={16}/>学习记录</Link>
-      {reading ? <div className="bk-row">
+  const chapterName=chapterTitle(chapter,sources.byId) || ("第 "+(selected+1)+" 章");
+  return <>
+    {reading && <div className="bk-bar bk-control">
         <button type="button" className="bk-link" onClick={()=>switchReading(false)}><PencilLine size={16}/>编辑目录</button>
         <button className="wb-button" type="button" onClick={printBook}><FileDown size={16}/>打印 / 存为 PDF</button>
-      </div> : <button type="button" className="wb-button" disabled={!populated} onClick={()=>switchReading(true)}>
-        <BookOpen size={17}/>阅读教材
-      </button>}
-    </div>
+    </div>}
     {!saved && <p role="alert" className="bk-control">无法保存到浏览器，请先导出一份 PDF。</p>}
-    {reading ? <BookDocument book={book} sources={sources.byId}/> : <div className="bk-editor">
+    {reading ? <BookDocument book={book} sources={sources.byId}/> : <section className="bk-editor" aria-label="个人教材">
       <header>
         <div className="bk-bar">
-          <h1>个人教材</h1>
           <div className="bk-row">
             {books.some(item=>item.id!==book.id) && <select value={book.id} aria-label="切换教材" onChange={e=>{
               const item=books.find(b=>b.id===e.target.value);
@@ -125,12 +111,15 @@ export function Books({sessions,concepts}:Props){
             </select>}
             <button type="button" className="bk-link" onClick={()=>open(blankBook())}><Plus size={16}/>新教材</button>
           </div>
+          <button type="button" className="wb-button" disabled={!populated} onClick={()=>switchReading(true)}>
+            <BookOpen size={17}/>阅读教材
+          </button>
         </div>
         <input className="bk-title" value={book.title} maxLength={140} placeholder="教材名称，例如「理论力学」" aria-label="教材名称"
           onChange={e=>save({...book,title:e.target.value})}/>
         <div className="bk-chapters" role="group" aria-label="章节">
           {book.chapters.map((ch,i)=><button type="button" key={ch.id} aria-pressed={selected===i} onClick={()=>{cancel();setSelected(i);}}>
-            第 {i+1} 章 {ch.title}
+            第 {i+1} 章 <InlineMath text={chapterTitle(ch,sources.byId)}/>
           </button>)}
           <button type="button" className="bk-link" onClick={()=>{save({...book,chapters:[...book.chapters,blankChapter()]});setSelected(book.chapters.length);}}>
             <Plus size={15}/>新建章节
@@ -139,14 +128,14 @@ export function Books({sessions,concepts}:Props){
       </header>
       <div className="bk-columns">
         <section className="bk-pool">
-          <h2>选入本章</h2>
+          <h2>选择主题笔记</h2>
           <label className="bk-search"><Search size={16}/>
-            <input type="search" aria-label="筛选讲义和讲稿" placeholder="按科目或标题查找" value={search} onChange={e=>setSearch(e.target.value)}/>
+            <input type="search" aria-label="筛选笔记和讲稿" placeholder="按科目或标题查找" value={search} onChange={e=>setSearch(e.target.value)}/>
           </label>
           {!available.length && <p>{sources.rows.length ? "没有匹配的内容" : "写下讲稿或生成讲义后，就能在这里选用。"}</p>}
           <div className="bk-list">
             {available.map(item=><label key={item.id}>
-              <input type="checkbox" checked={chapter.items.includes(item.id)} onChange={()=>toggle(item.id)}/>
+              <input type="checkbox" checked={chapter.items.some(id=>sources.byId.get(id)===item)} onChange={()=>toggle(chapter.items.find(id=>sources.byId.get(id)===item) ?? item.id)}/>
               <span><small>{item.subject}</small><InlineMath text={item.title}/></span>
             </label>)}
           </div>
@@ -158,7 +147,7 @@ export function Books({sessions,concepts}:Props){
               save({...book,chapters:move(book.chapters,selected,dir)});setSelected(selected+dir);
             }}/>}
           </div>
-          <input className="bk-chapter-title" aria-label="章节标题" placeholder="章节标题" value={chapter.title} maxLength={140}
+          <input className="bk-chapter-title" aria-label="章节标题" placeholder={chapter.items.length ? chapterName : "选入笔记后自动命名，可自行修改"} value={chapter.title} maxLength={140}
             onChange={e=>replace({...chapter,title:e.target.value,before:undefined})}/>
           {chapter.items.length ? <ol>
             {chapter.items.map((id,i)=>{
@@ -170,7 +159,7 @@ export function Books({sessions,concepts}:Props){
               </li>;
             })}
           </ol> : <>
-            <p>勾选讲义或讲稿，目录会按选择顺序生成。未选入内容的章节不会导出。</p>
+            <p>按阅读顺序勾选笔记或讲稿。笔记更新后，教材会同步显示最新内容。</p>
             {book.chapters.length>1 && <button className="bk-link" type="button" onClick={()=>{
               save({...book,chapters:book.chapters.filter(ch=>ch!==chapter)});setSelected(Math.max(0,selected-1));
             }}>移除空章</button>}
@@ -208,6 +197,6 @@ export function Books({sessions,concepts}:Props){
           </div>}
         </section>
       </div>
-    </div>}
-  </section>;
+    </section>}
+  </>;
 }

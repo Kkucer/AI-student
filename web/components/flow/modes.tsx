@@ -2,6 +2,7 @@
 
 import { ChevronDown, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, Eye, GitBranch, ListChecks, NotebookPen, Pencil, Plus, RotateCcw, Route, Sigma, Sparkles, Speech, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { showModal } from "@/components/why/modal";
 import {
   destinations, isPageKind, labelLimit, linkedPage, pageDescriptions, pageKinds, pageNames, readFlow, readPreferences, removePage, unreachablePages,
   type FlowPage, type FlowSession, type FlowTemplate, type ModePreferences, type PageKind,
@@ -53,6 +54,11 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
   const [editing,setEditing]=useState<FlowTemplate | "new" | null>(null);
   const [more,setMore]=useState(false);
   const options=useRef<HTMLDivElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  function closeMenu(){
+    if(more)trigger.current?.focus({preventScroll:true});
+    setMore(false);
+  }
   useEffect(()=>{
     if(!more) return;
     const dismiss=(event:PointerEvent)=>{if(!options.current?.contains(event.target as Node))setMore(false);};
@@ -60,11 +66,11 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
     return ()=>document.removeEventListener("pointerdown",dismiss);
   },[more]);
   const custom=templates.find(item=>item.id===selected);
-  const select=(id:string)=>{setMore(false);onTeach?.(false);saveModes({selected:id,templates});};
+  const select=(id:string)=>{if(id!=="auto")closeMenu();else setMore(false);onTeach?.(false);saveModes({selected:id,templates});};
   const current=selected==="guided" ? "智能引导" : isPageKind(selected) ? pageNames[selected] : custom ? "自定义" : "更多方式";
   return <div className="wf-modes">
     <div className="wf-options wf-compact" role="group" aria-label="学习模式" ref={options}
-      onKeyDown={event=>{if(event.key==="Escape" && more){setMore(false);options.current?.querySelector<HTMLButtonElement>(".wf-more")?.focus();}}}
+      onKeyDown={event=>{if(event.key==="Escape" && more)closeMenu();}}
       onBlur={event=>{if(event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMore(false);}}>
       <button type="button" aria-pressed={!teaching && selected==="auto"} disabled={disabled} onClick={()=>select("auto")}>
         <BookOpen size={17} aria-hidden="true"/>直接讲解
@@ -72,7 +78,7 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
       {onTeach && <button type="button" aria-pressed={teaching} onClick={()=>{setMore(false);onTeach(true);}} disabled={disabled}>
         <Speech size={17} aria-hidden="true"/>我给 AI 讲
       </button>}
-      <button className="wf-more" type="button" aria-expanded={more} aria-controls="wf-other" aria-pressed={!teaching && selected!=="auto"} disabled={disabled}
+      <button ref={trigger} className="wf-more" type="button" aria-expanded={more} aria-controls="wf-other" aria-pressed={!teaching && selected!=="auto"} disabled={disabled}
         onClick={()=>setMore(!more)}>{teaching?"更多方式":current}<ChevronDown size={15} aria-hidden="true"/></button>
       {more && <div id="wf-other" className="wf-other">
         <button type="button" aria-pressed={selected==="guided"} disabled={disabled} onClick={()=>select("guided")}>
@@ -83,12 +89,12 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
           <PageIcon kind={kind}/>{pageNames[kind]}
         </button>)}
         <button className="wf-custom" type="button" aria-pressed={!!custom} disabled={disabled}
-          onClick={()=>{setMore(false);onTeach?.(false);if(templates.length && !custom)select(templates[0].id);else setEditing(custom ?? "new");}}>
+          onClick={()=>{if(templates.length && !custom)select(templates[0].id);else {closeMenu();onTeach?.(false);setEditing(custom ?? "new");}}}>
           <Route size={17} aria-hidden="true"/>自定义
         </button>
       </div>}
     </div>
-    {!teaching && selected==="guided" && <p className="wf-description">准备讲解和关键问题，读完可以接着自测。</p>}
+    {!teaching && selected==="guided" && <p className="wf-description">AI 会根据你的问题和学习记录，选择适合的页面并安排顺序。</p>}
     {teaching ? null : custom ? <div className="wf-saved">
       <select aria-label="我的学习流程" disabled={disabled} value={custom.id} onChange={event=>select(event.target.value)}>
         {templates.map(template=><option value={template.id} key={template.id}>{template.name}</option>)}
@@ -109,7 +115,6 @@ type EditorProps={
 };
 export function FlowEditor({template,session,close}:EditorProps) {
   const {templates}=useModes();
-  const dialog=useRef<HTMLDialogElement>(null);
   const initial=session?.flow ?? template;
   const [copy,setCopy]=useState(false);
   const [name,setName]=useState(template?.name ?? "");
@@ -125,11 +130,6 @@ export function FlowEditor({template,session,close}:EditorProps) {
   const unreachable=unreachablePages(pages);
   const duplicate=(!session || copy) && templates.some(item=>item.id!==template?.id && item.name===name.trim());
   const retainsCurrent=session && pages.some(item=>item.kind===session.flow.current);
-  useEffect(()=>{
-    const element=dialog.current!;
-    element.showModal();
-    return ()=>element.close();
-  },[]);
   function add(kind:PageKind) {
     setPages([...pages,{kind}]);
     setSelected(kind);
@@ -182,7 +182,7 @@ export function FlowEditor({template,session,close}:EditorProps) {
     saveModes({selected:rest[0]?.id ?? "auto",templates:rest});
     close();
   }
-  return <dialog className="wf-editor" ref={dialog} aria-labelledby="wf-editor-heading" onCancel={event=>{event.preventDefault();if (preview) endPreview(); else close();}}>
+  return <dialog className="wf-editor" ref={showModal} aria-labelledby="wf-editor-heading" onCancel={event=>{event.preventDefault();if (preview) endPreview(); else close();}}>
     <div className="wf-editor-head">
       <h2 id="wf-editor-heading">{preview?"预览流程":session?"调整本次流程":template?"编辑学习流程":"设计学习流程"}</h2>
       {!preview && pages.length>0 && !confirm && <button type="button" className="wf-preview-toggle" ref={previewButton} onClick={()=>setPreview(true)}>

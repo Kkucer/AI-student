@@ -2,7 +2,7 @@
 
 import { InlineMath } from "@/components/inline-math";
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, BookOpen, Check, History, Network, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BookOpen, History, Network, RotateCcw } from "lucide-react";
 import { readGuide } from "@/lib/whyboard/guide";
 import { pageNames, readFlowSession } from "@/lib/whyboard/flow";
 import { progressLabel, restoreProgress } from "@/lib/whyboard/progress";
@@ -27,64 +27,42 @@ export function HomeDashboard() {
   return <div className="wb-home-page">
     <section className="wb-home-hero" aria-labelledby="wb-home-title">
       <div className="wb-home-copy">
-        <p className="wb-home-kicker"><Sparkles size={15} aria-hidden="true"/> AI 数理学习工作台</p>
         <h1 id="wb-home-title">从看懂，<br/><span>到自己会用。</span></h1>
-        <p className="wb-home-lead">把一个问题或一份资料带进来。先看清关键解释，再用少量回想确认自己真正掌握了什么。</p>
+        <p className="wb-home-lead">写下数理问题，或导入学习资料。<br/>读完 AI 的讲解，试着自己推一遍。</p>
         <div className="wb-home-actions">
           <Link href="/learn" className="wb-home-primary">开始学习<ArrowRight size={18} aria-hidden="true"/></Link>
-          <Link href="/review" className="wb-home-secondary"><RotateCcw size={16} aria-hidden="true"/>复习已学内容</Link>
+          <Link href="/map?view=review" className="wb-home-secondary"><RotateCcw size={16} aria-hidden="true"/>复习已学内容</Link>
         </div>
-        <p className="wb-home-note">不用先判断自己会不会，直接说出问题就好。</p>
       </div>
 
-      <aside className="wb-home-route" aria-label="学习过程">
-        <div className="wb-home-route-head"><span className="wb-home-route-mark"><BookOpen size={18} aria-hidden="true"/></span>
-          <span><strong>一段灵活的学习</strong><small>从问题出发，按需要往下走</small></span>
-          <span className="wb-home-route-tag">WHYBOARD</span>
-        </div>
-        <ol className="wb-home-route-list">
-          <li><span className="wb-home-route-number">01</span><span className="wb-home-route-step"><strong>先看清思路</strong><small>阅读完整讲解，也可以随时追问</small></span><span className="wb-home-route-dot"/></li>
-          <li><span className="wb-home-route-number">02</span><span className="wb-home-route-step"><strong>试试关键一步</strong><small>用少量问题找出还不稳的地方</small></span><span className="wb-home-route-dot"/></li>
-          <li><span className="wb-home-route-number">03</span><span className="wb-home-route-step"><strong>决定学到哪里</strong><small>结束、加练或留给之后复习</small></span><Check className="wb-home-route-check" size={16} aria-hidden="true"/></li>
-        </ol>
-        <div className="wb-home-route-foot"><span>由你决定学习节奏</span><span>随时可以停下</span></div>
-      </aside>
-    </section>
-
-    <section className="wb-home-flow" aria-labelledby="wb-home-flow-title">
-      <div className="wb-home-section-heading"><div><span>HOW IT WORKS</span><h2 id="wb-home-flow-title">思考留给你，繁琐交给 AI</h2></div>
-        <p>不需要把整段推导重新抄一遍。只在真正值得想的地方停一下。</p>
+      <div className="wb-home-panel">
+        {!hydrated ? <p role="status">正在读取当前浏览器的学习记录…</p> : recent.length ? <section aria-labelledby="wb-home-recent-title">
+          <h2 id="wb-home-recent-title"><History size={20} aria-hidden="true"/>最近学习</h2>
+          <ul className="wb-home-recent-list">{recent.map(row => {
+            const derivation = "completed" in row;
+            const href = "/learn?" + (derivation ? "session" : "concept") + "=" + encodeURIComponent(row.sessionId);
+            return <li key={row.sessionId}><Link href={href}>
+              <strong><InlineMath text={row.plan.title}/></strong>
+              <span>{recentProgress(row)}</span>
+              <time dateTime={new Date(row.updated).toISOString()}>{dateText(row.updated)}</time>
+              <ArrowRight size={17} aria-hidden="true"/>
+            </Link></li>;
+          })}</ul>
+        </section> : <section aria-label="学习过程">
+          <h2><BookOpen size={20} aria-hidden="true"/>思考留给你，繁琐交给 AI</h2>
+          <ol className="wb-home-route-list">
+            <li><strong>看懂思路</strong>选中不明白的地方，接着问。</li>
+            <li><strong>试试关键一步</strong>答一两道题，找出卡住的地方。</li>
+            <li><strong>按需复习</strong>当场加练，或留到下次复习。</li>
+          </ol>
+          <p>学习记录保存在当前浏览器中。</p>
+        </section>}
       </div>
-      <div className="wb-home-flow-grid">
-        <article className="wb-home-flow-card"><span className="wb-home-flow-index">01</span><span className="wb-home-flow-icon"><BookOpen size={18} aria-hidden="true"/></span><h3>先看懂</h3><p>读完整讲解，选中不明白的地方接着问。</p></article>
-        <article className="wb-home-flow-card"><span className="wb-home-flow-index">02</span><span className="wb-home-flow-icon"><Check size={18} aria-hidden="true"/></span><h3>试关键点</h3><p>只回答一两个关键问题，看看自己能不能独立想起。</p></article>
-        <article className="wb-home-flow-card"><span className="wb-home-flow-index">03</span><span className="wb-home-flow-icon"><Network size={18} aria-hidden="true"/></span><h3>留下线索</h3><p>薄弱处会进入学习记录，之后可以针对性复习。</p></article>
-      </div>
-    </section>
-
-    <section className="wb-home-recent" aria-labelledby="wb-home-recent-title">
-      <div className="wb-home-section-heading wb-home-recent-heading"><div><span>YOUR LEARNING</span><h2 id="wb-home-recent-title">最近学习</h2></div>
-        {recent.length > 0 && <Link href="/learn" className="wb-home-all">开始新的学习<ArrowRight size={16} aria-hidden="true"/></Link>}
-      </div>
-      {!hydrated ? <p className="wb-home-recent-loading">正在读取当前浏览器的学习记录…</p> : recent.length ?
-        <ul className="wb-home-recent-list">{recent.map(row => {
-          const derivation = "completed" in row;
-          const href = "/learn?" + (derivation ? "session" : "concept") + "=" + encodeURIComponent(row.sessionId);
-          return <li key={row.sessionId}><Link href={href}>
-            <span className="wb-home-recent-icon"><BookOpen size={17} aria-hidden="true"/></span>
-            <span className="wb-home-recent-title"><strong><InlineMath text={row.plan.title}/></strong><small>{recentProgress(row)}</small></span>
-            <time dateTime={new Date(row.updated).toISOString()}>{dateText(row.updated)}</time>
-            <ArrowUpRight className="wb-home-recent-arrow" size={17} aria-hidden="true"/>
-          </Link></li>;
-        })}</ul> : <div className="wb-home-empty"><span className="wb-home-empty-icon"><History size={20} aria-hidden="true"/></span>
-          <div><strong>完成一次学习后，记录会显示在这里</strong><p>内容保存在当前浏览器中，回到这里就能继续。</p></div>
-          <Link href="/learn" className="wb-home-empty-link">开始学习<ArrowRight size={16} aria-hidden="true"/></Link>
-        </div>}
     </section>
 
     <nav className="wb-home-shortcuts" aria-label="其他学习工具">
       <Link href="/map"><Network size={17} aria-hidden="true"/><span><strong>知识图谱</strong><small>查看知识点之间的联系</small></span><ArrowUpRight size={16} aria-hidden="true"/></Link>
-      <Link href="/review"><RotateCcw size={17} aria-hidden="true"/><span><strong>复习</strong><small>从曾经卡住的地方开始</small></span><ArrowUpRight size={16} aria-hidden="true"/></Link>
+      <Link href="/library"><BookOpen size={17} aria-hidden="true"/><span><strong>笔记与教材</strong><small>按知识点阅读笔记，整理个人教材</small></span><ArrowUpRight size={16} aria-hidden="true"/></Link>
     </nav>
   </div>;
 }

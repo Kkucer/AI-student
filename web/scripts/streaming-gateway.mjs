@@ -85,7 +85,7 @@ async function generate(input,expected,cancel=false){
   throw new Error("expected a final result");
 }
 try{
-  const response=await fetch(base.origin+"/api/tutor/settings",{method:"PUT",headers,signal:timeout,body:JSON.stringify({
+  const response=await fetch(base.origin+"/api/tutor/settings?temporary=1",{method:"PUT",headers,signal:timeout,body:JSON.stringify({
     provider:"custom",providerName:"独立流式测试",baseUrl:"http://127.0.0.1:"+stream.address().port+"/v1",protocol:"chat",model:"local-stream",apiKey:key,
   })});
   assert.equal(response.status,200);

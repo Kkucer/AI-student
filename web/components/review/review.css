@@ -37,11 +37,8 @@
 .rv-rules > summary:hover, .rv-context > summary:hover, .rv-history > summary:hover { color: var(--rv-accent); }
 .rv-rules[open] summary svg, .rv-history[open] summary svg:last-child { transform: rotate(180deg); }
 .rv-rules p { margin: 1px 0 0; line-height: 1.7; }
-.rv-exercise { padding: clamp(19px,2.8vw,42px); border: 1px solid var(--rv-line); border-radius: 22px; background: var(--rv-panel); -webkit-backdrop-filter: var(--scene-panel-blur); backdrop-filter: var(--scene-panel-blur); }
-.rv-exercise-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.rv-exercise h2 { margin: 0; font-size: clamp(22px,2.8vw,37px); letter-spacing: -.03em; font-weight: 600; line-height: 1.22; overflow-wrap: anywhere; }
-.rv-exercise-head #rv-topic-title { min-width:0; max-width:100%; line-height:1.4; }
-.rv-exercise-head .wb-inline-math .katex { font-size:1.03em; }
+#rv-topic-title { margin:0; padding-top:clamp(18px,2vw,28px); font-size:clamp(22px,2.25vw,32px); line-height:1.4; letter-spacing:-.025em; font-weight:600; overflow-wrap:anywhere; }
+#rv-topic-title .wb-inline-math .katex { font-size:1.03em; }
 .rv-mode { display: inline-flex; padding: 3px; border: 1px solid var(--rv-edge); border-radius: 99px; background: var(--rv-panel); }
 .rv-queue-mode { margin: 0 0 16px; }
 .rv-queue-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; margin-bottom: 8px; }
@@ -97,6 +94,32 @@
 .rv-empty { padding: clamp(23px,3.5vw,48px); max-width: 54rem; background: var(--rv-panel); -webkit-backdrop-filter: var(--scene-panel-blur); backdrop-filter: var(--scene-panel-blur); border: 1px solid var(--rv-line); border-radius: 20px; }
 .rv-empty h2 { margin: 0; font-size: clamp(21px,2.6vw,32px); font-weight: 570; }
 .rv-empty p { color: var(--rv-muted); margin: 10px 0 20px; }
+.rv-atlas.ka-library.wb-wrap {max-width:1320px;}
+.rv-atlas .rv-columns {gap:clamp(18px,3vw,44px);}
+.rv-atlas .rv-main {padding:0 clamp(18px,3vw,40px) 24px;border:1px solid var(--ka-line);border-radius:19px;background:var(--ka-surface);}
+.rv-map {display:flex;flex-direction:column;height:clamp(310px,39vh,410px);border-bottom:1px solid var(--ka-line);}
+.rv-map:has(.ka-focus-map[data-compact=true]) {height:auto;}
+.rv-map .ka-focus-map[data-compact=true] {flex:none;max-height:350px;padding:16px 0 10px;gap:12px;}
+.rv-map .ka-focus-map[data-compact=false][data-alone=true] {min-height:314px;}
+.rv-map:has(.ka-focus-map[data-alone=true]) {height:auto;}
+.rv-map .ka-map-footer {padding-inline:0;border:0;background:transparent;}
+.rv-map a {color:var(--ka-accent);font-size:13px;text-decoration:none;}
+.rv-map a:hover {text-decoration:underline;}
+.rv-atlas .rv-activities {margin-top:20px;background:var(--ka-panel);border-color:var(--ka-line);}
+.rv-atlas .rv-start {margin-top:18px;}
+.rv-atlas .rv-queue li button {background:var(--ka-surface);border-color:transparent;}
+.rv-atlas .rv-queue li button:hover {background:var(--ka-raised);}
+.rv-atlas .rv-queue li button[aria-pressed=true] {background:light-dark(var(--scene-selected),var(--ka-raised));border-color:var(--ka-accent);}
+.rv-concepts {overflow-wrap:anywhere;}
+.rv-concepts h3 {font-size:17px;color:var(--scene-gold);font-weight:560;margin:22px 0 8px;}
+.rv-concepts .markdown-view {line-height:1.85;}
+.rv-concepts :is(.katex-display,table,pre) {max-width:100%;overflow:auto;}
+.rv-concepts .rv-start-actions {margin-top:16px;}
+@media(max-width:720px){
+  .rv-atlas .rv-main {padding-inline:14px;}
+  .rv-atlas .rv-map .ka-map-footer {flex-wrap:wrap;gap:6px;}
+  .rv-atlas .rv-activities button {padding-inline:10px;}
+}
 
 .rv-queue li button, .rv-mode, .rv-primary, .rv-context > div,
 .rv-question textarea, .rv-feedback, .rv-error, .rv-history {
@@ -109,10 +132,7 @@
   .rv-queue ul { display: flex; overflow-x: auto; max-width: 100%; gap: 5px; }
   .rv-queue li button { white-space: nowrap; gap: 10px; min-height: 44px; }
   .rv-rules { margin-top: 5px; }
-  .rv-exercise { padding: 17px; }
 }
 @media (max-width:420px) {
-  .rv-exercise-head { align-items: flex-start; flex-direction: column; }
-  .rv-exercise h2 { font-size: 26px; }
   .rv-mode button { min-height: 36px; }
 }

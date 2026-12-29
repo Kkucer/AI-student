@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { normalizeMarkdownMath } from "../markdown-math";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
-import { loadTutorCredentialSession } from "../tutor-credential-server";
+import { loadStudySession } from "../tutor-credential-server";
 import { ModelProviderError, requestStructuredModel, withModelRecovery } from "../tutor-provider-server";
 import { targetIdentity } from "../tutor-provider";
 import type { ReviewResult } from "./drills";
@@ -104,7 +104,7 @@ export class ReviewBoard {
 const globalState=globalThis as typeof globalThis & {whyboardReviewBoard?:ReviewBoard};
 const reviewBoard=globalState.whyboardReviewBoard??=new ReviewBoard();
 if (process.env.NODE_ENV==="development" && !(reviewBoard instanceof ReviewBoard)) Object.setPrototypeOf(reviewBoard, ReviewBoard.prototype);
-const defaults={board:reviewBoard,load:loadTutorCredentialSession,invoke:requestStructuredModel};
+const defaults={board:reviewBoard,load:loadStudySession,invoke:requestStructuredModel};
 const json=(data:object,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
 export async function handleReview(request:Request,deps=defaults) {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json") return json({message:"请提交 JSON 格式的复习请求。"},415);
@@ -116,7 +116,8 @@ export async function handleReview(request:Request,deps=defaults) {
     const input=readInput(raw);
     if (input.source==="local") return json({message:"请在设置中连接模型，再开始复习。"},422);
     if (!sameOrigin) return json({message:"请在当前复习页使用联网模型。"},403);
-    const session=await deps.load(request);
+    const session=await deps.load(request, raw);
+    if (session instanceof Response) return session;
     if (!session) return json({message:"请在设置中保存模型连接，再试一次。"},409);
     const owner=JSON.stringify([session.owner,targetIdentity(session.credential),session.credential.model]);
     return json(await deps.board.run(input,owner,async payload=>{

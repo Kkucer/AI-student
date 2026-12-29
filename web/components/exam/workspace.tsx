@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, FileText, History, ListChecks, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AtlasStage } from "@/components/atlas/atlas-stage";
+import { AtlasHeader } from "@/components/atlas/header";
 import { useAtlasExplorer } from "@/components/atlas/use-explorer";
 import { labelText } from "@/lib/markdown-math";
 import { buildExamPlan, examProfiles, reviewTopic, type ExamPlanItem } from "@/lib/exam/plan";
@@ -29,11 +30,11 @@ function reveal(id:string) {
 type ExamView="scope"|"history"|{paperId:string;fromHistory:boolean};
 const dateFormat=new Intl.DateTimeFormat("zh-CN",{month:"long",day:"numeric",hour:"2-digit",minute:"2-digit"});
 
-export function ExamWorkspace() {
+export function ExamWorkspace({initialTopic}:{initialTopic?:string}) {
   const router=useRouter();
   const [checked,setChecked]=useState<ReadonlySet<string>>(new Set());
-  const explorer=useAtlasExplorer({checkedIds:checked});
-  const {memory, atlas, subjects}=explorer;
+  const explorer=useAtlasExplorer({checkedIds:checked,initialTopic});
+  const {memory, atlas}=explorer;
   const byId=useMemo(()=>new Map(memory.map(topic=>[topic.topicId,topic])),[memory]);
   const [questionTypes,setQuestionTypes]=useState<readonly ExamQuestionType[]>(defaultExamQuestionTypes);
   const [budget,setBudget]=useState("");
@@ -93,7 +94,7 @@ export function ExamWorkspace() {
     if (!planToShow) return;
     try {
       importExamPlan(planToShow.items.map(item=>item.topic.topicId));
-      router.push("/review?mode=exam",{transitionTypes:["wb-back"]});
+      router.push("/map?view=review&mode=exam");
     } catch {
       setError({message:"浏览器暂时无法保存考前复习计划，请检查本机存储后重试。"});
       reveal("exam-actions");
@@ -214,14 +215,11 @@ export function ExamWorkspace() {
   </>;
 
   return <div className="rv-page ex-page ka-page ka-library ex-scope wb-wrap">
-    <header className="ka-header">
-      <div><h1>考试</h1>
-        {atlas.nodes.length > 0 && <span>{subjects.length} 个学科 <b>·</b> {atlas.nodes.length} 个知识点</span>}
-      </div>
+    <AtlasHeader view="exam" topic={explorer.choice ? explorer.selected : undefined}>
       <div className="ka-tools ex-navigation">
         <button className="ka-filter" type="button" onClick={()=>navigate("history")}><History size={16} aria-hidden="true"/>往期考卷</button>
       </div>
-    </header>
+    </AtlasHeader>
     {!atlas.nodes.length ? <section className="ka-stage ka-empty">
       <ListChecks size={42} strokeWidth={1.3} aria-hidden="true"/>
       <h2>还没有可选的考试范围</h2><p>学过的知识点会出现在考试范围里。</p>

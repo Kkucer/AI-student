@@ -25,6 +25,7 @@ export type StudyFlow = { name: string; pages: FlowPage[] };
 export type FlowTemplate = StudyFlow & { id: string };
 export type FlowSession = StudyFlow & {
   current: PageKind;
+  automatic?: true;
   read?: boolean;
   nodes?: NodeLesson;
   nodeProgress?: NodeProgress;
@@ -108,6 +109,6 @@ export function readFlowSession(value:unknown):FlowSession | undefined {
   if (!flow || !isRecord(value)) return;
   const current=isPageKind(value.current) && flow.pages.some(page=>page.kind===value.current) ? value.current : flow.pages[0].kind;
   // The workspace validates each saved activity against its parent lesson before rendering.
-  return {...flow,current,read:value.read===true,nodes:value.nodes as NodeLesson | undefined,
+  return {...flow,current,...(value.automatic===true && {automatic:true}),read:value.read===true,nodes:value.nodes as NodeLesson | undefined,
     nodeProgress:value.nodeProgress as NodeProgress | undefined,supplement:value.supplement as FlowSession["supplement"]};
 }

@@ -58,6 +58,7 @@ try {
     const start = Date.now() - 36*3600*1000;
     for (const [index,[topicId,title,subject,kind,parentIds=[],relatedIds=[]]] of rows.entries()) {
       const event = {id:"fixture:"+topicId,topicId,title,subject,source:"model",kind,at:start+index,
+        ...(topicId==="atlas-e" && {reviewPrompt:"极限如何定义自然常数？",reviewAnswer:"自然常数可以用这个极限定义。"}),
         parentIds,atlas:{topicId,title,parentIds,relatedIds,dependentIds:[],mergedIds:[]}};
       localStorage.setItem(prefix+JSON.stringify([topicId,event.id]),JSON.stringify(event));
     }
@@ -151,6 +152,33 @@ try {
   assert.doesNotMatch(await page.locator(".rv-columns").innerText(),/\$|\\lim/);
   await checkOverflow();
   await shot("review");
+  await hub("atlas-e").waitFor();
+  await button("抽概念").click();
+  assert.doesNotMatch(await page.locator(".rv-concepts").innerText(),/自然常数可以用这个极限定义/);
+  await button("查看解释").click();
+  assert.match(await page.locator(".rv-concepts").innerText(),/自然常数可以用这个极限定义/);
+  await button("看概念").click();
+  assert.equal(await button("看概念").evaluate(el=>getComputedStyle(el).outlineStyle),"none");
+  assert.ok(await page.evaluate(()=>{
+    const [title,map,modes]=['#rv-topic-title','.rv-map','.rv-activities'].map(selector=>document.querySelector(selector).getBoundingClientRect());
+    return title.height>0 && title.bottom<=map.top && map.bottom<=modes.top;
+  }),"切换复习方式后知识点标题仍应位于关系图上方");
+  await page.setViewportSize({width:375,height:812});
+  await button("切换明暗主题").click();
+  await checkOverflow();
+  await shot("review-mobile-light");
+  await page.waitForFunction(()=>{
+    const rect=document.querySelector('.rv-queue button[aria-pressed=true]')?.getBoundingClientRect();
+    return rect && rect.right>0 && rect.left<innerWidth;
+  });
+  await button("切换明暗主题").click();
+  await page.setViewportSize({width:1440,height:900});
+  await page.locator('.rv-map .ka-neighbor[data-topic="atlas-limits"]').click();
+  await hub("atlas-limits").waitFor();
+  await page.getByRole("link",{name:"浏览",exact:true}).click();
+  await hub("atlas-limits").waitFor();
+  await page.getByRole("link",{name:"阅读笔记"}).click();
+  await page.locator(".bk-single").waitFor();
   assert.deepEqual(await snapshot(),original,"viewing an existing formula must not edit stored learning events");
   await page.goto("/map?topic=angular-momentum");
   await hub("angular-momentum").waitFor();
@@ -159,6 +187,9 @@ try {
   assert.match(await dialog.innerText(),/断开 6 条关联/);
   await shot("atlas-remove");
   await button("取消").click();
+  assert.ok(await button("删除节点").evaluate(el=>el===document.activeElement && getComputedStyle(el).outlineStyle==="none"));
+  await page.keyboard.press("Tab");
+  assert.ok(await page.evaluate(()=>document.activeElement.matches(':focus-visible')));
   await hub("angular-momentum").waitFor();
   await button("删除节点").click();
   await button("确认删除").click();

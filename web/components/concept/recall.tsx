@@ -50,12 +50,12 @@ function FeedbackSheet({result,onEdit,onRead}:{result: Assessment;onEdit: () => 
     element?.focus({preventScroll:true});
     element?.scrollIntoView({block:"nearest",behavior:"instant"});
   }
-  return <div className="cx-graded" ref={sheet}>
+  return <div className="cx-graded wb-study-content" ref={sheet}>
     <section className="cx-submission" aria-labelledby="cx-submission-heading">
       <div className="cx-section-heading"><h2 id="cx-submission-heading">我的复述</h2><button type="button" className="cx-quiet" onClick={onEdit}><PencilLine size={15} aria-hidden="true"/>重新编辑</button></div>
       {result.annotations.length > 0 ? <ReviewedText result={result} selected={selected} onSelect={index=>locate(index,"note")}/> : <div className="cx-prose"><MarkdownView source={result.text}/></div>}
     </section>
-    <aside className="cx-feedback" aria-label="本次复述批注" aria-live="polite">
+    <aside className="cx-feedback wb-study-feedback" data-passed={result.passed} aria-label="本次复述批注" aria-live="polite">
       <div className="cx-feedback-title">{result.passed ? <CircleCheck size={20} aria-hidden="true"/> : <ListChecks size={20} aria-hidden="true"/>}<h2>{result.passed ? "复述通过" : "复述批注"}</h2></div>
       <MarkdownView className="cx-feedback-summary" source={result.summary}/>
       {result.annotations.length > 0 && <ol className="cx-notes">{result.annotations.map((note,index)=><li key={`${note.start}-${note.end}`} data-current={selected===index}>
@@ -70,9 +70,9 @@ function FeedbackSheet({result,onEdit,onRead}:{result: Assessment;onEdit: () => 
 
 export function ConceptRecall({value,result,busy,error,onChange,onSubmit,onEdit,onRead}:RecallProps) {
   if (result) return <FeedbackSheet result={result} onEdit={onEdit} onRead={onRead}/>;
-  return <section className="cx-recall" aria-labelledby="cx-recall-heading">
-    <h2 id="cx-recall-heading">自己复述</h2>
-    <p className="cx-instruction">用自己的话说明概念、适用条件和一个具体例子。</p>
+  return <section className="cx-recall wb-study-content" aria-labelledby="cx-recall-heading">
+    <h2 id="cx-recall-heading" className={onRead ? undefined : "wb-visually-hidden"}>自己复述</h2>
+    <p className="cx-instruction">用自己的话讲清概念、适用条件，再举个例子。</p>
     <MarkdownEditor id="cx-recall-input" label="我的复述" value={value} onChange={onChange} onSubmit={onSubmit} maxLength={6000} placeholder="我对这个概念的理解是…"/>
     {error && <p className="cx-error" role="alert">{error}</p>}
     <div className="cx-recall-tools"><span className="cx-counter">{value.length} / 6000</span><button type="button" className="cx-action" disabled={busy || !value.trim()}

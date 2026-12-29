@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { showModal } from "@/components/why/modal";
 import { ChevronDown, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { InlineMath } from "@/components/inline-math";
 import { labelText } from "@/lib/markdown-math";
@@ -32,7 +33,6 @@ function FindNode({value, onChange}: {value:string; onChange:(query:string)=>voi
 }
 
 export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [term, setTerm] = useState("");
   const [edits, setEdits] = useState(new Map<string, Relation>());
   const [error, setError] = useState("");
@@ -46,11 +46,6 @@ export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Pro
   const proposed = new Map([...original, ...edits]);
   const cycle = topic && edits.size > 0 && wouldCycle(atlas, topic.id, proposed);
   const removed = settings.removed.filter(item => matches(item.title, item.subject, term));
-  useEffect(() => {
-    const element = dialog.current!;
-    element.showModal();
-    return () => element.close();
-  }, []);
 
   function commit(next: AtlasAdjustments, result: EditResult) {
     try { save(next); }
@@ -67,7 +62,7 @@ export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Pro
     setEdits(next);
     setError("");
   }
-  return <dialog className="ka-dialog" ref={dialog} aria-labelledby="ka-editor-title"
+  return <dialog className="ka-dialog" ref={showModal} aria-labelledby="ka-editor-title"
     onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="ka-dialog-body">
       <header>

@@ -6,6 +6,7 @@ import { prerequisiteMistakeSchema, readPrerequisiteMistakes } from "./prerequis
 import type { ConceptAnnotation, GradeReply, StartReply, Step, StudyMode, RecognizeReply, RecognizeRequest } from "./types";
 import { conclusionLimit, locateFindings, quoteLimit } from "./free-proof";
 import { studyEvidence } from "./attachments";
+import { pageKinds } from "./flow";
 import { BoardError, hasOnly, isRecord, readable } from "./validation";
 
 const string = {type:"string"};
@@ -24,6 +25,7 @@ export const guideSchema = object({
   practice:exerciseSchema,
 });
 export const guidedStartSchema = object({...startSchema.properties, guide:guideSchema});
+export const autoFlowSchema = object({...startSchema.properties, pages:array(select(...pageKinds))});
 export const nodesSchema = object({nodes:array(object({
   title:string,lead:string,prompt:string,choices:array(object({label:string,reason:string})),correct:select("A","B","C"),
 }))});

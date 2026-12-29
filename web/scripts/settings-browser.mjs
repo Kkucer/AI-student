@@ -81,6 +81,10 @@ try {
     assert.ok(!JSON.stringify(value).includes(key));
     return value;
   };
+  async function assertNoPersonal(){
+    const current = await settings();
+    assert.ok(!current.configured || current.shared);
+  }
   async function capture(name,width,height){
     await page.setViewportSize({width,height});
     await page.evaluate(async()=>{
@@ -93,13 +97,14 @@ try {
     if(shots)await page.screenshot({path:resolve(shots,name+".png"),animations:"disabled",fullPage:true});
   }
   await page.goto("/settings");
-  assert.equal((await settings()).configured,false);
+  await assertNoPersonal();
   await field("供应商名称").waitFor();
   assert.equal(await field("供应商名称").isEnabled(),true);
   await capture("settings-writable",1320,940);
   // Reproduce the screenshot with synthetic credentials. Never contact the live gateway.
-  await field("API Key").fill(key);
+  await field("接口格式").selectOption("chat");
   await field("API 地址").fill("https://api.lmuai.ai");
+  await field("API Key").fill(key);
   await field("供应商名称").fill("灵眸");
   await field("模型 ID").fill("gemini-4-hydrogen");
   assert.equal(await field("API Key").inputValue(),key);
@@ -125,7 +130,7 @@ try {
   await button("保存连接").click();
   await page.getByRole("alert").filter({hasText:"启动.command"}).waitFor();
   assert.equal(await field("API Key").inputValue(),key);
-  assert.equal((await settings()).configured,false);
+  await assertNoPersonal();
   await page.route("**/api/tutor/settings",route=>route.fulfill({status:503,contentType:"text/html",body:"<html>offline</html>"}),{times:1});
   await button("保存连接").click();
   await page.getByRole("alert").filter({hasText:"设置服务没有返回有效结果"}).waitFor();
@@ -157,8 +162,8 @@ try {
   await page.reload();
   await field("供应商名称").waitFor();
   assert.equal(await field("模型 ID").inputValue(),"deepseek-flash");
-  await button("移除连接").click();
-  await page.getByText("连接已移除。").waitFor();
+  await button("移除个人连接").click();
+  await page.getByRole("status").filter({hasText:/连接已移除/}).waitFor();
   await button("DeepSeek").click();
   await field("供应商名称").fill("自定义供应商");
   await field("模型 ID").fill("");
@@ -197,7 +202,7 @@ try {
   malformedCheck=false;
   await button("测试连接").click();
   await page.getByText(/连接测试通过/).waitFor();
-  assert.equal((await settings()).configured,false);
+  await assertNoPersonal();
   assert.equal(calls.at(-1).path,"/gateway/v1/chat/completions");
   assert.equal(calls.at(-1).auth,"Bearer "+key);
   await button("保存连接").click();
@@ -317,9 +322,9 @@ try {
   assert.equal(manualStudyCall.path,"/gateway/v1/manual/chat/completions");
   assert.equal(manualStudyCall.payload.model,"gateway/custom-model");
   await page.goto("/settings");
-  await button("移除连接").click();
-  await page.getByText("连接已移除。").waitFor();
-  assert.equal((await settings()).configured,false);
+  await button("移除个人连接").click();
+  await page.getByRole("status").filter({hasText:/连接已移除/}).waitFor();
+  await assertNoPersonal();
   assert.deepEqual(errors,[]);
   console.log("设置表单、灵眸路径、三种协议、跨地址授权、列表成功后对话 404、截断与格式自动恢复均通过。");
 } finally {

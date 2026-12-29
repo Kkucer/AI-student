@@ -3,7 +3,11 @@
 import { useEffect, useState } from "react";
 import { isModelProvider, readTarget, type CustomTarget, type ModelProvider } from "@/lib/tutor-provider";
 
-export type Connection = {configured: boolean; scope: "local" | "account" | "unavailable"; provider?: ModelProvider; model?: string; reason?: string} & Partial<CustomTarget>;
+export type Connection = {
+  configured: boolean; scope: "local" | "browser" | "account" | "unavailable";
+  localDefault?: boolean; temporary?: boolean; shared?: boolean; sharedSite?: string; sharedDailyLimit?: number;
+  provider?: ModelProvider; model?: string; reason?: string;
+} & Partial<CustomTarget>;
 export const settingsEndpoint = "/api/tutor/settings";
 export function settingsFailure(local:boolean,timeout=false) {
   const problem=timeout ? "设置服务响应超时。" : "浏览器连不上设置服务。";
@@ -24,16 +28,34 @@ export async function getConnection(signal:AbortSignal) {
 export function readConnection(data: unknown): Connection {
   if (typeof data !== "object" || !data) throw new Error("模型设置返回了无效数据，请重试。");
   const value = data as Record<string,unknown>;
-  if (typeof value.configured !== "boolean" || !["local","account","unavailable"].includes(String(value.scope))) throw new Error("暂时无法读取模型设置，请重试。");
+  if (typeof value.configured !== "boolean" || !["local","browser","account","unavailable"].includes(String(value.scope))) throw new Error("暂时无法读取模型设置，请重试。");
   const target=value.provider==="custom" ? readTarget(value,value.scope==="local") : undefined;
   if (value.provider==="custom" && !target) throw new Error("无法读取保存的自定义接口，请重试。");
   return {...target,configured:value.configured,scope:value.scope as Connection["scope"],provider:isModelProvider(value.provider)?value.provider:undefined,
+    localDefault:value.scope==="local" && value.localDefault===true,
+    temporary:value.scope==="local" && value.temporary===true,
+    shared:value.shared===true,sharedSite:typeof value.sharedSite==="string" ? value.sharedSite : undefined,
+    sharedDailyLimit:typeof value.sharedDailyLimit==="number" ? value.sharedDailyLimit : undefined,
     model:typeof value.model === "string" ? value.model : undefined,reason:typeof value.reason === "string" ? value.reason : undefined};
 }
-export function useConnection() {
+const connectionChannel = "whyboard:connection-changed";
+export function announceConnectionChange() {
+  // Invalidate the other tabs' cached status without broadcasting any settings.
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(connectionChannel);
+  channel.postMessage("reload");
+  channel.close();
+}
+export function useConnection(watch = true) {
   const [connection,setConnection] = useState<Connection | null>(null);
   const [error,setError] = useState("");
   const [retry,setRetry] = useState(0);
+  useEffect(() => {
+    if (!watch || typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel(connectionChannel);
+    channel.onmessage = () => setRetry(count => count + 1);
+    return () => channel.close();
+  }, [watch]);
   useEffect(() => {
     const request = new AbortController();
     const timeout=AbortSignal.timeout(12_000);

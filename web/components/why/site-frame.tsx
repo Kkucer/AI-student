@@ -76,6 +76,23 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
   const [motionOverride, setMotionOverride] = useState<boolean | null>(null);
   const playing = motionOverride ?? !reduced;
   const canPair = useSyncExternalStore(staticCapability, hasSnapshotLifecycle, serverCapability);
+  useEffect(() => {
+    // Focus can be restored by a dialog or route after the original click has finished.
+    const root = document.documentElement;
+    const pointer = () => { root.dataset.pointerFocus = ""; };
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === "Tab" || (!event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.key !== "Shift")) {
+        delete root.dataset.pointerFocus;
+      }
+    };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", keyboard, true);
+    return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", keyboard, true);
+      delete root.dataset.pointerFocus;
+    };
+  }, []);
   useLayoutEffect(() => {
     const main = content.current!;
     const clipAtHeader = () => {

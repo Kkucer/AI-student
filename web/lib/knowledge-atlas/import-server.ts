@@ -1,7 +1,7 @@
 import "server-only";
 import { applicationOrigin } from "../account-server";
 import { bodyFailure, readBoundedJson } from "../bounded-body";
-import { loadTutorCredentialSession } from "../tutor-credential-server";
+import { loadStudySession } from "../tutor-credential-server";
 import { ModelProviderError, requestStructuredModel, withModelRecovery, type ModelRequest } from "../tutor-provider-server";
 import { subjectChoices, standardSubject } from "./topics";
 import { topicDetailLabels, readTopicDetails, topicNamingInstructions } from "./topic-details";
@@ -74,7 +74,7 @@ function reorganization(raw: unknown, candidates: AtlasCandidate[]) {
   return { edits };
 }
 const busy = new Set<string>();
-const defaults = { load: loadTutorCredentialSession, invoke: requestStructuredModel };
+const defaults = { load: loadStudySession, invoke: requestStructuredModel };
 const json = (body: object, status = 200) => Response.json(body, {
   status, headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
 });
@@ -207,7 +207,8 @@ export async function handleAtlasImport(request: Request, deps = defaults) {
       read=reply=>reorganization(reply,candidates);
     } else throw invalid();
 
-    const session = await deps.load(request);
+    const session = await deps.load(request, raw);
+    if (session instanceof Response) return session;
     if (!session) return json({ message: "请先在设置中连接模型，再分析资料。" }, 409);
     const { owner, credential } = session;
     if (busy.has(owner) || busy.size >= 8) return json({ message: "另有资料正在分析，请稍后重试。" }, 429);

@@ -4,7 +4,10 @@ export const apiPaths = { chat: "/chat/completions", responses: "/responses", me
 export type ApiProtocol = keyof typeof apiPaths;
 export type CustomTarget = {providerName:string; baseUrl:string; protocol:ApiProtocol};
 export type ModelConfig = {model:string} & ({provider:Preset} | ({provider:"custom"} & CustomTarget));
-export type ModelCredential = ModelConfig & { apiKey: string };
+export type ModelCredential = ModelConfig & {
+  apiKey: string;
+  sharedQuota?: { owner: string; perUser: number; total: number };
+};
 
 type ProviderInfo = {
   label: string;

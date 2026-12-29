@@ -98,7 +98,8 @@ export function parseBoardRequest(input: unknown): BoardRequest {
   }
   if (input.action === "start") {
     const mode = input.mode === undefined ? "auto" : input.mode;
-    if (!allowed("question", "mode", "guided", "withConcept", "materials", "materialReference", "atlasTopics", "atlasTarget", "studyFocus") || !readable(input.question, 2000) || (mode !== "auto" && mode !== "concept" && mode !== "derivation")) return invalid();
+    if (!allowed("question", "mode", "guided", "autoFlow", "withConcept", "materials", "materialReference", "atlasTopics", "atlasTarget", "studyFocus") || !readable(input.question, 2000) || (mode !== "auto" && mode !== "concept" && mode !== "derivation")) return invalid();
+    if (input.autoFlow!==undefined && (typeof input.autoFlow!=="boolean" || source!=="model" || mode!=="auto" || input.guided)) return invalid();
     if (input.withConcept!==undefined && (typeof input.withConcept!=="boolean" || source!=="model" || mode!=="derivation" || input.guided)) return invalid();
     if (input.guided !== undefined && (typeof input.guided !== "boolean" || source !== "model")) return invalid();
     if ((input.materials !== undefined || input.materialReference !== undefined || input.atlasTopics !== undefined || input.atlasTarget !== undefined || input.studyFocus !== undefined) && source !== "model") return invalid();
@@ -109,7 +110,7 @@ export function parseBoardRequest(input: unknown): BoardRequest {
     const atlasTarget = readable(input.atlasTarget, 200) && atlasTopics?.some(topic => topic.id === input.atlasTarget) ? input.atlasTarget : undefined;
     const studyFocus = readStudyFocus(input.studyFocus);
     if ((input.atlasTarget !== undefined && !atlasTarget) || (input.studyFocus !== undefined && (!studyFocus || !atlasTarget))) return invalid();
-    return { action: "start", ...context, question: input.question.trim(), mode, ...(input.guided && {guided:true}), ...(input.withConcept && {withConcept:true}), materials, materialReference, atlasTopics, atlasTarget, studyFocus };
+    return { action: "start", ...context, question: input.question.trim(), mode, ...(input.autoFlow && {autoFlow:true}), ...(input.guided && {guided:true}), ...(input.withConcept && {withConcept:true}), materials, materialReference, atlasTopics, atlasTarget, studyFocus };
   }
   if (!isId(input.planId)) return invalid();
   const planId = input.planId;

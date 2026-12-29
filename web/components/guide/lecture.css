@@ -9,11 +9,10 @@
 }
 .wl-lecture [data-chat=true] .wl-toolbar { width:100%; }
 .wl-tools { display:flex; align-items:center; gap:clamp(12px,2vw,26px); }
-.wl-tools button[aria-expanded=true] {color:var(--blue);}
+.wl-tools .wg-link[aria-expanded=true] {color:var(--blue);}
 .wl-toolbar .cx-launch { min-height:38px; }
 .wl-lecture .wg-reader-heading::before { margin-bottom:15px; }
 .wl-lecture .wg-reader-heading { padding-block-end:19px; }
-.wl-lecture .wg-reading .wg-body h1 { font-size:clamp(23px,2.1vw,32px); line-height:1.48; letter-spacing:-.024em; }
 .wl-lecture .cx-topic-bar { margin-bottom:0; }
 .wl-lecture .wg-references { margin-top:6px; }
 .wl-prerequisites { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 18px; margin-top:9px; font-size:14px; color:var(--muted); }
@@ -32,8 +31,7 @@
 .wl-lecture .cx-conversation,.wl-paper {
   top:calc(var(--nav-h) + 72px); max-height:calc(100dvh - var(--nav-h) - 94px);
 }
-.wl-practice > .wg-bar {padding:18px var(--gutter,20px) 0;}
-.wl-practice .wb-inline-action {font-size:14px;}
+.wl-practice > .wg-bar {width:min(calc(100% - 2 * var(--gutter)),908px);padding-top:12px;}
 .wl-practice .wg-stage {min-height:calc(100dvh - var(--nav-h) - 65px);}
 .wl-paper {position:sticky;align-self:start;min-width:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;}
 .wl-paper-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;}

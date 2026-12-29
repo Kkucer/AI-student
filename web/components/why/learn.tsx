@@ -5,7 +5,7 @@ import { InlineMath } from "@/components/inline-math";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUp, BookOpenText, History, LoaderCircle, Plus } from "lucide-react";
+import { ArrowRight, ArrowUp, BookOpenText, History, LoaderCircle, NotebookText, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { attachmentAccept } from "@/lib/whyboard/attachments";
 import type { ConceptPlan, Plan, StartReply } from "@/lib/whyboard/types";
@@ -18,7 +18,7 @@ import { readAtlasPlacement } from "@/lib/knowledge-atlas/placement";
 import { getAtlasTopic, type AtlasTopic } from "@/lib/knowledge-atlas/topics";
 import { atlasContext, memoryContext, recordLearning, useLearningMemory } from "@/lib/learning-agent/memory";
 import { isGreetingOnly } from "@/lib/whyboard/input";
-import { lessonOptions, pageNames, readFlowSession, selectedFlow, startFlow } from "@/lib/whyboard/flow";
+import { lessonOptions, pageNames, readFlow, readFlowSession, selectedFlow, startFlow } from "@/lib/whyboard/flow";
 import { scripts, scriptTitle, type Script } from "@/components/teach/store";
 import { ModePicker, useModes } from "@/components/flow/modes";
 import { createConceptSession, isConceptPlan, isNotebookTemporary, saveConceptProgress, savePreparedConceptPlan, useConceptSessions } from "@/components/concept/store";
@@ -32,7 +32,6 @@ import { readDraft, saveDraft } from "./drafts";
 import { StudyAttachmentList, useStudyAttachments } from "./study-attachments";
 import { createSession, dateText, isTemporarySession, saveGuideProgress, savePreparedPlan, useHydrated, useSessions } from "./library";
 
-const Books=dynamic(()=>import("@/components/books/shelf").then(mod=>mod.Books),{loading:()=> <p role="status" className="wb-wait">正在整理本地讲义…</p>});
 const TeachMini=dynamic(()=>import("@/components/teach/mini").then(mod=>mod.TeachMini));
 const Desk = dynamic(() => import("@/components/derivation/workspace").then(mod => mod.DerivationWorkspace), {loading: () => <p className="wb-wait" role="status">正在打开演算纸…</p>});
 const ConceptDesk = dynamic(() => import("@/components/concept/workspace").then(mod => mod.ConceptWorkspace), {loading: () => <p className="wb-wait" role="status">正在打开概念笔记…</p>});
@@ -113,7 +112,7 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
       const atlasTopics = atlasContext();
       const useSelected = !!selected && atlasTopics.some(item => item.id === selected.id);
       const response = await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",...(showPreview && {Accept:streamType})},signal:controller.signal,
-        body:JSON.stringify({action:"start",question:prompt,...options,source:"model",...(memory ? {memory} : {}),
+        body:JSON.stringify({action:"start",question:prompt,...options,...(modes.selected==="guided" && {autoFlow:true}),source:"model",...(memory ? {memory} : {}),
           ...(materials.length ? {materials} : {}), ...(selected && materialReference && {materialReference})})});
       const {data:payload,status}=await readStudyResponse(response,value=>{
         if(!controller.signal.aborted && request.current===controller)setPreview(value);
@@ -128,7 +127,10 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
         title:useSelected && selected ? selected.title : data.plan.title,parentIds:[],dependentIds:[],relatedIds:[],
         mergedIds:useSelected && selected ? [selected.id] : [],
         ...(useSelected && focus && {studyFocus:{id:focus.id,label:focus.label,mode:focus.mode,originalTopicId:focus.originalTopicId}})};
-      const workflow=flow && startFlow(flow);
+      const route=flow ?? (modes.selected==="guided" && Array.isArray(data.pages) ?
+        readFlow({name:"智能引导",pages:data.pages.map(kind=>({kind}))}) : undefined);
+      const workflow=route && startFlow(route);
+      if (workflow && modes.selected==="guided") workflow.automatic=true;
       if ((options.mode!=="auto" && options.mode!==data.kind) ||
           (options.withConcept && (data.kind!=="derivation" || !isConceptPlan(data.plan.concept)))) {
         throw new Error("模型没有返回所选流程需要的完整页面，题目已保留，请重试。");
@@ -203,13 +205,13 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
           <History size={18} aria-hidden="true"/><span>学习记录</span>
         </button>}
         <span className="wb-source-picker"><span className="wb-status-dot" data-active={!!connection?.configured}/>
-          <Link href="/settings" title={connection?.configured ? providerName+" · "+connection.model : undefined}>{connection?.configured ? providerName : "连接模型"}</Link>
+          <Link href="/settings" title={connection?.configured ? providerName+" · "+connection.model : undefined}>{connection?.shared ? "公共模型" : connection?.configured ? providerName : "连接模型"}</Link>
         </span>
         <button className="wb-send" type="submit" disabled={busy || attachments.importing || (!connection && !connectionError)} aria-label="开始学习" title="开始学习（Enter 发送，Shift + Enter 换行）">{busy ? <LoaderCircle size={19} className="wb-spin" aria-hidden="true"/> : <ArrowUp size={20} aria-hidden="true"/>}</button>
       </div>
     </form>
     {busy ? <p className="wb-composer-note" role="status">{waitingLong ? "模型还在生成，问题已保留，请再等一会儿。" : "正在准备讲解…"} <StopGeneration stop={stop}/></p> :
-      !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及资料中的相关文字" : ""}会发送至 {providerName}。</p>
+      !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及资料中的相关文字" : ""}会{connection.sharedSite ? `经 ${connection.sharedSite} 转发` : "发送"}至 {providerName}。</p>
       : !error && connectionError ? <p className="wb-composer-note">{connectionError} <button className="wb-inline-action" type="button" onClick={reload}>重试</button></p> : null}
     {error && <div className="wb-question-feedback error" role="alert"><p>{error}</p>
       {!connection?.configured && <Link href="/settings">模型设置</Link>}
@@ -223,7 +225,11 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
 function LearningHistory({sessions,concepts,drafts,openScript}:StudyRows & {drafts:Script[];openScript:(id:string)=>void}) {
   const rows=[...sessions,...concepts,...drafts].sort((a,b)=>b.updated-a.updated);
   return <section className="wb-learning-history" aria-label="学习记录">
-    <div className="wb-history-heading"><span>学习记录</span><Link className="wb-inline-action" href="/learn?books=1"><BookOpenText size={15}/>个人教材</Link></div>
+    <div className="wb-history-heading">
+      <h2>学习记录</h2>
+      <Link href="/library"><NotebookText size={16} aria-hidden="true"/>主题笔记</Link>
+      <Link href="/library?view=books"><BookOpenText size={16} aria-hidden="true"/>个人教材</Link>
+    </div>
     <ul>{rows.map(row=>{
       if("prompts" in row)return <li key={"script:"+row.id}><button type="button" onClick={()=>openScript(row.id)}>
         <strong><InlineMath text={scriptTitle(row)}/></strong><span>我的讲稿</span>
@@ -387,15 +393,14 @@ function PreparingLesson({sessionId,plan,readyHref}:{sessionId:string;plan:Plan|
   </section>;
 }
 
-type LearnProps = {books?:boolean;historyOpen?:boolean;sessionId?:string;conceptId?:string;topicId?:string;work?:boolean;focusId?:string;prepare?:boolean};
-export function Learn({books,historyOpen,sessionId,conceptId,topicId,work,focusId,prepare}: LearnProps) {
+type LearnProps = {historyOpen?:boolean;sessionId?:string;conceptId?:string;topicId?:string;work?:boolean;focusId?:string;prepare?:boolean};
+export function Learn({historyOpen,sessionId,conceptId,topicId,work,focusId,prepare}: LearnProps) {
   const sessions=useSessions();
   const concepts=useConceptSessions();
   const memory=useLearningMemory();
   const ready=useHydrated();
   const router=useRouter();
-  if ((sessionId || conceptId || topicId || books) && !ready) return <p className="wb-wait" role="status">正在打开学习记录…</p>;
-  if (books)return <Books sessions={sessions} concepts={concepts}/>;
+  if ((sessionId || conceptId || topicId) && !ready) return <p className="wb-wait" role="status">正在打开学习记录…</p>;
   if (conceptId || sessionId) {
     const row=conceptId ? concepts.find(item=>item.sessionId===conceptId) : sessions.find(item=>item.sessionId===sessionId);
     if (!row) return <MissingRecord/>;
@@ -409,12 +414,13 @@ export function Learn({books,historyOpen,sessionId,conceptId,topicId,work,focusI
     return <LessonAccess key={id} plan={row.plan}>{temporary && <p role="status" className="wb-storage-notice">当前浏览器无法保存记录，刷新后会丢失本次进度。</p>}
       {(guide || flow || row.lecture) && row.plan.source==="model" && row.plan.atlas?.topicId.startsWith("pending-") &&
         <AtlasPreparation key={"atlas:"+id} sessionId={id} plan={row.plan}/>}
-      {row.lecture && !work ? <Lecture row={row}/> : flow ? <FlowDesk key={id} row={row} flow={flow}/> :
+      {row.lecture && !work ? ("completed" in row ? <Lecture row={row}/> : <ConceptDesk row={row} onExit={leave}/>) :
+       flow ? <FlowDesk key={id} row={row} flow={flow}/> :
        pending && row.plan.source==="model" ? <PreparingLesson key={"prepare:"+id} sessionId={id} plan={row.plan} readyHref={path}/> :
        guide && !work ? <GuideDesk key={id} sessionId={id} plan={row.plan} guide={guide} progress={restoreProgress(guide,row.progress)}
         workHref={path+"&work=1"} onProgress={conceptId ? saveConceptProgress : saveGuideProgress}/>
       : "completed" in row ? <Desk key={id} sessionId={id} plan={row.plan} onExit={leave}/>
-      : <ConceptDesk key={id} sessionId={id} plan={row.plan} onExit={leave}/>}
+      : <ConceptDesk key={id} row={row} onExit={leave}/>}
     </LessonAccess>;
   }
   const topic=topicId ? getAtlasTopic(topicId,memory) : undefined;

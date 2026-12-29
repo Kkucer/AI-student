@@ -1,9 +1,9 @@
 "use client";
 
-import { InlineMath } from "@/components/inline-math";
+import { StudySheet } from "@/components/why/study-sheet";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Check, CircleCheck, CornerDownRight, NotebookPen, PencilLine } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Check, CircleCheck, NotebookPen, PencilLine } from "lucide-react";
 import { StudyDiscussion } from "@/components/concept/discussion";
 import { LessonReading } from "./reading";
 import { MarkdownView } from "@/components/markdown";
@@ -63,7 +63,7 @@ function Outcome({guide,progress,onAction,embedded}: StepProps & {embedded:boole
   const extra=last?.key==="practice";
   if (phase==="paused") {
     return <>
-      <h1>{!attempts.length ? "已读完讲解" : "这一步留到下次"}</h1>
+      <h2>{!attempts.length ? "已读完讲解" : "这一步留到下次"}</h2>
       <p className="wg-message">下次可以从「{guide.checks[done.length].focus}」继续。</p>
       <div className="wg-actions">
         <Link href="/learn" className="wb-button">返回提问</Link>
@@ -74,7 +74,7 @@ function Outcome({guide,progress,onAction,embedded}: StepProps & {embedded:boole
   }
   if (phase==="done") {
     return <>
-      <h1 className="wg-finished"><CircleCheck size={31} aria-hidden="true"/>初步学习完成</h1>
+      <h2 className="wg-finished"><CircleCheck size={23} aria-hidden="true"/>初步学习完成</h2>
       <ul className="wg-skills">{done.map((attempt,index)=>{
         const item=questionFor(guide,attempt.key)!;
         return <li key={attempt.key}>
@@ -95,12 +95,12 @@ function Outcome({guide,progress,onAction,embedded}: StepProps & {embedded:boole
   if (!last) return null;
   const item=questionFor(guide,last.key)!;
   return <>
-    <h1>{extra ? last.passed ? "这道变式答对了" : "换个情境，再看这个关键点" : "这一步再看看"}</h1>
+    <h2>{extra ? last.passed ? "这道变式答对了" : "换个情境，再看这个关键点" : "这一步再看看"}</h2>
     <div className="wg-explanation">
       <MarkdownView className="wg-original" source={item.prompt}/>
       <div className="wg-answer-row"><span>你的回答</span><MarkdownView source={last.answer}/></div>
       {!last.passed && <div className="wg-answer-row"><span>参考答案</span><MarkdownView source={correctChoice(item)}/></div>}
-      <MarkdownView className="wg-reason" source={last.feedback ?? item.explanation}/>
+      <div className="wb-study-feedback" data-passed={last.passed}><MarkdownView source={last.feedback ?? item.explanation}/></div>
       {last.feedback && <details><summary>查看讲解</summary><MarkdownView source={item.explanation}/></details>}
     </div>
     {extra ? <>
@@ -177,12 +177,8 @@ function GuideActivity({plan,sessionId,guide,progress,embedded,act}:Pick<Props,"
       return [item?.prompt,"我的作答："+attempt.answer,attempt.feedback ?? item?.explanation].join("\n");
     }).join("\n");
   return <StudyDiscussion plan={plan} sessionId={sessionId} work={{page:phase==="intro"?"guide":"quiz",focus,draft}}>
-    {trigger=><article className="wg-page">
-      <div className="cx-topic-bar">
-        {phase==="intro" ? <h1><InlineMath text={plan.title}/></h1> : active ? <h1 className="wg-topic"><InlineMath text={plan.title}/></h1> :
-          <div className="wg-topic"><CornerDownRight size={15} aria-hidden="true"/><InlineMath text={plan.title}/></div>}
-        {trigger}
-      </div>
+    {trigger=><StudySheet className="wg-page" title={plan.title} actions={trigger}>
+      <div className="wb-study-content">
       {phase==="intro" ? <>
         <MarkdownView source={guide.lead} className="wg-lead"/>
         <div className="wg-actions">
@@ -193,6 +189,7 @@ function GuideActivity({plan,sessionId,guide,progress,embedded,act}:Pick<Props,"
         {active ? <GuideQuestion draft={draft} setDraft={setDraft} embedded={embedded} sessionId={sessionId} planId={plan.id} topicId={lesson.topicId} guide={guide} progress={progress} onAction={act}/> :
           <Outcome embedded={embedded} guide={guide} progress={progress} onAction={act}/>}
       </>}
-    </article>}
+      </div>
+    </StudySheet>}
   </StudyDiscussion>;
 }

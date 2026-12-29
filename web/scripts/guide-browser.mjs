@@ -330,8 +330,8 @@ try {
   await button("返回学习").click();
   await input.waitFor();
   await page.goto("/learn?concept=old-notes");
-  await page.getByRole("article",{name:"概念介绍"}).waitFor();
-  await button("返回学习").click();
+  await article.waitFor();
+  await link("返回提问").click();
   await input.waitFor();
   await page.goto(firstURL);
   await stage("result");

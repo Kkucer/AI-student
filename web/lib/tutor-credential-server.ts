@@ -1,24 +1,32 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import { applicationOrigin, authClient, privateResponse } from "./account-server";
 import { BodyReadError, readBoundedJson } from "./bounded-body";
 import { credentialKey, credentialLoopback, protectCredential, recoverCredential } from "./credential-protection-server";
 import { isModelId, isModelProvider, readTarget, targetIdentity, type ModelConfig, type ModelCredential } from "./tutor-provider";
 import { allowedModelHost } from "./custom-model-server";
+import { readLocalDefault, removeLocalDefault, saveLocalDefault } from "./local-model-default-server";
+import { personalAccess, personalCookie, readPersonal, removePersonal, savePersonal, type PersonalAccess } from "./personal-model-server";
+import { relayHeader, relayStudy, sharedModel, sharedOwner, sharedSettings, sharedSource } from "./shared-model-server";
 
-type Settings = { scope: "local" | "account" | "unavailable"; configured: boolean; reason?: string }
+type Settings = { scope: Vault["scope"]; configured: boolean; localDefault?: boolean; temporary?: boolean; reason?: string }
   & Partial<ModelConfig>;
 type SettingInput = ModelConfig & {apiKey?:string};
 type AccountVault = { scope: "account"; owner: string; key: Buffer; client: ReturnType<typeof databaseClient> };
-type LocalVault = { scope: "local"; origin: string; cookieName: string; legacyName: string; token?: string; legacyToken?: string };
-type Vault = AccountVault | LocalVault | { scope: "unavailable"; reason: string };
+type LocalVault = { scope: "local"; origin: string; personal: PersonalAccess; cookieName: string; legacyName: string; token?: string; legacyToken?: string };
+type BrowserVault = { scope: "browser"; personal: PersonalAccess; owner?: string; origin: string };
+type AvailableVault = AccountVault | LocalVault | BrowserVault;
+type Vault = AvailableVault | { scope: "unavailable"; reason: string; owner?: string };
+type Saved = { credential: ModelCredential; storage: "account" | "browser" | "temporary" | "device" };
 type LocalEntry = { origin: string; expires: number; timer: NodeJS.Timeout; credential: ModelCredential };
 type TestBudget = { expires: number; count: number };
 
 const localLifetime = 12 * 60 * 60 * 1000;
-const localReason = "密钥仅保存在本机服务内存中，12 小时后或服务重启时清除。";
+const personalReason = "密钥加密保存，仅此浏览器使用。清除站点 Cookie 后需要重新填写。";
+const defaultReason = "默认密钥以明文保存在本机用户目录，重启后自动使用。本机其他浏览器也能使用此连接。";
 const tokenPattern = /^[a-zA-Z0-9_-]{43}$/;
 const keyPattern = /^[!-~]{8,1024}$/;
 const maxInputBytes = 4096;
@@ -70,20 +78,23 @@ async function selectVault(request: Request, requireOrigin = false): Promise<Vau
       return token && tokenPattern.test(token) ? token : undefined;
     }
     const legacyToken = tokenFor(legacyName);
-    return { scope: "local", origin, cookieName, legacyName, token: tokenFor(cookieName) ?? legacyToken, legacyToken };
+    return { scope: "local", origin, personal: personalAccess(request, origin, true), cookieName, legacyName, token: tokenFor(cookieName) ?? legacyToken, legacyToken };
   }
   if (new URL(origin).protocol !== "https:") return { scope: "unavailable", reason: "账户模型配置需要通过 HTTPS 访问。" };
+  const browser = (owner?: string): BrowserVault => ({
+    scope: "browser", origin, owner, personal: personalAccess(request, origin, false, owner),
+  });
   const auth = await authClient();
-  if (!auth) return { scope: "unavailable", reason: "当前部署尚未配置账户模型设置。" };
+  if (!auth) return browser();
   const { data, error } = await auth.auth.getUser();
   if (error && (!error.status || error.status >= 500) && error.name !== "AuthSessionMissingError") {
     return { scope: "unavailable", reason: "暂时无法验证登录状态，请稍后重试。" };
   }
-  if (error || !data.user) return { scope: "unavailable", reason: "登录后可以保存账户模型配置。" };
+  if (error || !data.user) return browser();
   const url = process.env.SUPABASE_URL;
   const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const key = credentialKey(process.env.TUTOR_CREDENTIAL_ENCRYPTION_KEY);
-  if (!url || !serviceRole || !key) return { scope: "unavailable", reason: "当前部署尚未配置账户密钥保管。" };
+  if (!url || !serviceRole || !key) return browser(data.user.id);
   return { scope: "account", owner: data.user.id, key, client: databaseClient(url, serviceRole) };
 }
 
@@ -92,11 +103,15 @@ function getLocal(vault: LocalVault) {
   return entry && entry.expires > Date.now() && entry.origin === vault.origin ? entry.credential : null;
 }
 
+function cookieOptions(vault: LocalVault, token?: string) {
+  const expires = token ? memory.local.get(token)?.expires ?? Date.now() + localLifetime : 0;
+  const maxAge = Math.max(0, Math.ceil((expires - Date.now()) / 1000));
+  return { httpOnly: true, sameSite: "strict" as const, secure: new URL(vault.origin).protocol === "https:", path: "/api", maxAge };
+}
+
 function writeCookie(response: NextResponse, vault: LocalVault, token?: string) {
-  const expires = token ? memory.local.get(token)?.expires : undefined;
-  const maxAge = expires ? Math.max(0, Math.ceil((expires - Date.now()) / 1000)) : 0;
-  const options = { httpOnly: true, sameSite: "strict" as const, secure: new URL(vault.origin).protocol === "https:" };
-  response.cookies.set(vault.cookieName, token ?? "", { ...options, path: "/api", maxAge });
+  const options = cookieOptions(vault, token);
+  response.cookies.set(vault.cookieName, token ?? "", options);
   if (vault.legacyToken) response.cookies.set(vault.legacyName, "", { ...options, path: "/api/tutor", maxAge: 0 });
 }
 
@@ -152,41 +167,106 @@ function recover(vault: AccountVault, row: unknown): ModelCredential | null {
   }
 }
 
-async function readCredential(vault: Vault) {
-  if (vault.scope === "unavailable") return null;
-  if (vault.scope === "local") return getLocal(vault);
-  const { data, error } = await vault.client.rpc("read_tutor_credentials", { p_owner: vault.owner });
-  if (error) throw new SettingsError(503, "暂时无法读取账户模型配置。");
-  return recover(vault, data);
+async function defaultCredential(): Promise<ModelCredential | null> {
+  try {
+    const stored = await readLocalDefault();
+    if (stored === null) return null;
+    const { provider, model, apiKey } = stored as Record<string, unknown>;
+    if (typeof apiKey !== "string" || !keyPattern.test(apiKey)) throw new Error();
+    return { ...parseConfig(provider, model, stored, true), apiKey };
+  } catch {
+    throw new SettingsError(409, "无法读取本机默认连接，请重新填写密钥并保存为本机默认。");
+  }
 }
 
-export async function loadTutorCredentialSession(request: Request): Promise<{ owner: string; credential: ModelCredential } | null> {
-  const vault = await selectVault(request);
+async function readSaved(vault: Vault): Promise<Saved | null> {
   if (vault.scope === "unavailable") return null;
-  const credential = await readCredential(vault);
-  if (!credential) return null;
-  const owner = vault.scope === "account" ? "account:" + vault.owner :
-    "local:" + createHash("sha256").update(vault.token ?? "").digest("hex");
+  if (vault.scope !== "account") {
+    const temporary = vault.scope === "local" && getLocal(vault);
+    if (temporary) return { credential: temporary, storage: "temporary" };
+    const personal = await readPersonal(vault.personal);
+    if (personal) {
+      const { config, apiKey } = personal;
+      const target = parseConfig(config.provider, config.model, config, vault.scope === "local");
+      return { credential: { ...target, apiKey }, storage: "browser" };
+    }
+    const device = vault.scope === "local" && await defaultCredential();
+    return device ? { credential: device, storage: "device" } : null;
+  }
+  const { data, error } = await vault.client.rpc("read_tutor_credentials", { p_owner: vault.owner });
+  if (error) throw new SettingsError(503, "暂时无法读取账户模型配置。");
+  const credential = recover(vault, data);
+  return credential ? { credential, storage: "account" } : null;
+}
+
+async function readCredential(vault: Vault) {
+  return (await readSaved(vault))?.credential ?? null;
+}
+
+export async function loadTutorCredentialSession(request: Request) {
+  return personalSession(await selectVault(request));
+}
+
+async function personalSession(vault: Vault): Promise<{ owner: string; credential: ModelCredential } | null> {
+  if (vault.scope === "unavailable") return null;
+  const saved = await readSaved(vault);
+  if (!saved) return null;
+  const {credential} = saved;
+  if (vault.scope === "account") return { owner: "account:" + vault.owner, credential };
+  if (saved.storage === "browser" && vault.personal.id) {
+    return { owner: vault.scope === "browser" && vault.owner ? "account:" + vault.owner : "browser:" + vault.personal.id, credential };
+  }
+  if (vault.scope !== "local") return null;
+  // A direct API call can precede the settings GET. Never share learning state
+  // between browsers just because they use the same default model.
+  const token = vault.token ?? randomBytes(32).toString("base64url");
+  if (!vault.token) (await cookies()).set(vault.cookieName, token, cookieOptions(vault, token));
+  const owner = "local:" + createHash("sha256").update(vault.origin + "|" + token).digest("hex");
   return { owner, credential };
 }
 
-function settings(vault: Vault, credential?: ModelCredential | null, reason?: string): Settings {
+// Only the five validated study routes may use the sponsored model. Never
+// expose it to settings writes, custom endpoint tests or model enumeration.
+export async function loadStudySession(request: Request, input: unknown) {
+  const vault = await selectVault(request, true);
+  if (!request.headers.has(relayHeader)) {
+    const personal = await personalSession(vault);
+    if (personal) return personal;
+  }
+  const source = sharedSource(request, vault.scope === "local");
+  if (!source) return null;
+  const owner = await sharedOwner(request, vault.scope === "local" ? undefined : vault.owner);
+  if (!owner) return null;
+  if (source.kind === "download") return relayStudy(request, source.site, owner, input);
+  const credential: ModelCredential = { ...sharedModel, apiKey: source.apiKey,
+    sharedQuota: { owner, perUser: source.perUser, total: source.total } };
+  return { owner, credential };
+}
+
+function settings(vault: Vault, credential?: ModelCredential | null, storage?: Saved["storage"], reason?: string): Settings {
   return {
     scope: vault.scope, configured: !!credential,
+    ...(storage === "device" && { localDefault: true }),
+    ...(storage === "temporary" && { temporary: true }),
     ...credential ? { provider: credential.provider, model: credential.model, ...publicTarget(credential) } : {},
-    reason: reason ?? (vault.scope === "unavailable" ? vault.reason : vault.scope === "local" ? localReason : undefined),
+    reason: reason ?? (vault.scope === "unavailable" ? vault.reason : vault.scope === "account" ? undefined :
+      storage === "device" ? defaultReason : personalReason),
   };
 }
 
 export async function getTutorSettings(request: Request) {
   const vault = await selectVault(request);
   try {
-    const credential = await readCredential(vault);
-    const response = privateResponse(settings(vault, credential));
-    if (vault.scope === "local" && vault.legacyToken) writeCookie(response, vault, credential ? vault.token : undefined);
+    const saved = await readSaved(vault);
+    const shared = !saved && sharedSource(request, vault.scope === "local");
+    if (shared) return sharedSettings(request, vault.scope, shared);
+    const response = privateResponse(settings(vault, saved?.credential, saved?.storage));
+    if (vault.scope === "local" && (vault.legacyToken || (saved?.storage === "device" && !vault.token))) {
+      writeCookie(response, vault, saved ? vault.token ?? randomBytes(32).toString("base64url") : undefined);
+    }
     return response;
   } catch (error) {
-    if (error instanceof SettingsError && error.status === 409) return privateResponse(settings(vault, null, error.message));
+    if (error instanceof SettingsError && error.status === 409) return privateResponse(settings(vault, null, undefined, error.message));
     throw error;
   }
 }
@@ -216,8 +296,14 @@ async function readInput(request: Request, optional: boolean, local:boolean, lis
   return { ...parseConfig(value.provider,listOnly ? "" : value.model,value,local,listOnly), apiKey: value.apiKey };
 }
 
-function available(vault: Vault): asserts vault is AccountVault | LocalVault {
+function available(vault: Vault): asserts vault is AvailableVault {
   if (vault.scope === "unavailable") throw new SettingsError(403, vault.reason);
+}
+
+function wantsLocalDefault(request: Request, vault: AvailableVault) {
+  if (new URL(request.url).searchParams.get("default") !== "1") return false;
+  if (vault.scope !== "local") throw new SettingsError(403, "请在本机工作台设置默认连接。");
+  return true;
 }
 
 function completeCredential(input: SettingInput, previous: ModelCredential | null) {
@@ -229,13 +315,37 @@ function completeCredential(input: SettingInput, previous: ModelCredential | nul
 export async function saveTutorSettings(request: Request) {
   const vault = await selectVault(request, true);
   available(vault);
+  const device = wantsLocalDefault(request, vault);
   const input = await readInput(request, false, vault.scope==="local");
   if (!input) throw new SettingsError(400, "请填写服务商和模型。");
-  if (vault.scope === "local") {
-    const credential = completeCredential(input, getLocal(vault));
-    const token = writeLocal(vault, credential);
-    const response = privateResponse(settings(vault, credential));
-    writeCookie(response, vault, token);
+  if (vault.scope !== "account") {
+    const previous = !input.apiKey || (device && vault.personal.id) ? await readSaved(vault) : null;
+    if (device && previous?.storage === "browser") {
+      throw new SettingsError(409, "请先移除个人连接，再单独设置本机默认。");
+    }
+    // A machine-wide credential must not survive its deletion as a private copy.
+    const reuse = previous && (previous.storage !== "device" || device);
+    const credential = completeCredential(input, reuse ? previous.credential : null);
+    if (vault.scope === "local" && device) {
+      await saveLocalDefault(credential);
+      clearLocal(vault);
+      const response = privateResponse(settings(vault, credential, "device"));
+      writeCookie(response, vault, vault.token ?? randomBytes(32).toString("base64url"));
+      return response;
+    }
+    if (vault.scope === "local" && new URL(request.url).searchParams.get("temporary") === "1") {
+      const response = privateResponse(settings(vault, credential, "temporary"));
+      writeCookie(response, vault, writeLocal(vault, credential));
+      return response;
+    }
+    const { apiKey, ...config } = credential;
+    const token = await savePersonal(vault.personal, config, apiKey);
+    const response = privateResponse(settings(vault, credential, "browser"));
+    personalCookie(response, vault.personal, token);
+    if (vault.scope === "local" && vault.token) {
+      clearLocal(vault);
+      writeCookie(response, vault);
+    }
     return response;
   }
   const encrypted = input.apiKey ? protect(vault, { ...input, apiKey: input.apiKey }) : null;
@@ -252,15 +362,26 @@ export async function saveTutorSettings(request: Request) {
 export async function deleteTutorSettings(request: Request) {
   const vault = await selectVault(request, true);
   available(vault);
-  if (vault.scope === "local") {
-    clearLocal(vault);
-    const response = privateResponse(settings(vault));
-    writeCookie(response, vault);
+  const device = wantsLocalDefault(request, vault);
+  if (vault.scope !== "account") {
+    const temporary = vault.scope === "local" && !!getLocal(vault);
+    if (device) await removeLocalDefault();
+    else if (temporary) clearLocal(vault);
+    else await removePersonal(vault.personal);
+    const fallback = await readSaved(vault);
+    const shared = !fallback && sharedSource(request, vault.scope === "local");
+    const response = shared ? sharedSettings(request, vault.scope, shared) :
+      privateResponse(settings(vault, fallback?.credential, fallback?.storage));
+    if (!device && !temporary) personalCookie(response, vault.personal);
+    if (vault.scope === "local" && (device || temporary)) {
+      writeCookie(response, vault, fallback?.storage === "device" ? randomBytes(32).toString("base64url") : undefined);
+    }
     return response;
   }
   const { error } = await vault.client.rpc("delete_tutor_credentials", { p_owner: vault.owner });
   if (error) throw new SettingsError(503, "暂时无法删除账户模型配置。");
-  return privateResponse(settings(vault));
+  const shared = sharedSource(request, false);
+  return shared ? sharedSettings(request, vault.scope, shared) : privateResponse(settings(vault));
 }
 
 export async function testTutorSettings(request: Request, run: (credential: ModelCredential) => Promise<void | string[]>, listOnly=false) {
@@ -268,7 +389,7 @@ export async function testTutorSettings(request: Request, run: (credential: Mode
   available(vault);
   const input = await readInput(request, true, vault.scope==="local",listOnly);
   const identity = vault.scope === "account" ? "account:" + vault.owner :
-    "local:" + (vault.token && getLocal(vault) ? vault.token : vault.origin);
+    "browser:" + (vault.personal.id ?? (vault.scope === "local" && vault.token && getLocal(vault) ? vault.token : vault.origin));
   const now = Date.now();
   for (const [id, budget] of memory.tests) if (budget.expires <= now) memory.tests.delete(id);
   const budget = memory.tests.get(identity);

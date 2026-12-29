@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Orbit, RotateCcw, X } from "lucide-react";
 import { InlineMath } from "@/components/inline-math";
 import { AtlasStage } from "./atlas-stage";
+import { AtlasHeader } from "./header";
 import { useAtlasExplorer } from "./use-explorer";
 import { NodeEditor, type EditorAction, type EditResult } from "./node-editor";
 import { AtlasReorganizePanel } from "./reorganize-panel";
@@ -46,7 +47,7 @@ function AtlasTools({count, removed, onRestore, onFinish, onApply}: {
 
 export function KnowledgeAtlas({ initialTopic }: { initialTopic?: string }) {
   const view = useAtlasExplorer({initialTopic});
-  const {atlas, settings, save, subjects, choice, resolved, filtering, topic, reset} = view;
+  const {atlas, settings, save, choice, resolved, filtering, topic, reset} = view;
   const removedLink = choice && settings.removed.find(item => item.id === (resolved || choice));
   const [editor, setEditor] = useState<EditorAction | null>(null);
   const [notice, setNotice] = useState<{message:string; undo?:string} | null>(null);
@@ -79,13 +80,10 @@ export function KnowledgeAtlas({ initialTopic }: { initialTopic?: string }) {
   }
 
   return <section className="ka-page ka-library wb-wrap" aria-labelledby="ka-title">
-    <header className="ka-header">
-      <div><h1 id="ka-title">知识图谱</h1>
-        {atlas.nodes.length > 0 && <span>{subjects.length} 个学科 <b>·</b> {atlas.nodes.length} 个知识点</span>}
-      </div>
+    <AtlasHeader view="browse" topic={view.choice ? topic?.id : undefined}>
       <AtlasTools count={atlas.nodes.length} removed={settings.removed.length} onRestore={() => setEditor({kind:"removed"})}
         onFinish={reset} onApply={() => reset()}/>
-    </header>
+    </AtlasHeader>
     {!atlas.nodes.length ? <div className="ka-stage ka-empty">
       <Orbit size={44} strokeWidth={1.25} aria-hidden="true"/>
       <h2>还没有知识点</h2><p>{settings.removed.length ? "可从「已删除」恢复节点，也可以继续学习新主题。" : "学习一个新主题，或从上方导入学习资料。"}</p>

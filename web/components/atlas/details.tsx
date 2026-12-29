@@ -2,7 +2,7 @@
 
 import { InlineMath } from "@/components/inline-math";
 import Link from "next/link";
-import { ArrowRight, ChevronRight, CornerLeftUp, MessageCircle, PencilLine, Trash2 } from "lucide-react";
+import { ArrowRight, BookOpenText, ChevronRight, CornerLeftUp, MessageCircle, PencilLine, Trash2 } from "lucide-react";
 import { statusNames } from "@/lib/knowledge-atlas/graph";
 import type { StudyFocus } from "@/lib/knowledge-atlas/study-focus";
 import { studyDetails, studyLink } from "@/lib/knowledge-atlas/study-options";
@@ -56,7 +56,8 @@ export function Details({ topic, memory, byId, next, showRelated, onLocate, onRe
     {topic.summary && topic.summary !== topic.title && <p className="ka-summary"><InlineMath text={topic.summary}/></p>}
     <div className="ka-actions">
       <Link className="ka-learning" href={`/learn?${query}`}>学习这个知识点<ArrowRight size={15} aria-hidden="true"/></Link>
-      <Link className="ka-review" href={`/review?${query}`}><MessageCircle size={15} aria-hidden="true"/>问答复习</Link>
+      <Link className="ka-review" href={`/map?view=review&${query}`}><MessageCircle size={15} aria-hidden="true"/>问答复习</Link>
+      <Link className="ka-note" href={`/library?note=${encodeURIComponent("note:"+topic.id)}`}><BookOpenText size={16}/>阅读笔记</Link>
     </div>
     {topicDetails.length > 0 && <div className="ka-topic-details-list" key={`details:${topic.id}`}>
       {detailKinds.map(kind => {

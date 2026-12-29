@@ -3,6 +3,7 @@
 import { InlineMath } from "@/components/inline-math";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { showModal } from "./modal";
 import { ArrowRight, ExternalLink, RefreshCw } from "lucide-react";
 import { modelProviders, readTarget, targetIdentity } from "@/lib/tutor-provider";
 import { readStudyResponse, streamType, type OnPreview } from "@/lib/whyboard/stream";
@@ -123,17 +124,11 @@ function selectedTarget(connection:Connection|null):Target|undefined {
   if (config) return {target:targetIdentity({provider,model,...config}),model};
 }
 function ResumeDialog({prompt,title}:{prompt:Prompt;title:string}) {
-  const ref=useRef<HTMLDialogElement>(null);
   const {connection,error,reload}=useConnection();
   const target=selectedTarget(connection);
   const provider=connection?.provider;
   const name=provider==="custom" ? connection?.providerName : provider && modelProviders[provider].label;
-  useEffect(()=>{
-    const element=ref.current!;
-    element.showModal();
-    return ()=>element.close();
-  },[]);
-  return <dialog className="wf-editor wb-resume" ref={ref} aria-labelledby="wb-resume-heading"
+  return <dialog className="wf-editor wb-resume" ref={showModal} aria-labelledby="wb-resume-heading"
     onCancel={event=>{event.preventDefault();prompt.finish();}}>
     <div className="wf-editor-body">
       <h2 id="wb-resume-heading">继续这份学习</h2>

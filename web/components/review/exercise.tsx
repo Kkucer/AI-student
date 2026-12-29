@@ -92,7 +92,6 @@ export function ReviewExercise({topic,onChoose,onNext,hasNext,exam=false}:{topic
     {busy==="transfer" ? "正在换题…" : "换个情境练"}
   </button>;
   return <article className="rv-exercise" aria-labelledby="rv-topic-title">
-    <div className="rv-exercise-head"><h2 id="rv-topic-title"><InlineMath text={topic.title}/></h2></div>
     {focus && <details className="rv-context"><summary><Clock3 size={14} aria-hidden="true"/>{focus.kind==="hint" ? "上次用过的提示" : focus.kind==="question" ? "上次的追问" : focus.kind==="mistake" || focus.kind==="review-retry" || focus.kind==="exam-mistake" ? "上次的错处" : "上次的学习记录"}<ChevronRight size={14} aria-hidden="true"/></summary>
       <div>{focus.studyFocus && <p><InlineMath text={focus.studyFocus.label}/></p>}{eventStep(focus) && <p><InlineMath text={eventStep(focus) ?? ""}/></p>}{focus.detail && <MarkdownView source={focus.detail}/>} {focus.evidence && <blockquote><MarkdownView source={focus.evidence}/></blockquote>}</div>
     </details>}

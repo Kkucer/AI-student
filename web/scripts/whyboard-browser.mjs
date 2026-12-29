@@ -104,16 +104,34 @@ try {
   assert.ok(await page.locator(".formula-glyph").count()>=8);
   assert.equal(await page.locator("canvas").count(),0);
   await page.getByRole("heading",{level:1}).waitFor();
+  await page.getByRole("region",{name:"学习过程"}).waitFor();
+  assert.equal(await page.locator('.wb-header-back').isVisible(),false);
   await button("播放公式动效").click();
   await page.waitForFunction(()=>document.querySelector('.formula-glyph')?.style.transform);
   await button("暂停公式动效").click();
   for(const [width,height] of [[1440,900],[1024,768],[820,1180],[768,1024],[390,844],[320,680]]) {
     await page.setViewportSize({width,height});
     await checkWidth();
+    assert.ok(await page.locator('.wb-nav-row').evaluate(row=>{
+      const rects=[...row.querySelectorAll('.wb-brand, .wb-header-back, nav a, .wb-header-actions button')].map(el=>el.getBoundingClientRect());
+      return rects.every((r,i)=>r.left>=0 && r.right<=innerWidth && rects.slice(i+1).every(other=>
+        r.right<=other.left || r.left>=other.right || r.bottom<=other.top || r.top>=other.bottom));
+    }),`导航点击区域重叠：${width}px`);
     if(width===1440) await capture("desktop");
     if(width===390) await capture("mobile");
   }
   await page.setViewportSize({width:1440,height:900});
+  await viaMenu("笔记与教材");
+  await page.getByLabel("搜索笔记").waitFor();
+  const activeNav=page.locator('.wb-section-nav a[aria-current=page]');
+  assert.equal(await activeNav.innerText(),"笔记与教材");
+  assert.equal(await activeNav.evaluate(el=>getComputedStyle(el).outlineStyle),"none");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),"/map");
+  assert.notEqual(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),"none");
+  await page.getByRole("link",{name:"个人教材",exact:true}).click();
+  await page.getByLabel("教材名称").waitFor();
+  assert.equal(await page.locator('.bk-heading [aria-current=page]').evaluate(el=>getComputedStyle(el).outlineStyle),"none");
   await viaMenu("学习");
   await page.getByRole("heading",{name:"今天想学什么？"}).waitFor();
   assert.equal(await button("选择例题").count(),0);
@@ -196,7 +214,7 @@ try {
   await button("进入关键问题").waitFor();
   await button("进入关键问题").click();
   await page.getByRole("link",{name:"打开复述笔记",exact:true}).click();
-  await page.getByRole("article",{name:"概念介绍"}).waitFor();
+  await page.getByRole("article",{name:"完整讲解"}).waitFor();
   await capture("concept-reading");
   const passage=page.locator("[data-concept-body]").first();
   await passage.evaluate(el=>{
@@ -212,7 +230,7 @@ try {
   await page.locator('.cx-turn[data-role="assistant"]').waitFor();
   await page.keyboard.press("Escape");
   await button("自己复述").first().click();
-  assert.equal(await page.getByRole("article",{name:"概念介绍"}).count(),0);
+  assert.equal(await page.getByRole("article",{name:"完整讲解"}).count(),0);
   await button("实时阅览").click();
   await page.locator("textarea#cx-recall-input").fill("角动量是标量。\n\n$p=mv$");
   await page.locator(".wb-md-compiled .katex").first().waitFor();
@@ -225,6 +243,28 @@ try {
   await capture("concept-feedback");
   await page.reload();
   await page.locator(".cx-marked-text mark").first().waitFor();
+
+  // History opens the lesson; work=1 is the separate recall notebook.
+  const notebookUrl=page.url();
+  const lessonUrl=new URL(notebookUrl);
+  lessonUrl.searchParams.delete("work");
+  await page.getByRole("link",{name:"Whyboard 首页"}).click();
+  const recent=page.getByRole("region",{name:"最近学习"});
+  await recent.waitFor();
+  assert.ok(await page.locator('.wb-header-back').isVisible());
+  assert.ok(await recent.locator('a[href*="?session="]').count());
+  const latest=recent.getByRole("link").first();
+  assert.equal(await latest.evaluate(a=>a.href),lessonUrl.href);
+  for(const [width,height] of [[1440,900],[390,844],[320,680]]) {
+    await page.setViewportSize({width,height});
+    await checkWidth();
+    assert.ok(await latest.evaluate(a=>a.getBoundingClientRect().bottom<=innerHeight && a.querySelector('time').offsetWidth>0));
+  }
+  await latest.click();
+  await page.getByRole("link",{name:"打开复述笔记",exact:true}).click();
+  await page.waitForURL(notebookUrl);
+  await page.locator(".cx-marked-text mark").first().waitFor();
+  await page.setViewportSize({width:1440,height:900});
 
   // Exercise a populated personal graph with fixture records from this isolated browser only.
   await page.evaluate(rows=>{
@@ -389,12 +429,12 @@ try {
   await swipe(1);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(new URL(page.url()).pathname,"/learn");
-  await observeTravel(() => viaMenu("复习"),1,true);
-  assert.equal(new URL(page.url()).pathname,"/review");
+  await observeTravel(() => viaMenu("知识图谱"),1,true);
+  assert.equal(new URL(page.url()).pathname,"/map");
   await observeTravel(() => viaMenu("学习"),-1,true);
   assert.equal(new URL(page.url()).pathname,"/learn");
   await page.getByRole("navigation", {name:"主导航"}).evaluate(nav => {
-    nav.querySelector('a[href="/review"]').click();
+    nav.querySelector('a[href="/settings"]').click();
     nav.querySelector('a[href="/map"]').click();
   });
   await page.waitForURL("**/map");
@@ -440,7 +480,8 @@ try {
   assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("whyboard:answer-draft:")).length),0);
   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith("whyboard:")).sort()),
     ["whyboard:learning-modes:v1","whyboard:writing-mode:v1"]);
-  await viaMenu("复习");
+  await viaMenu("知识图谱");
+  await page.getByRole("navigation",{name:"图谱工具"}).getByRole("link",{name:"复习"}).click();
   await page.getByRole("heading",{name:"还没有待复习的知识点"}).waitFor();
   await viaMenu("知识图谱");
   await page.getByRole("heading",{name:"还没有知识点"}).waitFor();
