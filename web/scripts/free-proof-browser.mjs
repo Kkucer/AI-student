@@ -194,6 +194,17 @@ try {
   const beforePreview=await paper.inputValue();
   await button("查看参考推导").click();
   await page.locator(".wd-answer .katex-display").first().waitFor();
+  assert.equal(await page.locator(".wd-findings").count(),0);
+  await page.locator(".wd-answer [data-number='1']").click();
+  await page.locator(".wi-prompts button").first().click();
+  await page.locator(".wi-result").getByText(/从质心的定义/).waitFor();
+  const referenceAsk=calls.findLast(call=>call.action==="ask");
+  assert.match(referenceAsk.quote,/vec r_c/);
+  assert.equal(referenceAsk.draft,undefined);
+  await button("在侧栏继续追问").click();
+  await button("回到原式追问").click();
+  await page.locator(".wi-collapse").click();
+  await snapshot("proof-reference");
   await button("回到我的推导").first().click();
   assert.equal(await paper.inputValue(),beforePreview);
   await button("预览").click();

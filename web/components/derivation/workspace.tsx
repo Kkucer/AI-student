@@ -7,8 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, BookOpen, CheckCheck, CircleCheck, Eye, FileUp, LoaderCircle, PencilLine, Sigma } from "lucide-react";
 import { ProofDiscussion } from "./chat";
 import { MarkdownView } from "@/components/markdown";
-import { useNotebook } from "@/components/concept/store";
-import { lessonSections, withAdditions } from "@/lib/whyboard/lecture";
+import { LessonReading } from "@/components/guide/reading";
 import { useHydrated } from "@/components/why/library";
 import { StudyAttachmentList, useStudyAttachments } from "@/components/why/study-attachments";
 import { recordLearning } from "@/lib/learning-agent/memory";
@@ -21,7 +20,7 @@ import { Conclusions } from "./path";
 import { useRecognition } from "./use-recognition";
 import "./workspace.css";
 
-type WorkspaceProps = { plan:Plan; sessionId:string; onExit:()=>void; embedded?:boolean };
+type WorkspaceProps = { plan:Plan; sessionId:string; onExit:()=>void; embedded?:boolean; readFirst?:boolean };
 type View = "write"|"preview"|"answer";
 
 type InlineProps={plan:Plan|ConceptPlan;sessionId:string;onAsk:()=>void;
@@ -30,10 +29,9 @@ type InlineProps={plan:Plan|ConceptPlan;sessionId:string;onAsk:()=>void;
 function DeskSession(props:WorkspaceProps|InlineProps) {
   const {plan,sessionId}=props;
   const onContext="onContext" in props ? props.onContext : undefined;
-  const {revisions}=useNotebook(sessionId);
   const [initial]=useState(()=>loadPaper(plan,sessionId,!onContext));
   const [paper,setPaper]=useState(initial.paper);
-  const [view,setView]=useState<View>("write");
+  const [view,setView]=useState<View>(()=>"readFirst" in props && props.readFirst && !initial.paper.text && !initial.files.length ? "answer" : "write");
   const [storageFailed,setStorageFailed]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const editor=useRef<EditorHandle>(null);
@@ -68,19 +66,31 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
   }
   function toggleReference() {
     if (!("steps" in plan)) return;
+    window.scrollTo({top:0,behavior:"instant"});
     if (view==="answer") {setView("write");return;}
     setView("answer");
     recordLearning({...lessonBase(plan,sessionId),id:"desk-solution:"+sessionId,kind:"solution",
       detail:"查看了完整参考推导。",reviewPrompt:plan.question,reviewAnswer:plan.answer});
   }
-  const context=view==="answer" ? "正在看完整参考推导。" : view==="preview" ? "正在预览自己的演算。" : "正在自由推导。";
+  if(view==="answer" && "onExit" in props) {
+    const hasDraft=!props.readFirst || !!text || !!files.items.length;
+    return <section className="wg-stage wb-wrap wl-lecture wd-answer" data-phase="read">
+      <LessonReading plan={props.plan} sessionId={sessionId} embedded={props.embedded}
+        mode={{kind:"reference",write:toggleReference,hasDraft}}>
+        <div className="wg-actions wg-reading-end">
+          <button type="button" className="wg-link" onClick={toggleReference}><PencilLine size={16}/>{hasDraft ? "回到我的推导" : "开始自己推导"}</button>
+        </div>
+      </LessonReading>
+    </section>;
+  }
+  const context=view==="preview" ? "正在预览自己的演算。" : "正在自由推导。";
   const board=<>
       <div className="wd-board">
         {(!onContext || !!conclusions.length) && <Conclusions text={text} quotes={conclusions} materials={files.materials} onSelect={select}/>}
         <section className="wd-sheet" aria-labelledby="wd-sheet-title">
           <div className="wd-header">
-            <h2 id="wd-sheet-title" className={onContext ? "wb-visually-hidden" : undefined}>{view==="answer" ? "参考推导" : "我的推导"}</h2>
-            {view!=="answer" && <div className="wd-tools">
+            <h2 id="wd-sheet-title" className={onContext ? "wb-visually-hidden" : undefined}>我的推导</h2>
+            <div className="wd-tools">
               {view==="write" && <>
                 <button type="button" className="wd-tool" title="插入公式" aria-label="插入公式" onMouseDown={event=>event.preventDefault()} onClick={()=>editor.current?.wrapFormula()} disabled={text.length+2>proofLimit}>
                   <Sigma size={17}/><span>公式</span>
@@ -94,7 +104,7 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
                 {view==="preview" ? <><PencilLine size={17}/>继续书写</> : <><Eye size={17}/>预览</>}
               </button>}
               {"onAsk" in props && <button type="button" className="wd-tool" onClick={props.onAsk}>带上推导问 AI</button>}
-            </div>}
+            </div>
           </div>
           <input ref={fileInput} type="file" accept={attachmentAccept} multiple hidden onChange={event=>{
             const selected=Array.from(event.currentTarget.files??[]);
@@ -110,10 +120,6 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
               onChange={(value,change)=>reader.edit(value,change.caret,change.inputType,change.composing)}
               onSubmit={reader.review}/>
           </div>
-          {view==="answer" && "steps" in plan ? <article className="wd-answer">
-            <MarkdownView source={withAdditions(lessonSections(plan),revisions)[0].body}/>
-            <button type="button" className="wd-tool" onClick={toggleReference}><ArrowLeft size={16}/>回到我的推导</button>
-          </article> : <>
             {view==="preview" && <MarkdownView className="wd-preview" source={text}/>}
             <StudyAttachmentList items={files.items} error={files.error} disabled={files.importing} onRemove={id=>{
               if (files.readyItems.some(item=>item.id===id)) reader.changeFiles(files.readyItems.filter(item=>item.id!==id));
@@ -144,11 +150,10 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
               <button type="button" className="wb-inline-action" onClick={reader.review} disabled={!reader.canReview}>重新检查</button>
             </div>}
             {text.length>=proofLimit && <p className="wd-notice" role="status">演算最多 {proofLimit.toLocaleString("zh-CN")} 字，原稿已保留。</p>}
-          </>}
         </section>
       </div>
       {storageFailed && <p className="wd-notice" role="alert">无法写入浏览器存储，请在离开前复制演算。</p>}
-      {online && view!=="answer" && <p className="wd-note">{paper.auto ?
+      {online && <p className="wd-note">{paper.auto ?
         "换行后会把演算和本页附件发给已连接的模型，可能产生费用。" :
         "自动识别已关闭。点击「检查推导」可更新结论并查看反馈。"}</p>}
   </>;
@@ -161,8 +166,8 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
       focus={[context,feedback].filter(Boolean).join("\n")}>
     {trigger=><StudySheet className="wd-paper" title={plan.title} question={plan.question.trim()!==plan.title.trim() ? plan.question : undefined}
       actions={<>
-        <button type="button" className="wb-study-tool" aria-pressed={view==="answer"} onClick={toggleReference}>
-          {view==="answer" ? <><PencilLine size={17}/>回到我的推导</> : <><BookOpen size={17}/>查看参考推导</>}
+        <button type="button" className="wb-study-tool" onClick={toggleReference}>
+          <BookOpen size={17}/>查看参考推导
         </button>
         {trigger}
       </>}>

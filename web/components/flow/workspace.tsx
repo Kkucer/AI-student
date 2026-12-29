@@ -1,12 +1,11 @@
 "use client";
 
-import { InlineMath } from "@/components/inline-math";
 import { StudySheet } from "@/components/why/study-sheet";
 import { LessonAccess, useLessonRequest } from "@/components/why/lesson-request";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, CircleCheck, LoaderCircle, RotateCcw, Route } from "lucide-react";
+import { ArrowLeft, Check, LoaderCircle, RotateCcw, Route } from "lucide-react";
 import { ConceptWorkspace } from "@/components/concept/workspace";
 import { StudyDiscussion } from "@/components/concept/discussion";
 import { isConceptPlan, saveConceptFlow, saveConceptProgress, savePreparedConceptPlan, type ConceptSession } from "@/components/concept/store";
@@ -14,12 +13,13 @@ import { DerivationWorkspace } from "@/components/derivation/workspace";
 import { isPlan } from "@/components/derivation/state";
 import { GuideWorkspace } from "@/components/guide/workspace";
 import { Lecture } from "@/components/guide/lecture";
+import { LessonReading } from "@/components/guide/reading";
 import { MarkdownView } from "@/components/markdown";
 import { saveDeskFlow, saveGuideProgress, savePreparedPlan, type SavedSession } from "@/components/why/library";
 import { memoryContext, recordLearningBatch } from "@/lib/learning-agent/memory";
 import { destinations, pageNames, type FlowChange, type FlowSession, type PageKind } from "@/lib/whyboard/flow";
 import { letters, readGuide } from "@/lib/whyboard/guide";
-import { nodeProgress, readNodes, type NodeLesson, type NodeProgress } from "@/lib/whyboard/nodes";
+import { nodeReading, readNodes, type NodeLesson } from "@/lib/whyboard/nodes";
 import { lessonBase, moveGuide, restoreProgress } from "@/lib/whyboard/progress";
 import { FlowEditor, PageIcon, PageLinks } from "./modes";
 
@@ -63,7 +63,7 @@ export function FlowWorkspace({row,flow}:Props) {
     const exit=()=>router.push("/learn");
     if (current==="derivation") {
       if (!proof) return null;
-      const desk=<DerivationWorkspace embedded plan={{...proof,atlas:plan.atlas,subject:plan.subject}} sessionId={sessionId} onExit={exit}/>;
+      const desk=<DerivationWorkspace embedded readFirst={guided && index===0} plan={{...proof,atlas:plan.atlas,subject:plan.subject}} sessionId={sessionId} onExit={exit}/>;
       return proof===extra ? <LessonAccess plan={proof}>{desk}</LessonAccess> : desk;
     }
     if (reading) {
@@ -167,80 +167,59 @@ function PrepareActivity({row,stage,visible}:{row:Row;stage:Activity;visible:boo
 
 function KeyNodes({row,flow,lesson}:Props & {lesson:NodeLesson}) {
   const {nodes}=lesson;
-  const {index,answers}=nodeProgress(lesson,flow.nodeProgress);
+  const {index,answers,complete,sections}=nodeReading(lesson,flow.nodeProgress);
   const node=nodes[index];
-  const attempts=answers[index];
+  const attempts=answers[index] ?? [];
   const last=attempts.at(-1);
-  const solved=nodes.map((item,i)=>answers[i].some(choice=>letters[choice]===item.correct));
-  const complete=solved.every(Boolean);
-  const next=solved.findIndex((done,i)=>!done && i>index);
-  const nextIndex=next===-1 ? solved.indexOf(false) : next;
   const {plan,sessionId}=row;
-  const heading=useRef<HTMLHeadingElement>(null);
+  const article=useRef<HTMLElement>(null);
   const feedback=useRef<HTMLDivElement>(null);
-  function update(progress:NodeProgress) { saveFlow(row,{nodeProgress:progress}); }
-  function open(i:number) {
-    update({index:i,answers});
-    requestAnimationFrame(()=>{
-      heading.current?.focus({preventScroll:true});
-      heading.current?.scrollIntoView({block:"nearest"});
-    });
-  }
   function choose(option:number) {
-    if (solved[index] || attempts.includes(option)) return;
+    if (complete || attempts.includes(option)) return;
     const passed=letters[option]===node.correct;
     const branch=node.choices[option];
     const correct=node.choices[letters.indexOf(node.correct)];
     const base=lessonBase(plan,sessionId);
     const id=`node:${sessionId}:${index}:${option}`;
-    const finished=passed && solved.every((done,i)=>done || i===index);
+    const updated=answers.map((items,i)=>i===index ? [...items,option] : items);
+    const next=nodeReading(lesson,{index,answers:updated});
     recordLearningBatch([{
       ...base,id,attemptId:id,kind:passed?"step-pass":"mistake",stepId:"node-"+index,stepTitle:node.title,stepNumber:index+1,
       detail:branch.reason,evidence:branch.label,assisted:true,reviewPrompt:node.lead+"\n\n"+node.prompt,
       reviewAnswer:correct.label+"\n\n"+correct.reason,
-    },...(finished ? [{...base,kind:"learned" as const,id:"nodes:"+sessionId,assisted:true,detail:"完成了全部关键节点的选择与讲解。"}] : [])]);
-    update({index,answers:answers.map((items,i)=>i===index ? [...items,option] : items)});
+    },...(next.complete ? [{...base,kind:"learned" as const,id:"nodes:"+sessionId,assisted:true,detail:"完成了全部关键节点的选择与讲解。"}] : [])]);
+    saveFlow(row,{nodeProgress:{index:next.complete ? nodes.length-1 : next.index,answers:updated}});
     requestAnimationFrame(()=>{
-      const element=feedback.current;
-      if (!element) return;
-      if (passed) element.focus({preventScroll:true});
-      if (element.getBoundingClientRect().bottom>window.innerHeight-16) element.scrollIntoView({block:"nearest"});
+      if(passed){
+        // Keep the new reasoning in view, rather than skipping to the next question.
+        const body=article.current?.querySelector<HTMLElement>(`[data-concept-body="node-${index}"]`);
+        body?.focus({preventScroll:true});
+        const end=body?.getBoundingClientRect().bottom;
+        if(end && end>innerHeight-48) window.scrollBy({top:Math.min(end-innerHeight+48,innerHeight*.35),behavior:"instant"});
+      }else feedback.current?.scrollIntoView({block:"nearest"});
     });
   }
-  const context=[node.title,node.lead,node.prompt,...node.choices.map((option,i)=>letters[i]+". "+option.label),
+  const context=complete ? "已完成全部关键步骤。\n"+sections.at(-1)?.body : [node.title,node.lead,node.prompt,...node.choices.map((option,i)=>letters[i]+". "+option.label),
     ...attempts.map(i=>"我选了 "+letters[i]+"。"+node.choices[i].reason)].join("\n");
-  return <section className="wg-stage wf-nodes wb-wrap">
-    <StudyDiscussion plan={plan} sessionId={sessionId} work={{page:"nodes",focus:context}}>
-    {trigger=><StudySheet className="wf-node-sheet" title={plan.title} actions={trigger}>
-    <div className="wf-node-layout wb-study-content">
-      <nav className="wf-outline" aria-label="选择讲解节点">
-        {nodes.map((item,i)=><button type="button" key={i} aria-current={i===index?"step":undefined}
-          aria-label={`节点 ${i+1}，${item.title}${solved[i]?"，已完成":""}`} onClick={()=>open(i)}>
-          <span data-done={solved[i]}>{solved[i]?<Check size={15}/>:i+1}</span><strong><InlineMath text={item.title}/></strong>
-        </button>)}
-      </nav>
-      <section className="wf-branch">
-        <h2 ref={heading} tabIndex={-1}><InlineMath text={node.title}/></h2>
-        <MarkdownView source={node.lead} className="wf-lead"/>
-        <MarkdownView source={node.prompt} className="wg-prompt"/>
+  return <section className="wg-stage wl-lecture wf-nodes wb-wrap" data-phase="read" ref={article}>
+    <LessonReading plan={plan} sessionId={sessionId} embedded mode={{kind:"nodes",sections,focus:context}}
+      toolbar={<span className="wf-step" role="status">{complete ? "完整讲解" : `关键步骤 ${index+1} / ${nodes.length}`}</span>}>
+      {complete ? <p className="wf-node-done" role="status"><Check size={17}/>已完成全部关键步骤</p> :
+      <div className="wf-branch" key={index}>
         <div className="wg-choices" role="group" aria-label="选择推理方向">
-          {node.choices.map((choice,i)=><button type="button" key={i} disabled={solved[index] || attempts.includes(i)}
-            data-result={attempts.includes(i) ? letters[i]===node.correct?"right":"wrong" : undefined} onClick={()=>choose(i)}>
+          {node.choices.map((choice,i)=><button type="button" key={i} disabled={attempts.includes(i)}
+            data-result={attempts.includes(i) ? "wrong" : undefined} onClick={()=>choose(i)}>
             <span className="wg-letter">{letters[i]}</span><MarkdownView source={choice.label}/>
           </button>)}
         </div>
-        {last!==undefined && <div ref={feedback} tabIndex={-1} role="status" className="wf-why wb-study-feedback" data-passed={solved[index]}>
-          <strong>{solved[index]?<CircleCheck size={18}/>:<RotateCcw size={16}/>}{solved[index]?"这条思路成立":"再想想这个条件"}</strong>
+        {last!==undefined && <div ref={feedback} role="status" className="wf-why">
+          <strong><RotateCcw size={16}/>再想想这个条件</strong>
           <MarkdownView source={node.choices[last].reason}/>
           {attempts.length>1 && <details><summary>回看其他选择的解释</summary>
             {attempts.slice(0,-1).map(i=><div key={i}><span>{letters[i]}</span><MarkdownView source={node.choices[i].reason}/></div>)}
           </details>}
         </div>}
-        {complete ? <p className="wf-node-done"><Check size={18}/>已走完全部关键节点，可点选节点回看。</p> :
-          solved[index] && <button type="button" className="wb-button" onClick={()=>open(nextIndex)}>下一节点<ArrowRight size={16}/></button>}
-      </section>
-    </div>
-    </StudySheet>}
-    </StudyDiscussion>
+      </div>}
+    </LessonReading>
   </section>;
 }

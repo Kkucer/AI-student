@@ -16,7 +16,7 @@ import { ConceptConversation } from "./conversation";
 import { getNotebook, updateNotebook, useNotebook, type Notebook, type Passage } from "./store";
 import "./workspace.css";
 
-type ReadingPlan = Pick<ConceptPlan,"id" | "title" | "sections" | "source" | "suggestions">;
+type ReadingPlan = Pick<ConceptPlan,"id" | "title" | "sections" | "source" | "suggestions"> & {nodeLesson?:boolean};
 type ResumeFormula = (draft:string)=>boolean;
 type FormulaThread = {passage:Passage; resume:ResumeFormula; previous:Pick<Notebook,"question"|"passage">};
 export type InlineDiscussion={
@@ -49,7 +49,7 @@ export function useLessonDiscussion(plan:ReadingPlan,eventBase:Subject,work:Curr
   const currentWork=typeof work==="function" ? work(notes) : work;
   const {page,focus,draft,materials}=currentWork;
   const field=page==="quiz" ? "quizQuestion" : "question";
-  const canQuote=page==="guide" || page==="concept";
+  const canQuote=page==="guide" || page==="concept" || page==="nodes";
   const contains=(sections:ReadingPlan["sections"],candidate:Passage)=>sections.some((section,i)=>section.id===candidate.sectionId &&
     sections.slice(i).map(s=>s.body).join("\n\n").replace(/\s+/g," ").includes(candidate.quote.replace(/\s+/g," ")));
   const activePassage=(candidate:Passage|null)=>canQuote && candidate && contains(display.sections,candidate) ? candidate : null;
@@ -111,16 +111,18 @@ export function useLessonDiscussion(plan:ReadingPlan,eventBase:Subject,work:Curr
     const history=current.messages.slice(-8).map(msg=>({role:msg.role,content:(msg.passage ? `引用原文「${msg.passage.quote}」\n${msg.content}` : msg.content).slice(0,2000)}));
     // The online plan stays immutable. Treat a selection from a local revision
     // as student-supplied context, never as a verified quote from the original.
-    const quoted=passage && contains(plan.sections,passage) ? passage : null;
+    const quoted=!plan.nodeLesson && passage && contains(plan.sections,passage) ? passage : null;
     const reference=passage && formulaReference(display.sections,passage);
-    const visible=passage && !quoted ? (inline && reference ? passage.quote+"\n"+reference.context : passage.quote) :
+    // Node text is prepared separately; its offsets are not original lesson IDs.
+    const visible=plan.nodeLesson && passage ? [passage.quote,reference?.context,focus].filter(Boolean).join("\n") :
+      passage && !quoted ? (inline && reference ? passage.quote+"\n"+reference.context : passage.quote) :
       reference?.context || (inline==="depth" ? plan.title : focus || (canQuote ? readingFocus(plan) : undefined));
     const context={planId:plan.id,source:plan.source,question,history,memory:historySummary,
       activity:{page,...(visible?.trim() && {focus:visible.slice(0,6000)})},
       ...(!inline && draft?.trim() && {draft}),...(!inline && materials?.length && {materials})};
     const reply=await requestDesk(eventBase.mode==="derivation"
       ? {action:"ask",...context,quote:quoted?.quote}
-      : {action:"conceptAsk",...context,...(passage && {sectionId:passage.sectionId,quote:quoted?.quote})},signal,{onPreview});
+      : {action:"conceptAsk",...context,...(passage && !plan.nodeLesson && {sectionId:passage.sectionId,quote:quoted?.quote})},signal,{onPreview});
     signal.throwIfAborted();
     const content=answerText(reply);
     updateNotebook(sessionId,state=>({...state,...(!inline && {[field]:state[field]===current[field] ? "" : state[field],
@@ -153,7 +155,7 @@ export function useLessonDiscussion(plan:ReadingPlan,eventBase:Subject,work:Curr
 
   const passage=activePassage(notes.passage);
   const citation=useMemo(()=>chat && passage ? formulaReference(display.sections,passage) : undefined,[chat,passage,display.sections]);
-  const panel = chat && <ConceptConversation citation={citation?.label} answerAction={answerAction} plan={plan} notes={{...notes,passage,question:notes[field]??""}} busy={asking} error={askError}
+  const panel = chat && <ConceptConversation citation={citation?.label} answerAction={plan.nodeLesson ? undefined : answerAction} plan={plan} notes={{...notes,passage,question:notes[field]??""}} busy={asking} error={askError}
     preview={preview} onStop={()=>askController.current?.abort()} heading="问 AI" focusTicket={focusTicket} contextLabel={labels[page]} draft={draft} focus={focus} fileCount={materials?.length}
     onQuestion={question=>updateNotebook(sessionId,state=>({...state,[field]:question}))}
     onReturnToFormula={thread && passage && passage.sectionId===thread.passage.sectionId && passage.at===thread.passage.at && passage.quote===thread.passage.quote ? returnToFormula : undefined}

@@ -21,7 +21,7 @@ import type { ChapterReply, IntegrateReply, ListenReply, AskReply, BoardRequest,
 import { BoardError, hasOnly, isRecord } from "./validation";
 
 type Session = { owner: string; provider: string; model: string };
-const routeInstructions = `根据学生的目标、已有学习记录及材料，直接决定本课需要哪些页面及先后顺序。用 pages 返回按学习顺序排列的字符串数组，选 1 至 5 页，不重复。concept 是阅读概念讲解，derivation 是自己在演算纸上推导，recall 是合上讲解自己复述，nodes 是判断关键推理，quiz 是小题自测。初学可以先 concept 再 recall；复习、查漏或要求自测时优先 quiz 或 recall；希望独立证明时先 derivation，容易混淆的推理可安排 nodes。只选有用的页面，不询问学生如何编排。kind 选流程中第一个需要的讲解类型（recall 也用 concept），没有讲解页则根据题意决定。不要在讲解中出题。`;
+const routeInstructions = `根据学生的目标、已有学习记录及材料，直接决定本课需要哪些页面及先后顺序。用 pages 返回按学习顺序排列的字符串数组，选 1 至 5 页，不重复。concept 是阅读概念讲解，derivation 是推导讲解和自主演算，recall 是合上讲解自己复述，nodes 是边读讲解边做关键选择，quiz 是小题自测。初学可以先 concept 再 recall；复习、查漏或要求自测时优先 quiz 或 recall。学生要求“教我推导”“带我一步步证明”或用某个新方法解决多步问题时，优先从 nodes 开始，以 kind=derivation 写出完整解法作为讲解依据，先交代为何用这种方法，再展开细节。明确要求直接看完整推导时先 derivation。只选有用的页面，不询问学生如何编排。kind 选流程中第一个需要的讲解类型（recall 也用 concept），没有讲解页则根据题意决定。不要在原讲解中出题。`;
 type LearningItem = { kind:"concept"; plan:ConceptPlan } | { kind:"derivation"; plan:Plan; joins:string[] };
 type Stored = { session:Session; item:LearningItem; expires:number };
 function conceptOf(item?:LearningItem) {
@@ -208,7 +208,7 @@ export class ModelBoard {
         }
         if (stage==="nodes") {
           const nodes=await call({name:"whyboard_nodes",schema:nodesSchema,input:{...lesson,...memory},
-            instructions:sharedInstructions+"将同一条推理分成 2 至 5 个前后相承的 nodes，沿用原题情境与符号。每个节点用简短纯文字 title 命名关键决策，lead 用一小段讲清到这里的已知条件和思路，prompt 请学生判断下一步该怎么走或为何能这样做。不要提前泄露选择。choices 为恰好三条不同的推理分支，label 是不带序号的短选项，恰好一项成立，correct 用 A、B、C 标明。每条 reason 只在选中后显示，错误分支指出该思路具体错在哪里，给出重新思考的线索，正确分支解释成立的条件，推到下一节点，最后一处总结结论。各节点可单独回看。",
+            instructions:sharedInstructions+"把原讲解改写成一篇连续的互动讲义，在 2 至 5 个关键决策处停下来让学生选下一步。各 nodes 的 title、lead、prompt、正确选项 label 和 reason 会依次拼接成完整讲义，覆盖原讲解的假设、推导和结论。title 简短且不泄题，lead 从上文继续推理，第一段从问题和方法动机讲起。每次非平凡变形解释依据，关键等式用独立公式块，沿用原题记号，不省略中间步骤。prompt 是承接上文的一个问题，不能提前给出答案。choices 恰好三项，label 用便于横向并排阅读的短语或公式，不带序号。恰好一项成立，correct 用 A、B、C 标明。错误项 reason 指出具体错误，提示重新思考，不揭晓答案。正确项 reason 紧跟正确选项直接展开推理，写清为何成立和如何代入，不写‘选对了’或选项编号，不重复下一段的内容。最后一处给出完整结果、适用条件及检验。",
             maxOutputTokens:4500,timeoutMs:55_000},
             raw=>readNodes(raw) ?? invalidOutput("关键节点讲解不完整，请给出 2 至 5 个节点，每个节点有 3 个选项及对应理由"));
           return {kind:"prepared",planId:plan.id,stage,lesson:nodes};

@@ -1,4 +1,4 @@
-import { normalizeMarkdownMath } from "../markdown-math";
+import { mathRanges, normalizeMarkdownMath } from "../markdown-math";
 import { choiceLetter, letters } from "./guide";
 import { hasOnly, isRecord, readable } from "./validation";
 
@@ -52,4 +52,24 @@ export function nodeProgress({nodes}:NodeLesson,raw?:NodeProgress):NodeProgress 
     return valid;
   });
   return {index,answers};
+}
+
+// Older sessions allowed jumping between nodes. Reveal only the completed
+// prefix and the first unanswered step, keeping any later attempts intact.
+export function nodeReading(lesson:NodeLesson,raw?:NodeProgress) {
+  const {nodes}=lesson;
+  const {answers}=nodeProgress(lesson,raw);
+  const index=nodes.findIndex((node,i)=>!answers[i].some(choice=>letters[choice]===node.correct));
+  const complete=index<0;
+  const sections=nodes.slice(0,complete ? nodes.length : index+1).map((node,i)=>{
+    const parts=[node.lead,node.prompt];
+    if(i!==index){
+      const choice=node.choices[letters.indexOf(node.correct)];
+      const [formula]=mathRanges(choice.label);
+      const answer=formula?.start===0 && formula.end===choice.label.length ? `$$\n${formula.tex}\n$$` : choice.label;
+      parts.push(answer,choice.reason);
+    }
+    return {id:`node-${i}`,title:node.title,body:parts.join("\n\n")};
+  });
+  return {index,answers,complete,sections};
 }

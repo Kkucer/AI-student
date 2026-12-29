@@ -1461,6 +1461,25 @@ test("关键节点拒绝重复选项及无效答案，恢复进度不允许越�
   assert.deepEqual(nodeProgress(branches,{index:5,answers:[[0,1,2],[1,1,2]]}),{index:0,answers:[[0,1],[1]]});
 });
 
+test("关键节点逐段补全讲解，旧记录跳过的步骤不会提前显示",async()=>{
+  const {branches}=await import("./flow-fixture.mjs");
+  const {nodeReading}=require("../lib/whyboard/nodes.ts");
+  const start=nodeReading(branches,{index:1,answers:[[0],[2]]});
+  assert.equal(start.index,0);
+  assert.equal(start.sections.length,1);
+  assert.ok(!start.sections[0].body.includes(branches.nodes[0].choices[1].reason));
+  const next=nodeReading(branches,{index:0,answers:[[0,1],[]]});
+  assert.equal(next.index,1);
+  assert.equal(next.sections.length,2);
+  assert.ok(next.sections[0].body.startsWith(start.sections[0].body));
+  assert.ok(next.sections[0].body.includes("$$\n6x\n$$"));
+  assert.ok(!next.sections[0].body.includes(branches.nodes[0].choices[0].reason));
+  const done=nodeReading(branches,{index:1,answers:[[0,1],[2]]});
+  assert.equal(done.complete,true);
+  assert.equal(done.sections[0].body,next.sections[0].body);
+  assert.ok(done.sections[1].body.endsWith(branches.nodes[1].choices[2].reason));
+});
+
 test("隔天从混合教案恢复时不重做讲解，不泄露附件，仍可核对旧题、批改和准备新页面",async()=>{
   const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
   const {branches}=await import("./flow-fixture.mjs");

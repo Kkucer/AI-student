@@ -34,12 +34,13 @@ const gateway=createServer(async(req,res)=>{
   else if (input.lesson && input.text) value={conclusions:input.text.trim().split("\n").filter(Boolean),complete:false,feedback:"展开式正确，可以继续。",hasMistake:false,prerequisiteMistakes:[]};
   else if (input.lesson && !input.mode) value={message:"两个长方形的面积合起来是 $6x$。"};
   else {
-    const proof=input.mode==="derivation";
+    const guidedProof=input.question.includes("最速降线");
+    const proof=input.mode==="derivation" || guidedProof;
     const mixed=instructions.includes("本次还需要同一问题的概念笔记");
     value={kind:proof?"derivation":"concept",title:"完全平方公式",subject:"数学",message:proof?"":"从面积理解平方。",
-      answer:proof?"先用分配律展开平方，再比较一次项的系数。":"",
+      answer:guidedProof?"由机械能守恒，速度为 $v=\\sqrt{2gy}$。因此需要最小化时间泛函。":proof?"先用分配律展开平方，再比较一次项的系数。":"",
       sections:proof && !mixed?[]:sections,prerequisites:[],links:["平方公式"],suggestions:["为什么会有两个交叉项？"]};
-    if(instructions.includes("用 pages 返回"))value.pages=["recall","concept","quiz"];
+    if(instructions.includes("用 pages 返回"))value.pages=guidedProof?["derivation","nodes"]:["recall","concept","quiz"];
   }
   calls.push({input,instructions});
   res.writeHead(200,{"content-type":"application/json"});
@@ -274,7 +275,6 @@ try {
   await capture("flow-quiz-phone",320,680);
   await capture("flow-quiz");
   assert.deepEqual(await taskLayout(),layout);
-  const choiceHeight=await page.locator(".wg-choices button").first().evaluate(el=>el.offsetHeight);
   await page.locator(".wg-choices button").nth(1).click();
   await page.locator(".wg-previous").waitFor();
   await hop("自己复述");
@@ -307,8 +307,21 @@ try {
   await button("重试").click();
   await page.locator(".wf-branch").waitFor();
   await capture("flow-nodes");
-  assert.deepEqual(await taskLayout(),layout);
-  assert.equal(await page.locator(".wg-choices button").first().evaluate(el=>el.offsetHeight),choiceHeight);
+  const nodeArticle=page.getByRole("article",{name:"关键节点讲解"});
+  assert.equal(await page.locator(".wf-outline").count(),0);
+  assert.equal(await nodeArticle.locator(".cx-passage").count(),1);
+  assert.equal(await page.getByText("补出完整的平方",{exact:true}).count(),0);
+  const positions=await nodeArticle.locator(".wg-choices button").evaluateAll(els=>els.map(el=>el.getBoundingClientRect().top));
+  assert.equal(positions.length,3);
+  assert.equal(new Set(positions).size,1);
+  await nodeArticle.locator("[data-equation-start]").first().click();
+  await page.locator(".wi-prompts button").first().click();
+  await page.locator(".wi-result").getByText(/两个长方形的面积/).waitFor();
+  const nodeAsk=calls.findLast(({input})=>input.activity?.page==="nodes").input;
+  assert.match(nodeAsk.activity.focus,/x\+3/);
+  assert.equal(nodeAsk.quote,undefined);
+  assert.equal(nodeAsk.selectedSectionId,undefined);
+  await page.locator(".wi-collapse").click();
   await page.locator(".wg-choices button").first().click();
   await page.getByText(/这一项只算了/).waitFor();
   assert.match(await discuss("nodes"),/我选了 A.*这一项只算了/);
@@ -316,9 +329,19 @@ try {
   await page.reload();
   await page.getByText(/这一项只算了/).waitFor();
   await page.locator(".wg-choices button").nth(1).click();
-  await button("下一节点").click();
+  await nodeArticle.getByRole("heading",{name:"补出完整的平方"}).waitFor();
+  assert.equal(await nodeArticle.locator(".cx-passage").count(),2);
+  assert.match(await nodeArticle.locator(".cx-passage").first().innerText(),/两个长方形的面积分别是/);
+  assert.equal(await button("下一节点").count(),0);
+  await capture("flow-nodes-expanded");
+  await page.reload();
+  await nodeArticle.getByRole("heading",{name:"补出完整的平方"}).waitFor();
   await page.locator(".wg-choices button").nth(2).click();
   await page.locator(".wf-node-done").waitFor();
+  assert.equal(await nodeArticle.locator(".wg-choices").count(),0);
+  assert.equal(await nodeArticle.locator(".cx-passage").count(),2);
+  await nodeArticle.locator("[data-equation-start]").last().click();
+  await button("收起公式追问").click();
   await capture("flow-node-done",320,680);
   await hop("概念理解");
   await hop("公式推导");
@@ -477,6 +500,18 @@ try {
   }
   await page.locator(".wf-more").click();
   await mode("智能引导").click();
+  await start("教我用变分法推导最速降线");
+  await active("derivation");
+  await page.getByRole("article",{name:"参考推导"}).waitFor();
+  assert.equal(await page.locator(".wd-findings,#wd-draft").count(),0);
+  await page.locator(".wd-answer [data-equation-start]").first().click();
+  await button("收起公式追问").click();
+  await button("自主推导").click();
+  await page.locator("#wd-draft").fill("设竖直向下为正方向");
+  await button("查看参考推导").click();
+  await button("回到我的推导").first().click();
+  assert.equal(await page.locator("#wd-draft").inputValue(),"设竖直向下为正方向");
+  await exit();
   await start("让我先回忆完全平方公式，再看概念并自测");
   await active("recall");
   assert.equal(await button("调整本次流程").count(),0);
