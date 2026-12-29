@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { apiPaths, apiProtocolFromUrl, gatewayBaseUrl, isModelId, modelProviders, presetProtocol, readTarget, type ApiProtocol, type CustomTarget, type ModelConfig, type Preset } from "@/lib/tutor-provider";
 import { announceConnectionChange, getConnection, useConnection, readConnection, settingsEndpoint, settingsFailure, settingsJson, type Connection } from "./connection";
 import { clearDrafts } from "./drafts";
+import { Preferences } from "./preferences";
 
 type Operation = "save" | "test" | "remove" | "models";
 const presets = Object.keys(modelProviders) as Preset[];
@@ -191,7 +192,7 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
   </form>;
 }
 
-const learningKeys = new Set(["whyboard:books:v1", "whyboard:atlas-reorganizations:v1", "whyboard:sessions:v1", "whyboard:concept:sessions:v1", "whyboard:exam-plan:v1"]);
+const learningKeys = new Set(["whyboard:books:v1", "whyboard:atlas-reorganizations:v1", "whyboard:sessions:v1", "whyboard:concept:sessions:v1", "whyboard:exam-plan:v1", "whyboard:reader-ready:v1"]);
 const learningPrefixes = ["whyboard:teach:v1:", "whyboard:desk:v1:", "whyboard:desk:v2:", "whyboard:concept:notes:v1:", "whyboard:memory:v1:event:", "whyboard:exam-paper:v1:"];
 
 function LearningReset() {
@@ -222,10 +223,11 @@ export function ModelSettings() {
   const {connection,error,setConnection,reload}=useConnection(false);
   return <section className="wb-settings-page wb-wrap"><div className="wb-settings-content">
     <div className="wb-page-title">
-      <h1>模型设置</h1>
+      <h1>设置</h1>
       <Link href="/learn" className="wb-back"><ArrowLeft size={16} aria-hidden="true"/>返回学习</Link>
-      {!connection?.shared && <p>连接模型供应商或 API 中转站。请使用该站点提供的接口地址和密钥。</p>}
     </div>
+    <Preferences/>
+    <h2 className="wb-model-title" id="model">模型设置</h2>
     {connection ? <ConnectionForm saved={connection} onSaved={setConnection}/> : error ? <div className="wb-form-feedback error" role="alert">{error} <button className="wb-inline-action" type="button" onClick={reload}>重新读取</button></div> : <p className="wb-reading-status" role="status"><LoaderCircle size={16} className="wb-spin"/>正在读取连接…</p>}
     <p className="wb-settings-foot"><Link href="/learn">开始学习 <ArrowRight size={15} aria-hidden="true"/></Link></p>
     <LearningReset/>

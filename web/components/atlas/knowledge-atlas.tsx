@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowRight, Orbit, RotateCcw, X } from "lucide-react";
 import { InlineMath } from "@/components/inline-math";
 import { AtlasStage } from "./atlas-stage";
-import { AtlasHeader } from "./header";
+import { AtlasHeader, AtlasLoading } from "./header";
 import { useAtlasExplorer } from "./use-explorer";
 import { NodeEditor, type EditorAction, type EditResult } from "./node-editor";
 import { AtlasReorganizePanel } from "./reorganize-panel";
@@ -37,8 +37,8 @@ function AtlasTools({count, removed, onRestore, onFinish, onApply}: {
     };
   }, [panel]);
   return <div className="ka-tools" ref={tools}>
-    {removed > 0 && <button type="button" className="ka-filter" onClick={() => { setPanel(null); onRestore(); }}>
-      <RotateCcw size={15}/>已删除（{removed}）
+    {removed > 0 && <button type="button" className="ka-filter ka-removed" title={`已删除（${removed}）`} onClick={() => { setPanel(null); onRestore(); }}>
+      <RotateCcw size={15}/><span>已删除（{removed}）</span>
     </button>}
     <AtlasImportPanel open={panel === "import"} onToggle={() => setPanel(panel === "import" ? null : "import")} onFinish={onFinish}/>
     <AtlasReorganizePanel count={count} open={panel === "organize"} onToggle={() => setPanel(panel === "organize" ? null : "organize")} onApply={onApply}/>
@@ -84,7 +84,7 @@ export function KnowledgeAtlas({ initialTopic }: { initialTopic?: string }) {
       <AtlasTools count={atlas.nodes.length} removed={settings.removed.length} onRestore={() => setEditor({kind:"removed"})}
         onFinish={reset} onApply={() => reset()}/>
     </AtlasHeader>
-    {!atlas.nodes.length ? <div className="ka-stage ka-empty">
+    {!view.ready ? <AtlasLoading/> : !atlas.nodes.length ? <div className="ka-stage ka-empty">
       <Orbit size={44} strokeWidth={1.25} aria-hidden="true"/>
       <h2>还没有知识点</h2><p>{settings.removed.length ? "可从「已删除」恢复节点，也可以继续学习新主题。" : "学习一个新主题，或从上方导入学习资料。"}</p>
       <Link className="wb-quiet-button" href="/learn">开始学习<ArrowRight size={16}/></Link>

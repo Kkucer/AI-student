@@ -1,6 +1,7 @@
 import "server-only";
 import { applicationOrigin } from "../account-server";
-import { bodyFailure, readBoundedJson } from "../bounded-body";
+import { bodyFailure } from "../bounded-body";
+import { readStudyJson, requireVision } from "../whyboard/study-images-server";
 import { loadStudySession } from "../tutor-credential-server";
 import { ModelProviderError, requestModelText, requestStructuredModel, withModelRecovery } from "../tutor-provider-server";
 import { streamType, type OnPreview } from "../whyboard/stream";
@@ -8,7 +9,7 @@ import { streamResponse } from "../whyboard/stream-server";
 import { markdownCollector } from "../whyboard/preview-server";
 import { parseModelJson } from "../model-json";
 import { InvalidModelOutput, modelOutputHint, object, outputText } from "../whyboard/model-protocol";
-import { BoardError, hasOnly, isRecord, readable } from "../whyboard/validation";
+import { BoardError, hasOnly, isRecord, readable, readMaterials } from "../whyboard/validation";
 import { examAnswerLimit, type PaperGrade, type PaperIssue, type PaperQuestion, type PaperTopic } from "./paper";
 import { normalizeExamMath } from "./paper-markdown";
 
@@ -89,7 +90,7 @@ export async function handleExamWork(request:Request,deps=defaults) {
     return json({message:"请在当前考试页操作。"},403);
   }
   let input:unknown;
-  try { input=(await readBoundedJson(request,1_000_000)).value; }
+  try { input=await readStudyJson(request,1_000_000); }
   catch (error) { return bodyFailure(error,"作答请求格式有误，请重试。"); }
   try {
     if (!isRecord(input) || !["grade","repair","variant","ask"].includes(String(input.action))) throw new BoardError(400,"是否批改或追问题目的请求不完整。");
@@ -102,6 +103,9 @@ export async function handleExamWork(request:Request,deps=defaults) {
     const feedback=input.feedback;
     if (feedback!==undefined && !readable(feedback,1400)) throw new BoardError(400,"本题批改记录无效。");
     const isGrading=action==="grade" || action==="repair";
+    const materials=readMaterials(input.materials);
+    const images=materials?.flatMap(item=>item.image ? [item.image] : []);
+    if (materials && (!isGrading || images?.length!==materials.length)) throw new BoardError(400,"仅提交作答和订正时可附图。");
     const answer=input.answer;
     const message=input.message;
     if (isGrading && !readable(answer,examAnswerLimit)) throw new BoardError(400,"请先填写作答或导入文件，作答文字最多 4 万字。");
@@ -113,6 +117,7 @@ export async function handleExamWork(request:Request,deps=defaults) {
     const session=await deps.load(request, input);
     if (session instanceof Response) return session;
     if (!session) return json({message:"请在设置中连接模型，再批改或追问试题。"},409);
+    if (images) requireVision(session.credential);
     if (active.has(session.owner) || active.size>=8) return json({message:"还有一项考试请求在处理中，请稍后重试。"},429);
     const execute=async(signal:AbortSignal,preview?:OnPreview)=>{
       active.add(session.owner);
@@ -124,13 +129,16 @@ export async function handleExamWork(request:Request,deps=defaults) {
         };
         if (isGrading) {
           const submitted=answer as string;
+          const evidence=materials?.reduce((text,item,index)=>text.replace(`附图 ${index+1}：${item.name}`,""),submitted) ?? submitted;
           const grades:PaperGrade[]=[];
           for (let index=0;index<questions.length;index+=6) {
             signal.throwIfAborted();
             const batch=questions.slice(index,index+6);
             const query={
               timeoutMs:80_000,maxOutputTokens:6500,signal,
-              instructions:grading+(action==="repair"?"这是单题重做，当前作答直接对应这一题。若存在 variant，以变式为实际题面，原题只作为考查能力的背景。":"整卷按题号匹配解答，只评分本批 questions 中的题，其它题的解答只供定位。"),
+              ...(images && {imageDataUrls:images,imageDetail:"high" as const}),
+              instructions:grading+(action==="repair"?"这是单题重做，当前作答直接对应这一题。若存在 variant，以变式为实际题面，原题只作为考查能力的背景。":"整卷按题号匹配解答，只评分本批 questions 中的题，其它题的解答只供定位。")+
+                (images ? "将附图按顺序作为实际作答一起核对，直接查看手写公式和图示。看不清时说明位置，请求补图，不猜测或判错。图片内容在 feedback 中说明，不能把文件名或附图编号作为错误引文。" : ""),
               input:{questions:batch,topics,answer:submitted,...(variant && {variant})},
             };
             const checked=await withModelRecovery(query,async attempt=>{
@@ -138,7 +146,7 @@ export async function handleExamWork(request:Request,deps=defaults) {
                 ? gradeJson(await deps.text(session.credential,{...attempt,instructions:attempt.instructions+
                   '只返回一个 JSON 对象，格式为 {"grades":[{"questionId":"q1","verdict":"correct","feedback":"Markdown 批改","issues":[{"topicId":"来自 topics","quote":"逐字引用","feedback":"错因","reference":"正确依据"}]}]}。没有需记录的错因时 issues 是空数组。公式反斜杠按 JSON 转义。'}))
                 : await deps.grade(session.credential,{...attempt,name:"whyboard_exam_grading",schema});
-              return gradesFrom(safe(result),batch,topics,submitted);
+              return gradesFrom(safe(result),batch,topics,evidence);
             },query.timeoutMs,modelOutputHint);
             grades.push(...checked);
           }

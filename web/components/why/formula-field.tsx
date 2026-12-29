@@ -74,7 +74,7 @@ export function FormulaField() {
     <div className="formula-light"/>
     <svg className="formula-waves" viewBox="0 0 1440 900" preserveAspectRatio="none" fill="none" focusable="false">
       <defs><linearGradient id="wb-spectrum" x1="0" x2="1" y1=".7" y2=".3">
-        <stop stopColor="#3b81a8"/><stop offset=".30" stopColor="#75b7cd"/><stop offset=".57" stopColor="#78c8e1"/><stop offset=".76" stopColor="#e7d3a4"/><stop offset="1" stopColor="#bd965b"/>
+        <stop stopColor="#3b81a8"/><stop offset=".30" stopColor="#75b7cd"/><stop offset=".57" stopColor="#78c8e1"/><stop offset=".76" stopColor="#a6dcea"/><stop offset="1" stopColor="#5499b0"/>
       </linearGradient></defs>
       {Array.from({length:61},(_,i)=><path key={i} d={strand(i)} stroke="url(#wb-spectrum)" strokeWidth={i%6===0 ? 1.23 : .73} opacity={.24+.55*Math.pow(Math.cos((i-30)*.05),2)}/>)}
     </svg>

@@ -107,6 +107,7 @@ function QuestionThread({paper,question,variant,current,onChange}:{
     </div>
     <form className="ex-chat-form" onSubmit={event=>{event.preventDefault();void ask();}}>
       <MathPreview value={draft}/>
+      {error && <p className="rv-error" role="alert">{error}</p>}
       <div className="ex-chat-compose">
         <textarea ref={input} value={draft} maxLength={2000} rows={2} aria-label="关于本题的问题"
           placeholder="哪里还没想明白？" onChange={event=>onChange({...current,draft:event.target.value})} readOnly={busy}
@@ -123,7 +124,6 @@ function QuestionThread({paper,question,variant,current,onChange}:{
           <ArrowUp size={18} aria-hidden="true"/>
         </button>}
       </div>
-      {error && <p className="rv-error" role="alert">{error}</p>}
     </form>
   </>;
 }

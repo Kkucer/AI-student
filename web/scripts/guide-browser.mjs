@@ -178,6 +178,7 @@ try {
   await capture("guide-reading-mobile",390,844);
   assert.equal(await button("问 AI").evaluate(el=>getComputedStyle(el).position),"static");
   await button("引用本段：完整推导").click();
+  await button("在侧栏继续追问").click();
   await page.getByLabel("追问内容",{exact:true}).fill("为什么有两个交叉项？");
   await button("发送追问").click();
   await page.locator('.cx-turn[data-role="assistant"]').waitFor();

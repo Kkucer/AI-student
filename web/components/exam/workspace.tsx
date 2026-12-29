@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ChevronDown, FileText, History, ListChecks, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AtlasStage } from "@/components/atlas/atlas-stage";
-import { AtlasHeader } from "@/components/atlas/header";
+import { AtlasHeader, AtlasLoading } from "@/components/atlas/header";
 import { useAtlasExplorer } from "@/components/atlas/use-explorer";
 import { labelText } from "@/lib/markdown-math";
 import { buildExamPlan, examProfiles, reviewTopic, type ExamPlanItem } from "@/lib/exam/plan";
@@ -220,7 +220,7 @@ export function ExamWorkspace({initialTopic}:{initialTopic?:string}) {
         <button className="ka-filter" type="button" onClick={()=>navigate("history")}><History size={16} aria-hidden="true"/>往期考卷</button>
       </div>
     </AtlasHeader>
-    {!atlas.nodes.length ? <section className="ka-stage ka-empty">
+    {!explorer.ready ? <AtlasLoading/> : !atlas.nodes.length ? <section className="ka-stage ka-empty">
       <ListChecks size={42} strokeWidth={1.3} aria-hidden="true"/>
       <h2>还没有可选的考试范围</h2><p>学过的知识点会出现在考试范围里。</p>
       <Link className="wb-quiet-button" href="/learn">开始学习 <ArrowRight size={16} aria-hidden="true"/></Link>

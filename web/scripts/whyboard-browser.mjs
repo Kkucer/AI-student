@@ -106,14 +106,14 @@ try {
   await page.getByRole("heading",{level:1}).waitFor();
   await page.getByRole("region",{name:"学习过程"}).waitFor();
   assert.equal(await page.locator('.wb-header-back').isVisible(),false);
-  await button("播放公式动效").click();
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await page.waitForFunction(()=>document.querySelector('.formula-glyph')?.style.transform);
-  await button("暂停公式动效").click();
+  await page.emulateMedia({reducedMotion:"reduce"});
   for(const [width,height] of [[1440,900],[1024,768],[820,1180],[768,1024],[390,844],[320,680]]) {
     await page.setViewportSize({width,height});
     await checkWidth();
     assert.ok(await page.locator('.wb-nav-row').evaluate(row=>{
-      const rects=[...row.querySelectorAll('.wb-brand, .wb-header-back, nav a, .wb-header-actions button')].map(el=>el.getBoundingClientRect());
+      const rects=[...row.querySelectorAll('.wb-brand, .wb-header-back, nav a')].map(el=>el.getBoundingClientRect());
       return rects.every((r,i)=>r.left>=0 && r.right<=innerWidth && rects.slice(i+1).every(other=>
         r.right<=other.left || r.left>=other.right || r.bottom<=other.top || r.top>=other.bottom));
     }),`导航点击区域重叠：${width}px`);
@@ -129,6 +129,16 @@ try {
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),"/map");
   assert.notEqual(await page.evaluate(()=>getComputedStyle(document.activeElement).outlineStyle),"none");
+  const noteSearch=page.getByLabel("搜索笔记");
+  const searchOutline=()=>noteSearch.evaluate(el=>getComputedStyle(el).outlineStyle);
+  await noteSearch.click();
+  assert.equal(await searchOutline(),"none");
+  await page.keyboard.type("xhy");
+  assert.equal(await searchOutline(),"none");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  assert.ok(await noteSearch.evaluate(el=>el===document.activeElement));
+  assert.notEqual(await searchOutline(),"none");
   await page.getByRole("link",{name:"个人教材",exact:true}).click();
   await page.getByLabel("教材名称").waitFor();
   assert.equal(await page.locator('.bk-heading [aria-current=page]').evaluate(el=>getComputedStyle(el).outlineStyle),"none");
@@ -223,6 +233,7 @@ try {
     const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
   });
   await button("引用选中内容问 AI").click();
+  await button("在侧栏继续追问").click();
   await page.getByRole("button",{name:"收起追问",exact:true}).waitFor();
   assert.ok((await page.locator(".cx-attachment .cx-quote-preview").textContent()).trim());
   await page.getByLabel("追问内容",{exact:true}).fill("举个具体的例子。");
@@ -470,6 +481,7 @@ try {
     localStorage.setItem("whyboard:writing-mode:v1","source");
     localStorage.setItem("whyboard:teach:v1:fixture","{}");
     localStorage.setItem("whyboard:books:v1","[]");
+    localStorage.setItem("whyboard:reader-ready:v1",JSON.stringify({id:crypto.randomUUID(),concept:true,title:"伴读讲解"}));
     sessionStorage.setItem("whyboard:question-draft:v1","测试草稿");
     sessionStorage.setItem("whyboard:answer-draft:v1:mock:main-0","测试作答草稿");
   });
@@ -479,7 +491,7 @@ try {
   assert.equal(await page.getByLabel("学习问题",{exact:true}).inputValue(),"");
   assert.equal(await page.evaluate(()=>Object.keys(sessionStorage).filter(key=>key.startsWith("whyboard:answer-draft:")).length),0);
   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith("whyboard:")).sort()),
-    ["whyboard:learning-modes:v1","whyboard:writing-mode:v1"]);
+    ["whyboard:inquiry-position:v1","whyboard:learning-modes:v1","whyboard:writing-mode:v1"]);
   await viaMenu("知识图谱");
   await page.getByRole("navigation",{name:"图谱工具"}).getByRole("link",{name:"复习"}).click();
   await page.getByRole("heading",{name:"还没有待复习的知识点"}).waitFor();

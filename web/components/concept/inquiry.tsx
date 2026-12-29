@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, ChevronDown, ChevronUp, LoaderCircle, PanelRightOpen, X } from "lucide-react";
 import { MarkdownView } from "@/components/markdown";
+import { InlineMath } from "@/components/inline-math";
 import { MathPreview } from "@/components/writing/math-preview";
 import { StopGeneration, StreamingText } from "@/components/why/streaming";
 import type { InlineDiscussion } from "./discussion";
@@ -16,6 +17,13 @@ const prompts=[
   ["物理意义","每一项的物理意义是什么？"],
   ["改变假设","如果改变假设会怎样？"],
   ["另解","有没有更简单的推导方法？"],
+] as const;
+const passagePrompts=[
+  ["换个说法","能用更直白的话解释这一段吗？"],
+  ["举个例子","请用一个具体例子说明这段话。"],
+  ["关键概念","这里的关键概念分别是什么意思？"],
+  ["推理过程","这段话的推理过程是什么？"],
+  ["适用条件","这段话在什么条件下成立？"],
 ] as const;
 const depths=[
   ["完整讲解",""],
@@ -89,12 +97,12 @@ function useInlineResponse(inquiry:InlineDiscussion,passage:Passage|null){
   return {ask,busy,stop,turn,turns,result};
 }
 
-export type InlineTarget={node:HTMLElement;passage:Passage;body:string;draft?:string};
+export type InlineTarget={node:HTMLElement;passage:Passage;body:string;text:boolean;draft?:string};
 
 /** The host is a sibling of a Markdown block, never a descendant of KaTeX.
  * Keep the source annotation and the formula's horizontal scroll area intact. */
 export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:InlineTarget;inquiry:InlineDiscussion;close:()=>void;moveToSidebar:(draft:string)=>void}){
-  const {node,passage}=target;
+  const {node,passage,text}=target;
   const [host]=useState(()=>{
     const container=document.createElement("div");
     container.className="wi-host";
@@ -110,7 +118,7 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
     const block=node.closest(".markdown-view > *");
     if(!block)return;
     block.after(host);
-    node.setAttribute("aria-expanded","true");
+    if(!text)node.setAttribute("aria-expanded","true");
     const key=(event:KeyboardEvent)=>{
       if(event.key!=="Escape" || event.isComposing || event.defaultPrevented || document.querySelector("dialog:modal"))return;
       if(!host.contains(document.activeElement) && document.activeElement!==node)return;
@@ -125,16 +133,16 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
       if(returning)node.scrollIntoView({block:"center",behavior:"instant"});
       const bottom=host.getBoundingClientRect().top+Math.min(140,host.offsetHeight);
       const room=node.getBoundingClientRect().top-135;
-      const move=Math.min(bottom-innerHeight+20,room);
+      const move=text ? bottom-innerHeight+20 : Math.min(bottom-innerHeight+20,room);
       if(move>1)window.scrollBy({top:move,behavior:"instant"});
     });
     return ()=>{
       cancelAnimationFrame(frame);
       document.removeEventListener("keydown",key,true);
-      node.removeAttribute("aria-expanded");
+      if(!text)node.removeAttribute("aria-expanded");
       host.remove();
     };
-  },[host,node,close,returning]);
+  },[host,node,close,returning,text]);
   async function send(prompt:string,cached?:string){
     if(busy || !prompt.trim())return;
     setShowAll(false);
@@ -156,22 +164,23 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
       window.scrollBy({top:after-Math.min(before,innerHeight-60),behavior:"instant"});
     });
   }
-  const label=node.dataset.number ? "公式 ("+node.dataset.number+")" : "行内公式";
+  const label=text ? "选中内容" : node.dataset.number ? "公式 ("+node.dataset.number+")" : "行内公式";
   return createPortal(<aside className="wi-inline" aria-label={label+" 原地追问"}>
     <div className="wi-row">
       <span className="wi-label">{label}</span>
-      {!turn && !busy && <span className="wi-range-hint">按住 Shift 点另一条公式可连续引用</span>}
+      {!text && !turn && !busy && <span className="wi-range-hint">按住 Shift 点另一条公式可连续引用</span>}
       {!busy && turn && <button type="button" className="wi-link" onClick={()=>setShowAll(!showAll)} aria-expanded={showAll}>换个问法<ChevronDown size={13}/></button>}
       <span className="wi-space"/>
       {busy ? <StopGeneration stop={()=>{stop();setShowAll(true);}}/> :
         <button type="button" className="wi-link" title="在侧栏继续追问" aria-label="在侧栏继续追问" disabled={inquiry.sidebarBusy} onClick={()=>moveToSidebar(draft)}>
           <PanelRightOpen size={15}/>侧栏追问
         </button>}
-      <button type="button" className="wi-dismiss" aria-label={busy ? "停止并收起公式追问" : "收起公式追问"}
+      <button type="button" className="wi-dismiss" aria-label={(busy ? "停止并" : "")+(text ? "收起选段追问" : "收起公式追问")}
         onClick={()=>{close();node.focus({preventScroll:true});}}><X size={16}/></button>
     </div>
+    {text && <details className="wi-excerpt"><summary><InlineMath text={passage.quote.split("\n\n")[0]} compact/></summary><MarkdownView source={passage.quote}/></details>}
     {showAll && !busy && <div className="wi-prompts">
-      {prompts.map(([title,question])=><button type="button" key={title} title={question} aria-label={question}
+      {(text ? passagePrompts : prompts).map(([title,question])=><button type="button" key={title} title={question} aria-label={question}
         onClick={()=>void send(question,turns.findLast(item=>item.question===question)?.answer)}>{title}</button>)}
     </div>}
     {turn && <div className="wi-result">
@@ -179,7 +188,7 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
       {result}
     </div>}
     {turns.length>1 && !busy && <details className="wi-history">
-      <summary>本式问答 · {turns.length}</summary>
+      <summary>{text ? "选段问答" : "本式问答"} · {turns.length}</summary>
       {turns.map((item,index)=><button type="button" key={index} onClick={e=>{
         e.currentTarget.closest("details")?.removeAttribute("open");
         void send(item.question,item.answer);
@@ -188,13 +197,13 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
     <div className="wi-footer">
     {!busy && <form className="wi-compose" onSubmit={event=>{event.preventDefault();void send(draft);}}>
       <MathPreview value={draft}/>
-      <div><textarea aria-label="关于这条公式的追问" placeholder={turn?"继续追问…":"也可以直接问这一步…"} rows={1} maxLength={2000}
+      <div><textarea aria-label={text ? "关于这段文字的追问" : "关于这条公式的追问"} placeholder={turn?"继续追问…":text ? "想问这段话里的什么？" : "也可以直接问这一步…"} rows={1} maxLength={2000}
         ref={field} value={draft} onChange={event=>setDraft(event.target.value)} onKeyDown={event=>{
           if(event.key==="Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode!==229){
             event.preventDefault();void send(draft);
           }
         }}/>
-        <button type="submit" aria-label="发送公式追问" disabled={!draft.trim()}><ArrowUp size={17}/></button>
+        <button type="submit" aria-label={text ? "发送选段追问" : "发送公式追问"} disabled={!draft.trim()}><ArrowUp size={17}/></button>
       </div>
     </form>}
     {turn && <button type="button" className="wi-collapse" onClick={collapseFromEnd}>

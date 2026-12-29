@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import { useLessonRequest } from "@/components/why/lesson-request";
 import { recordLearning, recordPrerequisiteMistakes, prerequisiteContext } from "@/lib/learning-agent/memory";
 import { studyEvidence, type StudyMaterial } from "@/lib/whyboard/attachments";
+import { resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
 import { conclusionLimit, locateFindings, proofLimit } from "@/lib/whyboard/free-proof";
 import { lessonBase } from "@/lib/whyboard/progress";
 import type { ConceptPlan, Plan, ReviewStyle } from "@/lib/whyboard/types";
@@ -54,10 +55,11 @@ export function useRecognition(plan:Plan|ConceptPlan,sessionId:string,paper:Pape
     if (active.current) {queued.current=task;return;}
     const controller=new AbortController();
     active.current={...task,controller};
-    const {text,review,materials}=task;
+    const {text,review}=task;
     setStatus(review?"reviewing":"reading");
     setError("");
     try {
+      const materials=await resolveStudyMaterials(task.materials,controller.signal);
       const reply=await send({action:"recognize",planId:plan.id,source:"model",text:text.trim()?text:"",review,
         ...(materials.length && {materials}),...(review && {style,prerequisites:prerequisiteContext(base.topicId)})},
         controller.signal,{background:!review});
@@ -80,7 +82,7 @@ export function useRecognition(plan:Plan|ConceptPlan,sessionId:string,paper:Pape
       if (complete) {
         recordLearning({...base,id:"desk-complete:"+sessionId,kind:"learned",detail:"完成了「"+plan.title+"」的推导。",
           evidence:conclusions.join("\n"),reviewPrompt:plan.question,reviewAnswer:"steps" in plan ? plan.answer : plan.sections.map(section=>section.body).join("\n\n")});
-      } else if (review && reply.hasMistake && feedback) {
+      } else if (review && reply.hasMistake && feedback && studyEvidence(text,materials).trim()) {
         const attemptId=crypto.randomUUID();
         const evidence=studyEvidence(text,materials);
         recordLearning({...base,id:attemptId,attemptId,kind:"mistake",evidence,detail:feedback,
@@ -113,7 +115,7 @@ export function useRecognition(plan:Plan|ConceptPlan,sessionId:string,paper:Pape
     if (!paper.auto || !online || composing || importing || !text.trim() || text.length>proofLimit ||
         !hasLineBreak(previous,text,caret,inputType)) return;
     window.clearTimeout(timer.current);
-    const next={text,materials,review:false};
+    const next={text,materials:materials.filter(item=>!item.ocrFile && !item.image),review:false};
     queued.current=next;
     if (!active.current) setStatus("waiting");
     timer.current=window.setTimeout(()=>{

@@ -27,7 +27,7 @@
   display: flex; gap: 8px; align-items: flex-end; padding: 9px;
   border: 1px solid var(--scene-edge); border-radius: 19px; background: var(--scene-panel);
 }
-:is(.cx-chat-field, .ex-chat-compose):focus-within { border-color: var(--scene-focus); }
+:where(:root:not([data-pointer-focus])) :is(.cx-chat-field, .ex-chat-compose):focus-within { border-color: var(--scene-focus); }
 :is(.cx-chat-field, .ex-chat-compose) textarea {
   flex: 1; min-width: 0; min-height: 52px; max-height: 22dvh; padding: 3px 5px; resize: vertical;
   color: var(--ink); background: transparent; border: 0; font-size: 15px; outline: none;

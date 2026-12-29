@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chooseTheme } from "./choose-theme.mjs";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -40,6 +41,7 @@ const proof={kind:"derivation",title:"从欧拉–拉格朗日方程到动量守
   suggestions:["为什么要对速度求偏导？","能举一个角动量守恒的例子吗？"],links:["拉格朗日力学"]};
 
 const requests=[],errors=[];
+const atlasReady=Promise.withResolvers();
 const buttons=["这一步怎么得到的？","为什么要做这个变换？","每一项的物理意义是什么？","如果改变假设会怎样？","有没有更简单的推导方法？"];
 let gate=Promise.withResolvers();
 let cancelled=0;
@@ -76,6 +78,7 @@ const api=createServer(async(req,res)=>{
     const body=Buffer.concat(parts).toString();
     const input=JSON.parse(body);
     requests.push(input);
+    if(input.action==="prepare" && input.stage==="atlas")await atlasReady.promise;
     const abort=new AbortController();
     res.on("close",()=>{if(!res.writableEnded)abort.abort();});
     const response=await handleBoardPost(new Request(base.origin+req.url,{method:"POST",headers:{Origin:base.origin,"Content-Type":"application/json",accept:req.headers.accept},body,signal:abort.signal}),services);
@@ -86,7 +89,8 @@ const api=createServer(async(req,res)=>{
 });
 await new Promise(resolve=>api.listen(0,"127.0.0.1",resolve));
 const mock="http://127.0.0.1:"+api.address().port;
-const page=await browser.newPage({baseURL:base.origin,viewport:{width:1366,height:858},reducedMotion:"reduce"});
+const context=await browser.newContext({baseURL:base.origin,viewport:{width:1366,height:858},reducedMotion:"reduce"});
+const page=await context.newPage();
 page.setDefaultTimeout(6500);
 page.on("pageerror",err=>errors.push(err.message));
 page.on("console",message=>{if(message.type()==="error" && !message.text().includes("Failed to load resource"))errors.push(message.text().slice(0,220));});
@@ -95,10 +99,12 @@ await page.addInitScript(origin=>{
   const send=window.fetch;
   window.fetch=(url,options)=>send(url==="/api/whyboard" ? origin+url : url,options);
 },mock);
-await page.route("**/*",route=>{
+let slowReader=false;
+await page.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.origin===mock)return route.continue();
   if(url.origin!==base.origin)return route.abort();
+  if(slowReader && route.request().resourceType()==="script")await new Promise(resolve=>setTimeout(resolve,450));
   if(url.pathname==="/api/tutor/settings")return route.fulfill({json:{configured:true,scope:"local",provider:"openai",model:"test-only"}});
   if(url.pathname.startsWith("/api/")){errors.push(url.pathname);return route.abort();}
   return route.continue();
@@ -141,9 +147,45 @@ try{
   holdNext();
   await button("开始学习").click();
   await preview.waitFor();
+  const previewTitle=await preview.locator("h1").boundingBox();
+  const previewPaper=await preview.locator("article").boundingBox();
+  slowReader=true;
+  await page.evaluate(()=>{
+    window.lostPreview=false;
+    function sample(){
+      if(!document.querySelector(".wb-live-lecture h1, .wg-reader-heading h1"))window.lostPreview=true;
+      window.readingFrame=requestAnimationFrame(sample);
+    }
+    sample();
+  });
   release();
   const formula=page.locator(".wl-lecture [data-number='1']");
   await formula.waitFor();
+  slowReader=false;
+  assert.equal(await page.evaluate(()=>{
+    cancelAnimationFrame(window.readingFrame);
+    return window.lostPreview;
+  }),false,"加载讲义期间应保留预览");
+  const status=page.locator("#wb-page-status .wg-atlas-status");
+  await status.waitFor();
+  const heading=page.locator(".wg-reader-heading h1");
+  const beforeAtlas=await heading.boundingBox();
+  if(!desktop){
+    await page.setViewportSize({width:320,height:650});
+    assert.ok(await status.evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      return box.left>document.querySelector(".wb-header-back").getBoundingClientRect().right &&
+        box.right<innerWidth;
+    }),"图谱进度应与返回按钮分开");
+    await page.setViewportSize({width:1366,height:858});
+  }
+  atlasReady.resolve();
+  await status.waitFor({state:"detached"});
+  assert.deepEqual(await heading.boundingBox(),beforeAtlas,"后台图谱整理完成时讲义标题应保持原位");
+  for(const [selector,initial] of [[".wg-body",previewPaper],[".wg-reader-heading h1",previewTitle]]) {
+    const box=await page.locator(selector).boundingBox();
+    assert.ok(Math.abs(box.x-initial.x)<1 && Math.abs(box.y-initial.y)<1,`${selector}: ${JSON.stringify({initial,box})}`);
+  }
   const menu=page.getByLabel("讲解深度");
   await menu.selectOption("1");
   await page.getByText("这里要找的是一个时间导数为零的量。",{exact:true}).waitFor();
@@ -200,9 +242,12 @@ try{
   await button("在侧栏继续追问").click();
   const side=page.getByLabel("追问内容");
   await side.fill("继续说明约束。");
+  const fieldPosition=()=>side.evaluate(el=>Math.round(el.getBoundingClientRect().bottom));
+  const initialPosition=await fieldPosition();
   holdNext();
   await button("发送追问").click();
   await page.locator(".cx-turn .wb-stream-text .katex").waitFor();
+  assert.equal(await fieldPosition(),initialPosition,"追问流式响应期间输入框应停留在原位");
   await button("停止生成").click();
   await button("发送追问").waitFor();
   assert.equal(await side.inputValue(),"继续说明约束。");
@@ -212,6 +257,7 @@ try{
   release();
   await button("发送追问").click();
   await page.locator(".cx-turn[data-role=assistant]").nth(2).waitFor();
+  assert.equal(await fieldPosition(),initialPosition,"停止、重试和完成回答后输入框应停留在原位");
   await button("收起追问").click();
   await menu.selectOption("3");
   await page.locator(".wi-supplement").getByText(/分部积分/).waitFor();
@@ -223,6 +269,7 @@ try{
   assert.equal(await page.locator(".cx-prose [data-number]").count(),3);
   await page.reload();
   await formula.click();
+  await button("回到原式追问").click();
   await box.locator(".wi-history").waitFor();
   assert.equal(askCount(),count);
   await button("收起公式追问").click();
@@ -258,7 +305,7 @@ try{
   for(let i=0;i<14;i++)await slider.press("ArrowLeft");
   await plots.getByText(/先把它稍向内/).waitFor();
   await shotsAt("plot-flux",375,812);
-  await button("切换明暗主题").click();
+  await chooseTheme(page,"青墨");
   await shotsAt("plot-dark",1152,816);
   assert.equal(await page.locator(".katex-error").count(),0);
   assert.equal(askCount(),count,"plots are entirely local");
@@ -270,6 +317,7 @@ try{
   console.error({errors,cancelled,actions:requests.map(item=>item.action)});
   throw error;
 }finally{
+  atlasReady.resolve();
   release();
   await browser.close();
   api.closeAllConnections();

@@ -4,6 +4,10 @@ import "./atlas.css";
 import "./library.css";
 
 const tools={browse:"浏览",review:"复习",exam:"考试"};
+export function AtlasLoading(){
+  return <div className="ka-stage ka-empty" role="status"><p>正在读取学习记录…</p></div>;
+}
+
 export function AtlasHeader({view,topic,children}:{view:keyof typeof tools;topic?:string;children?:ReactNode}){
   return <header className="ka-header">
     <div><h1 id="ka-title">知识图谱</h1>

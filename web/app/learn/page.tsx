@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 import { Learn } from "@/components/why/learn";
 import "@/components/why/learn.css";
 import "@/components/guide/workspace.css";
@@ -17,5 +18,8 @@ export default async function LearnPage({ searchParams }: { searchParams: Promis
   const note=text(query.note);
   if(note)redirect("/library?note="+encodeURIComponent(note));
   if(query.notes==="1")redirect("/library");
-  return <Learn historyOpen={query.history==="1"} sessionId={text(query.session)} conceptId={text(query.concept)} topicId={text(query.topic)} work={query.work==="1"} focusId={text(query.focus)} prepare={query.prepare==="1"}/>;
+  // Keep the visible preview during navigation until the reader is ready.
+  return <Suspense fallback={<p className="wb-wait" role="status">正在打开学习记录…</p>}>
+    <Learn historyOpen={query.history==="1"} sessionId={text(query.session)} conceptId={text(query.concept)} topicId={text(query.topic)} work={query.work==="1"} focusId={text(query.focus)} prepare={query.prepare==="1"}/>
+  </Suspense>;
 }

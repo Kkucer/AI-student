@@ -1,0 +1,8 @@
+.wb-pair.wb-wrap {max-width: 520px; width:calc(100% - 56px); margin-inline:auto; padding-block: clamp(24px, 7vh, 80px); color: var(--scene-text)}
+.wb-pair h1 {font-size: 26px; font-weight: 600; margin:0}
+.wb-pair p {color:var(--scene-muted);font-size:15px;line-height:1.7; margin: 12px 0 16px}
+.wb-pair strong {font:600 32px/1.4 ui-monospace,monospace; letter-spacing:.1em}
+.wb-pair strong + p + p {color:var(--scene-text)}
+.wb-pair > div {display:flex; gap:16px; align-items:center; flex-wrap:wrap}
+.wb-world:has(.wb-pair) :is(.wb-header nav,.wb-header-back,.wb-atmosphere) {display:none}
+.wb-world:has(.wb-pair) .wb-header {position:static;background:none}

@@ -80,9 +80,16 @@ try {
     const url=new URL(route.request().url());
     if (url.origin!==base.origin) return route.abort();
     if (url.pathname==="/api/tutor/settings") return route.fulfill({json:{configured:true,provider:"custom",model:"isolated-fixture"}});
+    if (url.pathname==="/api/material/recognize") return route.fulfill({json:route.request().method()==="GET" ? {available:true} :
+      {page:1,engine:"vision",text:"由此得到：= �",formulas:[]}});
+    if (url.pathname.startsWith("/api/material/")) {errors.push("unexpected vision request");return route.abort();}
     if (url.pathname!=="/api/whyboard") return route.continue();
     const request=route.request().postDataJSON();
     calls.push(request);
+    if(request.action==="inspectOcr") {
+      assert.deepEqual(request.pages,["由此得到：= �"]);
+      return route.fulfill({json:{kind:"ocrCheck",pages:[1]}});
+    }
     if (request.action==="prepare") return route.fulfill({json:{kind:"prepared",planId:plan.id,stage:"guide",guide:guideFixture("read")}});
     if (request.action==="ask") return route.fulfill({json:{kind:"answer",message:"你可以从质心的定义出发，检查对时间求导后的式子。"}});
     if (request.action!=="recognize") {
@@ -172,8 +179,18 @@ try {
   await page.locator(".wd-review").waitFor();
   await page.locator(".wd-sheet input[type=file]").setInputFiles({name:"附加推导.txt",mimeType:"text/plain",buffer:Buffer.from(fileQuote)});
   await page.locator(".wb-attachment[data-status=ready]").waitFor();
+  await page.locator(".wd-sheet input[type=file]").setInputFiles({name:"手写.png",mimeType:"image/png",
+    buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64")});
+  await page.locator(".wb-attachment-preview").waitFor();
+  const auto=page.waitForRequest(request=>request.url().endsWith("/api/whyboard"));
+  await paper.fill(first+"\n继续推导");
+  await paper.evaluate(el=>{el.focus();el.setSelectionRange(el.value.length,el.value.length);});
+  await paper.press("Enter");
+  assert.deepEqual((await auto).postDataJSON().materials,[{name:"附加推导.txt",text:fileQuote}]);
   await button("检查推导").click();
   await page.locator(".wd-file-quote .katex").first().waitFor();
+  await page.locator(".wd-review").waitFor();
+  assert.match(recognitions().at(-1).materials[1].image,/^data:image\/png/);
   await button("问 AI").click();
   await page.locator("#cx-question").fill("我可以这样继续吗？");
   await paper.fill(first+"\n"+second+"\n从这里开始对时间求导");
@@ -183,12 +200,15 @@ try {
   const question=calls.findLast(call=>call.action==="ask");
   assert.equal(question.draft,await paper.inputValue());
   assert.equal(question.activity.page,"derivation");
-  assert.deepEqual(question.materials,[{name:"附加推导.txt",text:fileQuote}]);
+  assert.deepEqual(question.materials,recognitions().at(-1).materials);
+  assert.equal(question.materials[1].name,"手写.png");
+  assert.equal(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]).includes("data:image/")),false);
   await snapshot("proof-ask");
   await snapshot("proof-ask-tablet",820,986);
   await snapshot("proof-ask-mobile",390,844);
   await page.keyboard.press("Escape");
   await button("移除 附加推导.txt").click();
+  await button("移除 手写.png").click();
   assert.equal(await page.locator(".wd-file-quote").count(),0);
   await page.setViewportSize({width:1440,height:900});
   const beforePreview=await paper.inputValue();

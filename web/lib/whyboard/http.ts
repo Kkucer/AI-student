@@ -1,9 +1,11 @@
 import "server-only";
 import { applicationOrigin } from "../account-server";
-import { bodyFailure, readBoundedJson } from "../bounded-body";
+import { bodyFailure } from "../bounded-body";
+import { readStudyJson, requireVision } from "./study-images-server";
 import { loadStudySession } from "../tutor-credential-server";
 import { requestStructuredModel } from "../tutor-provider-server";
-import { targetIdentity } from "../tutor-provider";
+import { supportsModelImages, targetIdentity } from "../tutor-provider";
+import { isMaterialRecognitionPng } from "../material-upload-server";
 import { askLocal, checkLocal } from "./local";
 import { askLocalConcept, gradeLocal } from "./concepts";
 import { previewCollector } from "./preview-server";
@@ -28,7 +30,7 @@ export async function handleBoardPost(request: Request, dependencies = services)
   const sameOrigin = origin === applicationOrigin(request);
   if ((origin !== null && !sameOrigin) || request.headers.get("sec-fetch-site") === "cross-site") return json({ message: "请在当前学习页内操作。" }, 403);
   let input: unknown;
-  try { input = (await readBoundedJson(request, 1_000_000)).value; }
+  try { input = await readStudyJson(request, 1_000_000, sameOrigin ? undefined : 0); }
   catch (error) { return bodyFailure(error, "请求不是有效的 JSON。", "学习请求过长，请缩短内容。"); }
   try {
     const turn = parseBoardRequest(input);
@@ -42,10 +44,20 @@ export async function handleBoardPost(request: Request, dependencies = services)
       return json(askLocal(turn));
     }
     if (!sameOrigin) return json({ message: "请在当前学习页内使用模型。" }, 403);
+    const crop=turn.action==="reading" && turn.mode==="annotate" && turn.cropPng;
+    if(crop){
+      const bytes=Buffer.from(crop,"base64");
+      if(bytes.toString("base64")!==crop || !isMaterialRecognitionPng(bytes) || bytes.readUInt32BE(8)!==13 ||
+        !bytes.subarray(-12).equals(Buffer.from("0000000049454e44ae426082","hex")) || !bytes.includes("IDAT")){
+        return json({message:"框选图无效，请重新框选。"},400);
+      }
+    }
     const session = await dependencies.loadSession(request, input);
     if (session instanceof Response) return session;
     if (!session) return json({ code:"connection-required", message: "请先在设置中连接模型，再继续学习。" }, 409);
     const { owner, credential } = session;
+    if ("materials" in turn && turn.materials?.some(item=>item.image)) requireVision(credential);
+    if(crop && !supportsModelImages(credential.provider,credential.model))return json({message:"当前模型不支持看图。请在设置中切换视觉模型，或取消附图。"},409);
     const execute=(signal:AbortSignal,preview?:OnPreview)=>{
       let started=false;
       const secrets=[credential.apiKey];

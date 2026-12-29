@@ -8,7 +8,6 @@
   --rv-muted: var(--ka-subtle);
   --rv-accent: var(--ka-accent);
 }
-.ka-library.ex-scope.wb-wrap { max-width: 1660px; padding-block: clamp(15px, 3.2vh, 39px) 25px; }
 .ex-selection { display: flex; align-items: center; gap: 10px; }
 .ka-library .ex-selection h2 { font-weight: 570; line-height: 1.4; font-size: 19px; letter-spacing: -.02em; }
 .ex-count { color: var(--ka-accent); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -32,7 +31,7 @@
 .ex-action-buttons > button, .ex-plan-actions > button { width: 100%; justify-content: center; }
 .ex-scope .ex-action-buttons button { min-height: 41px; padding: 9px; border-radius: 10px; font-size: 14px; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .ex-scope .ex-action-buttons .rv-primary { background: var(--scene-action); }
-.ex-scope .ex-action-buttons .rv-primary:hover:not(:disabled) { background: light-dark(var(--scene-action-hover), #bdf0eb); }
+.ex-scope .ex-action-buttons .rv-primary:hover:not(:disabled) { background: var(--scene-action-hover); }
 .ex-scope .ex-action-buttons .ex-secondary { background: var(--ka-panel); border-color: var(--ka-edge); }
 .ex-scope .ex-action-buttons .ex-secondary:hover:not(:disabled) { background: var(--ka-raised); border-color: var(--ka-accent); }
 .ex-plan-disclosure { margin: 2px 0 0; }
@@ -99,18 +98,22 @@
 .ex-make-variant { margin-top: 12px; }
 .ex-last-attempt { margin-top: 16px; padding-top: 13px; border-top: 1px solid var(--rv-line); }
 .ex-last-attempt h4 { font-size: 14px; color: var(--rv-accent); }
-.ex-chat { display: grid; gap: 13px; min-width: 0; color: var(--rv-text); }
+.ex-chat { display: flex; flex-direction:column; gap: 13px; min-width: 0; height:clamp(340px,65svh,650px); color: var(--rv-text); }
 .ex-chat-head { display: flex; gap: 8px 14px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .ex-chat-question { display: flex; gap: 8px; align-items: center; color: var(--rv-muted); font-size: 14px; }
 .ex-chat-question select { min-height: 44px; color: var(--rv-text); background: var(--rv-panel); border: 1px solid var(--rv-edge); border-radius: 10px; padding-inline: 9px; }
 .ex-chat-question select:focus-visible { outline-color: var(--scene-focus); }
 .ex-chat-context { margin: 0; color: var(--rv-muted); font-size: 14px; }
-.ex-chat-thread {
-  display: grid; gap: 9px; min-width: 0; max-height: min(43dvh, 420px); padding: 2px 4px;
+.ex-chat .ex-chat-suggestions,.ex-chat-thread {
+  display: grid; flex:1; align-content:start; gap: 9px; min-width: 0; min-height:0; padding: 2px 4px;
   overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; scrollbar-width: thin;
   scrollbar-color: var(--rv-edge) transparent;
 }
-.ex-chat-thread:empty { display: none; }
+.ex-chat-suggestions + .ex-chat-thread:empty { display: none; }
+.ex-chat-form {display:flex;flex-direction:column;flex:none;max-height:55%;}
+.ex-chat-form .wb-math-preview {min-height:0;scrollbar-width:thin;}
+.ex-chat-compose {flex:none;}
+.ex-chat-form .rv-error {min-height:0;overflow:auto;margin:0 0 6px;padding:6px 10px;font-size:14px;}
 .ex-secondary, .ex-queue > li, .ex-paper, .ex-history, .ex-answer,
 .ex-submission .markdown-view, .ex-grades li, .ex-repair-item, .ex-chat-question select {
   -webkit-backdrop-filter: var(--scene-panel-blur);

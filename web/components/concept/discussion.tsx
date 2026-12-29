@@ -18,11 +18,11 @@ import "./workspace.css";
 
 type ReadingPlan = Pick<ConceptPlan,"id" | "title" | "sections" | "source" | "suggestions"> & {nodeLesson?:boolean};
 type ResumeFormula = (draft:string)=>boolean;
-type FormulaThread = {passage:Passage; resume:ResumeFormula; previous:Pick<Notebook,"question"|"passage">};
+type FormulaThread = {passage:Passage; text:boolean; resume:ResumeFormula; previous:Pick<Notebook,"question"|"passage">};
 export type InlineDiscussion={
   messages:Notebook["messages"];
   send:(question:string,passage:Passage|null,signal:AbortSignal,onPreview:OnPreview)=>Promise<string>;
-  show:(passage:Passage,draft:string,resume:ResumeFormula)=>void;
+  show:(passage:Passage,draft:string|undefined,resume:ResumeFormula,text:boolean)=>void;
   sidebarBusy:boolean;
 };
 type Subject = Omit<LearningInput,"kind"> & { sessionId: string };
@@ -84,18 +84,18 @@ export function useLessonDiscussion(plan:ReadingPlan,eventBase:Subject,work:Curr
     setChat(false);
     if(restoreFocus)requestAnimationFrame(()=>launcher.current?.focus({preventScroll:true}));
   }
-  function showFormula(passage:Passage,draft:string,resume:ResumeFormula) {
+  function showFormula(passage:Passage,draft:string|undefined,resume:ResumeFormula,text:boolean) {
     if (askController.current) return;
     const current=getNotebook(sessionId);
     const previous=thread?.previous ?? {question:current.question,passage:current.passage};
-    setThread({passage,resume,previous});
-    updateNotebook(sessionId,state=>({...state,question:draft,passage}));
+    setThread({passage,resume,previous,text});
+    updateNotebook(sessionId,state=>({...state,question:draft ?? (thread ? state.question : ""),passage}));
     openChat();
   }
   function returnToFormula() {
     if (!thread || askController.current) return;
     if (!thread.resume(getNotebook(sessionId).question)) {
-      setAskError("讲义内容已变化，请在正文中重新选择公式。草稿仍在侧栏。");
+      setAskError("讲义内容已变化，请重新选择原文。草稿仍在侧栏。");
       return;
     }
     finishThread();
@@ -158,6 +158,7 @@ export function useLessonDiscussion(plan:ReadingPlan,eventBase:Subject,work:Curr
   const panel = chat && <ConceptConversation citation={citation?.label} answerAction={plan.nodeLesson ? undefined : answerAction} plan={plan} notes={{...notes,passage,question:notes[field]??""}} busy={asking} error={askError}
     preview={preview} onStop={()=>askController.current?.abort()} heading="问 AI" focusTicket={focusTicket} contextLabel={labels[page]} draft={draft} focus={focus} fileCount={materials?.length}
     onQuestion={question=>updateNotebook(sessionId,state=>({...state,[field]:question}))}
+    returnLabel={thread?.text ? "回到原文下方" : "回到原式追问"}
     onReturnToFormula={thread && passage && passage.sectionId===thread.passage.sectionId && passage.at===thread.passage.at && passage.quote===thread.passage.quote ? returnToFormula : undefined}
     onClearQuote={()=>{setThread(undefined);updateNotebook(sessionId,state=>({...state,passage:null}));}}
     onClose={()=>closeChat()} onSend={()=>void ask()}/>;

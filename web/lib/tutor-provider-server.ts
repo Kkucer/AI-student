@@ -33,6 +33,7 @@ type TextModelRequest = {
   maxOutputTokens: number;
   timeoutMs: number;
   pngDataUrl?: string;
+  imageDataUrls?: string[];
   imageDetail?: "low" | "high";
   signal?:AbortSignal;
   /** A domain validator is already handling recovery for this request. */
@@ -131,9 +132,11 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   const maxOutputTokens = credential.sharedQuota ? Math.min(request.maxOutputTokens, 8192) : request.maxOutputTokens;
   const format = "schema" in request ? request : null;
   const pngPrefix = "data:image/png;base64,";
+  const images = request.imageDataUrls ?? (pngDataUrl ? [pngDataUrl] : []);
   if (!isModelProvider(provider)) throw new TypeError("Unknown model provider");
   if (!isModelId(model) || typeof apiKey !== "string" || !/^[!-~]{8,1024}$/.test(apiKey) ||
-    (pngDataUrl !== undefined && !pngDataUrl.startsWith(pngPrefix))) throw new ModelProviderError(provider, "request");
+    (pngDataUrl !== undefined && (!pngDataUrl.startsWith(pngPrefix) || request.imageDataUrls)) ||
+    images.some(url=>!/^data:image\/(png|jpeg);base64,/.test(url))) throw new ModelProviderError(provider, "request");
   const {custom,protocol,baseUrl,headers}=gatewayOptions(credential);
   const endpoint = baseUrl + apiPaths[protocol];
   const payload = JSON.stringify(input);
@@ -145,21 +148,21 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   const system = custom && format ? instructions + "\n只返回符合下方 JSON Schema 的完整 JSON 对象，不要复述 Schema、添加代码围栏或额外说明。用双引号，转义字符串内的换行、引号和公式反斜杠。\n" + JSON.stringify(format.schema) : instructions;
   const body = protocol === "chat" ? {
     model, max_tokens:maxOutputTokens, stream:false,
-    messages:[{role:"system",content:system},{role:"user",content:pngDataUrl ? [
-      {type:"text",text:payload},{type:"image_url",image_url:{url:pngDataUrl,detail:imageDetail}},
+    messages:[{role:"system",content:system},{role:"user",content:images.length ? [
+      {type:"text",text:payload},...images.map(url=>({type:"image_url",image_url:{url,detail:imageDetail}})),
     ] : payload}],
   } : isAnthropic ? {
     model, system, max_tokens: maxOutputTokens,
-    messages: [{ role: "user", content: pngDataUrl ? [
+    messages: [{ role: "user", content: images.length ? [
       { type: "text", text: payload },
-      { type: "image", source: { type: "base64", media_type: "image/png", data: pngDataUrl.slice(pngPrefix.length) } },
+      ...images.map(url=>({ type: "image", source: { type: "base64", media_type: url.slice(5,url.indexOf(";")), data: url.slice(url.indexOf(",")+1) } })),
     ] : payload }],
     ...(!custom && format && {output_config:{format:{type:"json_schema",schema:format.schema}}}),
   } : {
     model, instructions:system, max_output_tokens: maxOutputTokens,
     ...(isOpenAI || custom ? { store: false } : { reasoning: { effort: "none" } }),
-    input: pngDataUrl || custom ? [{ role: "user", content: [
-      { type: "input_text", text: payload }, ...(pngDataUrl ? [{ type: "input_image", image_url: pngDataUrl, detail: imageDetail }] : []),
+    input: images.length || custom ? [{ role: "user", content: [
+      { type: "input_text", text: payload }, ...images.map(url=>({ type: "input_image", image_url: url, detail: imageDetail })),
     ] }] : payload,
     ...(!custom && format && {text:{format:{type:"json_schema",name:format.name,schema:format.schema,...(isOpenAI && {strict:true})}}}),
   };
@@ -200,7 +203,13 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     request.signal?.throwIfAborted();
     throw new ModelProviderError(provider, signal.aborted ? "timeout" : "unavailable");
   }
-  if (!response.ok) throw new ModelProviderError(provider, failureCode(response.status), response.status);
+  if (!response.ok) {
+    const error=new ModelProviderError(provider, failureCode(response.status), response.status);
+    if (request.imageDataUrls?.length && [400,413,415,422].includes(response.status)) {
+      error.message=response.status===413 ? "服务商限制了图片大小，请缩小图片或分次提交。" : "服务商未接受带图请求，请确认模型和接口支持图片，或移除图片后重试。";
+    }
+    throw error;
+  }
   if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) throw new ModelProviderError(provider,"request");
 
   try {

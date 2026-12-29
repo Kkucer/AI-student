@@ -7,7 +7,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ArrowUp, BookOpenText, History, LoaderCircle, NotebookText, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { TeachMini } from "@/components/teach/mini";
 import { attachmentAccept } from "@/lib/whyboard/attachments";
+import { resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
 import type { ConceptPlan, Plan, StartReply } from "@/lib/whyboard/types";
 import { learningEntry, readGuide } from "@/lib/whyboard/guide";
 import { hasIndependentPass, lessonBase, progressLabel, restoreProgress } from "@/lib/whyboard/progress";
@@ -16,6 +19,7 @@ import { studyQuestion, studySelection } from "@/lib/knowledge-atlas/study-optio
 import type { StudyDetail, StudyFocus } from "@/lib/knowledge-atlas/study-focus";
 import { readAtlasPlacement } from "@/lib/knowledge-atlas/placement";
 import { getAtlasTopic, type AtlasTopic } from "@/lib/knowledge-atlas/topics";
+import { useCompanion } from "@/lib/companion";
 import { atlasContext, memoryContext, recordLearning, useLearningMemory } from "@/lib/learning-agent/memory";
 import { isGreetingOnly } from "@/lib/whyboard/input";
 import { lessonOptions, pageNames, readFlow, readFlowSession, selectedFlow, startFlow } from "@/lib/whyboard/flow";
@@ -29,21 +33,21 @@ import { readStudyResponse, streamType, type Preview } from "@/lib/whyboard/stre
 import { StopGeneration, StreamingLecture, rememberPreview } from "./streaming";
 import { LessonAccess, useLessonRequest } from "./lesson-request";
 import { readDraft, saveDraft } from "./drafts";
+import { dismissLesson, readyLessonUrl } from "./reader-notice";
 import { StudyAttachmentList, useStudyAttachments } from "./study-attachments";
 import { createSession, dateText, isTemporarySession, saveGuideProgress, savePreparedPlan, useHydrated, useSessions } from "./library";
 
-const TeachMini=dynamic(()=>import("@/components/teach/mini").then(mod=>mod.TeachMini));
-const Desk = dynamic(() => import("@/components/derivation/workspace").then(mod => mod.DerivationWorkspace), {loading: () => <p className="wb-wait" role="status">正在打开演算纸…</p>});
-const ConceptDesk = dynamic(() => import("@/components/concept/workspace").then(mod => mod.ConceptWorkspace), {loading: () => <p className="wb-wait" role="status">正在打开概念笔记…</p>});
-const GuideDesk = dynamic(() => import("@/components/guide/workspace").then(mod => mod.GuideWorkspace), {loading: () => <p className="wb-wait" role="status">正在打开学习记录…</p>});
+const Desk = dynamic(() => import("@/components/derivation/workspace").then(mod => mod.DerivationWorkspace));
+const ConceptDesk = dynamic(() => import("@/components/concept/workspace").then(mod => mod.ConceptWorkspace));
+const GuideDesk = dynamic(() => import("@/components/guide/workspace").then(mod => mod.GuideWorkspace));
 const LessonReading = dynamic(() => import("@/components/guide/reading").then(mod=>mod.LessonReading));
-const Lecture = dynamic(() => import("@/components/guide/lecture").then(mod=>mod.Lecture), {loading: () => <p className="wb-wait" role="status">正在打开讲义…</p>});
-const FlowDesk = dynamic(() => import("@/components/flow/workspace").then(mod => mod.FlowWorkspace), {loading: () => <p className="wb-wait" role="status">正在打开学习流程…</p>});
+const Lecture = dynamic(() => import("@/components/guide/lecture").then(mod=>mod.Lecture));
+const FlowDesk = dynamic(() => import("@/components/flow/workspace").then(mod => mod.FlowWorkspace));
 
 type StudyRows={sessions:ReturnType<typeof useSessions>;concepts:ReturnType<typeof useConceptSessions>};
 
-function QuestionComposer({ topic, materialReference, focus, sessions, concepts, historyOpen }: StudyRows & {
-  topic?: AtlasTopic; materialReference?: string; focus?: StudyFocus | StudyDetail;
+function QuestionComposer({ topic, readingTitle, materialReference, focus, sessions, concepts, historyOpen }: StudyRows & {
+  topic?: AtlasTopic; readingTitle?:string; materialReference?: string; focus?: StudyFocus | StudyDetail;
   historyOpen?:boolean;
 }) {
   const router = useRouter();
@@ -56,7 +60,7 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
   const flow=selectedFlow(modes);
   const [showHistory,setShowHistory] = useState(!!historyOpen);
   const [edited,setEdited] = useState<string | null>(null);
-  const initialQuestion = topic && focus ? studyQuestion(topic, focus) : topic?.title;
+  const initialQuestion = topic && focus ? studyQuestion(topic, focus) : topic?.title ?? readingTitle;
   const question = edited ?? initialQuestion ?? (hydrated ? readDraft() : "");
   const [busy,setBusy] = useState(false);
   const [preview,setPreview]=useState<Preview>();
@@ -73,6 +77,16 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
   const providerName = connection?.provider==="custom" ? connection.providerName : connection?.provider ? modelProviders[connection.provider].label : "模型";
 
   useEffect(() => () => request.current?.abort(),[]);
+  // Only returning to an idle composer can open a lecture automatically.
+  useEffect(()=>{
+    if(!hydrated || teaching || busy || question || showHistory || dragging || attachments.items.length || attachments.importing)return;
+    const resume=()=>{
+      const url=readyLessonUrl();
+      if(url && !location.search && !request.current && input.current?.value==="" && !document.querySelector("dialog[open]"))router.push(url);
+    };
+    window.addEventListener("whyboard-activated",resume);
+    return ()=>window.removeEventListener("whyboard-activated",resume);
+  },[hydrated,teaching,busy,question,showHistory,dragging,attachments.items.length,attachments.importing,router]);
   useEffect(()=>{
     if(!busy) return;
     const timer=window.setTimeout(()=>setWaitingLong(true),25_000);
@@ -87,14 +101,17 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (request.current || attachments.importing) return;
-    const materials = attachments.materials;
-    if (!question.trim() && !materials.length) {
-      setError("先写下问题或导入文件。"); input.current?.focus(); return;
+    const selectedFiles = attachments.materials;
+    if (attachments.items.some(item=>item.status==="failed")) {
+      setError("有文件未能导入。请先移除失败的文件，再重新添加或提交。"); return;
+    }
+    if (!question.trim() && !selectedFiles.length) {
+      setError("先写下问题或导入文件。"); input.current?.focus({preventScroll:true}); return;
     }
     const prompt = question.trim() || "请根据已导入的材料，带我学习其中一个核心内容。";
-    if (!materials.length && isGreetingOnly(prompt)) {
+    if (!selectedFiles.length && isGreetingOnly(prompt)) {
       setError("写下一个知识点或具体问题，或导入学习资料，我再为你准备讲解。");
-      input.current?.focus();
+      input.current?.focus({preventScroll:true});
       return;
     }
     if (!connection?.configured) {setError("请在设置中连接模型，问题已为你保留。");return;}
@@ -107,6 +124,7 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
     const showPreview=lecture || (flow?.pages[0]?.kind==="concept" && options.mode==="concept");
     const timer = window.setTimeout(()=>controller.abort("timeout"),205_000);
     try {
+      const materials=await resolveStudyMaterials(selectedFiles,controller.signal);
       const selected = topic && (prompt === initialQuestion || prompt.includes(topic.title)) ? topic : undefined;
       const memory = memoryContext(selected?.id, prompt);
       const atlasTopics = atlasContext();
@@ -158,7 +176,7 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
   if(preview?.body)return <StreamingLecture draft={preview} stop={busy?stop:undefined}/>;
   return <section className="wb-question" data-teach={teaching} aria-labelledby="wb-question-title"><div className="wb-question-inner">
     <h1 id="wb-question-title">{teaching ? "这次，换你来讲" : "今天想学什么？"}</h1>
-    <ModePicker modes={modes} disabled={busy || !hydrated} teaching={teaching} onTeach={active=>{if(!active)setScriptId(undefined);setTeaching(active);}}/>
+    <ModePicker modes={modes} disabled={busy || !hydrated} teaching={teaching} onTeach={active=>{if(!active)setScriptId(undefined);setTeaching(active);}}>
     {teaching ? <TeachMini initialId={scriptId} initialTopic={question} configured={!!connection?.configured} provider={providerName??"模型"} topic={topic}/> : <>
     <form ref={form} className="wb-composer" onSubmit={submit} aria-busy={busy || attachments.importing}
       data-dragging={dragging || undefined}
@@ -186,10 +204,11 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
       <label className="wb-visually-hidden" htmlFor="wb-question-input">学习问题</label>
       <textarea ref={input} id="wb-question-input" value={question} maxLength={1600} readOnly={busy}
         placeholder="写下想弄懂的问题，或拖入学习资料…" onChange={e=>change(e.target.value)}
+        onPaste={event=>{
+          const images=Array.from(event.clipboardData.files).filter(file=>file.type.startsWith("image/"));
+          if(images.length && !event.clipboardData.getData("text/plain")) {event.preventDefault();importFiles(images);}
+        }}
         onKeyDown={e=>{if(e.key==="Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode!==229){e.preventDefault();form.current?.requestSubmit();}}}/>
-      <MathPreview value={question}/>
-      <StudyAttachmentList items={attachments.items} error={attachments.error} disabled={busy}
-        onRemove={id=>{attachments.remove(id);setError("");}}/>
       <div className="wb-composer-tools">
         <input ref={fileInput} type="file" aria-label="选择文件" accept={attachmentAccept} multiple hidden
           onChange={event=>{
@@ -210,8 +229,14 @@ function QuestionComposer({ topic, materialReference, focus, sessions, concepts,
         <button className="wb-send" type="submit" disabled={busy || attachments.importing || (!connection && !connectionError)} aria-label="开始学习" title="开始学习（Enter 发送，Shift + Enter 换行）">{busy ? <LoaderCircle size={19} className="wb-spin" aria-hidden="true"/> : <ArrowUp size={20} aria-hidden="true"/>}</button>
       </div>
     </form>
+    <MathPreview value={question}/>
+    <StudyAttachmentList items={attachments.items} error={attachments.error} disabled={busy}
+      onRemove={id=>{attachments.remove(id);setError("");}}/>
+    </>}
+    </ModePicker>
+    {!teaching && <>
     {busy ? <p className="wb-composer-note" role="status">{waitingLong ? "模型还在生成，问题已保留，请再等一会儿。" : "正在准备讲解…"} <StopGeneration stop={stop}/></p> :
-      !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及资料中的相关文字" : ""}会{connection.sharedSite ? `经 ${connection.sharedSite} 转发` : "发送"}至 {providerName}。</p>
+      !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及相关资料" : ""}会{connection.sharedSite ? `经 ${connection.sharedSite} 转发` : "发送"}至 {providerName}。</p>
       : !error && connectionError ? <p className="wb-composer-note">{connectionError} <button className="wb-inline-action" type="button" onClick={reload}>重试</button></p> : null}
     {error && <div className="wb-question-feedback error" role="alert"><p>{error}</p>
       {!connection?.configured && <Link href="/settings">模型设置</Link>}
@@ -319,10 +344,14 @@ function AtlasPreparation({sessionId,plan}:{sessionId:string;plan:Plan|ConceptPl
     return cleanup;
   },[attempt,currentAtlas,pending,plan,sessionId,request]);
   if(!pending || status==="ready") return null;
-  return <p className="wg-atlas-status" role="status" aria-live="polite">
-    {status==="loading" ? <><LoaderCircle size={15} className="wb-spin" aria-hidden="true"/>正在后台整理知识图谱关系，不影响继续学习。</> :
-      <>{message || "讲义已就绪，图谱关系还没整理好。"}<button type="button" className="wb-inline-action" onClick={()=>{writeAtlasJobValue(atlasErrorKey(sessionId),null);setMessage("");setStatus("loading");setAttempt(value=>value+1);}}>重试图谱整理</button></>}
+  // This job can finish while the student is reading or typing. Use the spare
+  // space on the back row so completion doesn't move the entire lesson.
+  const slot=typeof document!=="undefined" && document.getElementById("wb-page-status");
+  const notice=<p className="wg-atlas-status" role="status" aria-live="polite" title={message || undefined}>
+    {status==="loading" ? <><LoaderCircle size={14} className="wb-spin" aria-hidden="true"/>正在整理图谱</> :
+      <><span className="wb-visually-hidden">{message || "图谱关系还没整理好。"}</span><button type="button" className="wb-inline-action" onClick={()=>{writeAtlasJobValue(atlasErrorKey(sessionId),null);setMessage("");setStatus("loading");setAttempt(value=>value+1);}}>重试图谱整理</button></>}
   </p>;
+  return slot ? createPortal(notice,slot) : notice;
 }
 
 function PreparingLesson({sessionId,plan,readyHref}:{sessionId:string;plan:Plan|ConceptPlan;readyHref:string}) {
@@ -395,6 +424,8 @@ function PreparingLesson({sessionId,plan,readyHref}:{sessionId:string;plan:Plan|
 
 type LearnProps = {historyOpen?:boolean;sessionId?:string;conceptId?:string;topicId?:string;work?:boolean;focusId?:string;prepare?:boolean};
 export function Learn({historyOpen,sessionId,conceptId,topicId,work,focusId,prepare}: LearnProps) {
+  useEffect(()=>{const id=sessionId || conceptId;if(id)dismissLesson(id);},[sessionId,conceptId]);
+  const {notes}=useCompanion();
   const sessions=useSessions();
   const concepts=useConceptSessions();
   const memory=useLearningMemory();
@@ -424,6 +455,8 @@ export function Learn({historyOpen,sessionId,conceptId,topicId,work,focusId,prep
     </LessonAccess>;
   }
   const topic=topicId ? getAtlasTopic(topicId,memory) : undefined;
+  // Opening a standalone note pre-fills only its title. Its clips stay local.
+  const readingTitle=topicId && !topic ? notes.find(note=>note.id===topicId)?.title : undefined;
   const record = topic && memory.find(entry => entry.topicId === topic.id);
   const excerpts = [...new Set(record?.events.toReversed().flatMap(event => event.kind === "imported" && event.evidence
     ? [`来源：${event.materialName ?? "已导入资料"}\n${event.evidence}`,
@@ -432,5 +465,5 @@ export function Learn({historyOpen,sessionId,conceptId,topicId,work,focusId,prep
   const selected = focus && "body" in focus ? [focus.body, focus.quote ?? ""] : [];
   const materialReference = [...selected, ...excerpts.slice(0, 4)].filter(Boolean).join("\n\n").slice(0, 6000);
   return <QuestionComposer key={[topicId,focusId,historyOpen].join("|")} historyOpen={historyOpen} topic={topic} materialReference={materialReference} focus={focus}
-    sessions={sessions} concepts={concepts}/>;
+    readingTitle={readingTitle} sessions={sessions} concepts={concepts}/>;
 }

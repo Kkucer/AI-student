@@ -9,7 +9,7 @@ if [ -e "$destination" ] || [ -L "$destination" ]; then
   exit 1
 fi
 if [ -f ../web/.env.local ]; then
-  "$app/Contents/MacOS/node" workbench/desktop.cjs --import-settings ../web/.env.local
+  "$app/Contents/Helpers/Whyboard Service.app/Contents/MacOS/node" workbench/desktop.cjs --import-settings ../web/.env.local
 fi
 ditto "$app" "$destination"
 codesign --verify --strict --deep "$destination"

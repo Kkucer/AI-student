@@ -3,10 +3,13 @@
 .wg-stage.wl-lecture .wg-reading { padding-block-start:0; }
 .wl-lecture .wl-toolbar {
   position:sticky; top:var(--nav-h); z-index:8; margin-bottom:10px; padding:4px 10px;
-  width:min(100%,908px); background:light-dark(#fffcf0,#102731);
-  box-shadow:inset 0 -1px light-dark(#ede9dc,#29434e);
+  width:min(100%,908px); background:var(--scene-toolbar);
+  box-shadow:inset 0 -1px var(--line);
 }
-.wl-lecture [data-chat=true] .wl-toolbar { width:100%; }
+/* The toolbar's backdrop covers the widened reader, while controls stay put. */
+.wl-lecture [data-chat=true] .wl-toolbar {
+  width:100%;padding-inline:max(10px,calc((100% - 908px) / 2 + 10px));
+}
 .wl-tools { display:flex; align-items:center; gap:clamp(12px,2vw,26px); }
 .wl-tools .wg-link[aria-expanded=true] {color:var(--blue);}
 .wl-toolbar .cx-launch { min-height:38px; }
@@ -53,7 +56,7 @@
   .wl-lecture [data-paper=true] .wg-reading-layout {grid-template-columns:minmax(0,1.44fr) minmax(344px,1fr);}
 }
 @media(max-width:720px){
-  .wl-lecture .wl-toolbar {padding:3px 4px;margin-bottom:5px;}
+  .wl-lecture .wg-reading .wl-toolbar {padding:3px 4px;margin-bottom:5px;}
   .wl-lecture .wl-toolbar .wg-link { gap:4px; font-size:13px; }
   .wl-toolbar .cx-launch {padding:6px 10px; font-size:13px;}
   .wl-lecture .wl-tools {gap:12px;}
@@ -63,7 +66,7 @@
   .wl-lecture .wl-paper {
     position:fixed; inset:auto 0 0; z-index:32; max-height:66dvh; padding:12px 18px max(14px,env(safe-area-inset-bottom));
     border-radius:22px 22px 0 0; border:1px solid var(--line);
-    background:light-dark(#fffdf6,#1b343e); box-shadow:0 -14px 38px #10151520;
+    background:var(--scene-surface); box-shadow:0 -14px 38px #10151520;
   }
   .wl-paper-heading {position:sticky;top:-12px;z-index:1;background:inherit;}
   .wl-lecture .wg-body {--reader-pad:clamp(15px,4vw,23px);border-radius:18px;}

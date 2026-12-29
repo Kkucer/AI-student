@@ -15,8 +15,8 @@
 .rv-page :where(a, button, summary, textarea):focus-visible { outline: 2px solid var(--scene-focus); outline-offset: 3px; }
 .rv-title { margin-bottom: clamp(24px,4vw,48px); }
 .rv-title h1 { margin: 0; font-weight: 620; font-size: clamp(36px,4vw,60px); letter-spacing: -.035em; line-height: 1.15; }
-.rv-title p, .rv-loading { color: var(--rv-muted); margin: 12px 0 0; }
-.rv-columns { display: grid; grid-template-columns: minmax(190px,.33fr) minmax(0,1fr); align-items: start; gap: clamp(24px,4vw,70px); }
+.rv-title p { color: var(--rv-muted); margin: 12px 0 0; }
+.rv-columns { display:grid;grid-template-columns:var(--ka-directory-width) minmax(0,1fr);align-items:start; }
 .rv-main, .rv-exercise, .rv-queue { min-width: 0; }
 .rv-queue h2 { margin: 0 0 14px; font-size: 19px; font-weight: 600; }
 .rv-queue ul, .rv-history ol { margin: 0; padding: 0; list-style: none; }
@@ -28,9 +28,9 @@
 .rv-state { display: inline-flex; gap: 6px; align-items: center; flex: none; font-size: 12px; color: var(--rv-muted); }
 .rv-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: light-dark(#606b70, #fff); }
 .rv-state[data-status=weak]::before { background: light-dark(#b34d3d, #f1b5ae); }
-.rv-state[data-status=due]::before { background: light-dark(#986100, #b9bfc2); }
-.rv-state[data-status=learned]::before { background: light-dark(#226c91, #b9dec3); }
-.rv-state[data-status=mastered]::before { background: light-dark(var(--green), #ebcf86); }
+.rv-state[data-status=due]::before { background: var(--status-due); }
+.rv-state[data-status=learned]::before { background: light-dark(#226c91, #8ccfee); }
+.rv-state[data-status=mastered]::before { background: var(--green); }
 .rv-rules { margin: 16px 8px 0; color: var(--rv-muted); font-size: 13px; }
 .rv-rules > summary, .rv-context > summary, .rv-history > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; min-height: 36px; }
 .rv-rules summary::-webkit-details-marker, .rv-context summary::-webkit-details-marker, .rv-history summary::-webkit-details-marker { display: none; }
@@ -76,8 +76,8 @@
 .rv-question textarea[readonly] { color: var(--rv-muted); background: var(--rv-glass); }
 .rv-answer-tools, .rv-result-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 11px; }
 .rv-result-actions { justify-content: flex-start; }
-.rv-feedback, .rv-error { margin-top: 17px; padding: 16px 19px; border: 1px solid light-dark(#e2c68b, #b39475); border-radius: 15px; background: var(--scene-warning); color: light-dark(var(--scene-gold), #f8e2cd); }
-.rv-feedback[data-passed=true] { border-color: light-dark(#a5d2bb, #75a593); background: var(--scene-success); color: light-dark(var(--green), #d9f4e4); }
+.rv-feedback, .rv-error { margin-top: 17px; padding: 16px 19px; border: 1px solid var(--scene-edge); border-radius: 15px; background: var(--scene-warning); color: var(--ink); }
+.rv-feedback[data-passed=true] { border-color: var(--success-edge); background: var(--scene-success); color: var(--green); }
 .rv-feedback h3, .rv-related a { display: flex; align-items: center; gap: 8px; }
 .rv-reference { margin: 14px 0 0; }
 .rv-reference strong { font-size: 13px; }
@@ -94,20 +94,23 @@
 .rv-empty { padding: clamp(23px,3.5vw,48px); max-width: 54rem; background: var(--rv-panel); -webkit-backdrop-filter: var(--scene-panel-blur); backdrop-filter: var(--scene-panel-blur); border: 1px solid var(--rv-line); border-radius: 20px; }
 .rv-empty h2 { margin: 0; font-size: clamp(21px,2.6vw,32px); font-weight: 570; }
 .rv-empty p { color: var(--rv-muted); margin: 10px 0 20px; }
-.rv-atlas.ka-library.wb-wrap {max-width:1320px;}
-.rv-atlas .rv-columns {gap:clamp(18px,3vw,44px);}
-.rv-atlas .rv-main {padding:0 clamp(18px,3vw,40px) 24px;border:1px solid var(--ka-line);border-radius:19px;background:var(--ka-surface);}
-.rv-map {display:flex;flex-direction:column;height:clamp(310px,39vh,410px);border-bottom:1px solid var(--ka-line);}
-.rv-map:has(.ka-focus-map[data-compact=true]) {height:auto;}
-.rv-map .ka-focus-map[data-compact=true] {flex:none;max-height:350px;padding:16px 0 10px;gap:12px;}
-.rv-map .ka-focus-map[data-compact=false][data-alone=true] {min-height:314px;}
-.rv-map:has(.ka-focus-map[data-alone=true]) {height:auto;}
+.rv-summary {font-size:14px;color:var(--ka-subtle);}
+.rv-atlas .rv-queue {padding:17px 10px;align-self:stretch;border-right:1px solid var(--ka-line);}
+.rv-atlas .rv-queue-title {padding-inline:6px;}
+.rv-atlas .rv-queue h2 {font-size:17px;}
+.rv-atlas .rv-queue-mode {display:flex;}
+.rv-atlas .rv-queue-mode button {flex:1;padding-inline:4px;}
+.rv-atlas .rv-main {padding:0 clamp(18px,3vw,40px) 24px;}
+.rv-atlas .rv-main > :not(.rv-map) {max-width:960px;}
+/* Reserve the diagram before its ResizeObserver resolves, including isolated nodes. */
+.rv-map {display:flex;flex-direction:column;height:clamp(366px,39svh,410px);border-bottom:1px solid var(--ka-line);}
+.rv-map .ka-focus-map[data-compact=true] {padding:16px 0 10px;gap:12px;}
 .rv-map .ka-map-footer {padding-inline:0;border:0;background:transparent;}
 .rv-map a {color:var(--ka-accent);font-size:13px;text-decoration:none;}
 .rv-map a:hover {text-decoration:underline;}
 .rv-atlas .rv-activities {margin-top:20px;background:var(--ka-panel);border-color:var(--ka-line);}
 .rv-atlas .rv-start {margin-top:18px;}
-.rv-atlas .rv-queue li button {background:var(--ka-surface);border-color:transparent;}
+.rv-atlas .rv-queue li button {background:transparent;border-color:transparent;padding-inline:8px;border-radius:10px;}
 .rv-atlas .rv-queue li button:hover {background:var(--ka-raised);}
 .rv-atlas .rv-queue li button[aria-pressed=true] {background:light-dark(var(--scene-selected),var(--ka-raised));border-color:var(--ka-accent);}
 .rv-concepts {overflow-wrap:anywhere;}
@@ -127,8 +130,10 @@
   backdrop-filter: var(--scene-panel-blur);
 }
 
-@media (max-width:720px) {
-  .rv-columns { grid-template-columns: minmax(0,1fr); gap: 19px; }
+@media (max-width:780px) {
+  .rv-atlas .rv-columns {grid-template-columns:minmax(0,1fr);}
+  .rv-atlas .rv-queue {padding:12px 10px 5px;border-right:0;border-bottom:1px solid var(--ka-line);}
+  .rv-atlas .rv-queue-mode {max-width:240px;}
   .rv-queue ul { display: flex; overflow-x: auto; max-width: 100%; gap: 5px; }
   .rv-queue li button { white-space: nowrap; gap: 10px; min-height: 44px; }
   .rv-rules { margin-top: 5px; }

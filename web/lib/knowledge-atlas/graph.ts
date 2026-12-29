@@ -127,7 +127,7 @@ export type SubjectBand = { subject: string; top: number; bottom: number };
 export type PlacedNode = AtlasNode & { x: number; y: number; rank: number; column: number };
 export interface PlacedAtlas {
   nodes: PlacedNode[];
-  edges: (AtlasEdge & { path: string; crossSubject: boolean })[];
+  edges: (AtlasEdge & { path: string; crossSubject: boolean; primary: boolean })[];
   bands: SubjectBand[];
   width: number;
   height: number;
@@ -152,11 +152,15 @@ export function placeAtlas(atlas: Atlas, { packIsolated = false } = {}): PlacedA
     }
   }
   const tree = new Map(nodes.map(node => [node.id, [] as string[]]));
+  const primaryParent = new Map<string, string>();
   const rootOf = new Map<string, string>();
   for (const id of ordered) {
     const node = byId.get(id)!;
     const primary = node.parentIds.find(parent => byId.get(parent)!.subject === node.subject && rank.get(parent)! + 1 === rank.get(id));
-    if (primary) tree.get(primary)!.push(id);
+    if (primary) {
+      tree.get(primary)!.push(id);
+      primaryParent.set(id, primary);
+    }
     rootOf.set(id, primary ? rootOf.get(primary)! : id);
   }
   // Interactive overviews reveal lateral links on selection. They must not
@@ -244,7 +248,8 @@ export function placeAtlas(atlas: Atlas, { packIsolated = false } = {}): PlacedA
     const to = positions.get(edge.to)!;
     const crossSubject = from.subject !== to.subject;
     const band = crossSubject ? undefined : bounds.get(from.subject);
-    return {...edge,crossSubject,path:edgePath(from,to,columns,band ? band.top + bandInset - 12 : 14,band ? band.bottom - 10 : height - 14)};
+    const primary = edge.kind === "prerequisite" && primaryParent.get(edge.to) === edge.from;
+    return {...edge,crossSubject,primary,path:edgePath(from,to,columns,band ? band.top + bandInset - 12 : 14,band ? band.bottom - 10 : height - 14)};
   })};
 }
 

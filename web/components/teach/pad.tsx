@@ -1,6 +1,7 @@
 "use client";
 
-import { useDeferredValue, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useDeferredValue, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { InlineMath } from "@/components/inline-math";
 import { MarkdownView } from "@/components/markdown";
 import { revealSelection } from "@/components/writing/reveal-selection";
 import { blockAt, markdownBlocks } from "@/lib/markdown-blocks";
@@ -8,6 +9,8 @@ import { liveMathSource, mathRanges } from "@/lib/markdown-math";
 import { proofLimit } from "@/lib/whyboard/free-proof";
 
 type Props={
+  topic?:string;
+  children:ReactNode;
   value:string;
   field:RefObject<HTMLTextAreaElement|null>;
   edit:(value:string,composing:boolean)=>void;
@@ -35,7 +38,7 @@ function activeMath(text:string,caret:number){
   return {source:source.slice(range.start,range.end),start,end:Math.min(block.end,start+range.tex.length)};
 }
 
-export function TalkPad({value,field,edit,listen}:Props){
+export function TalkPad({topic,children,value,field,edit,listen}:Props){
   const composing=useRef(false);
   const [caret,setCaret]=useState(value.length);
   const preview=activeMath(useDeferredValue(value),useDeferredValue(caret));
@@ -47,6 +50,8 @@ export function TalkPad({value,field,edit,listen}:Props){
     input.scrollTo({top:input.scrollHeight,behavior:"instant"});
   },[field]);
   return <>
+    <div className="wt-sheet">
+    {topic && <div className="wt-topic"><InlineMath text={topic}/></div>}
     <textarea ref={field} className="wt-pad" aria-label="我的讲稿" rows={7} value={value} maxLength={proofLimit}
       placeholder="直接讲给 AI 听。可以写下你的思路、公式，随时换行或回头补充。"
       onChange={event=>{
@@ -63,6 +68,8 @@ export function TalkPad({value,field,edit,listen}:Props){
           listen();
         }
       }}/>
+    {children}
+    </div>
     {preview && <div className="wt-formula">
       <MarkdownView source={preview.source}/>
       <button type="button" aria-label="编辑这条公式" title="回到公式源码" onMouseDown={event=>event.preventDefault()}

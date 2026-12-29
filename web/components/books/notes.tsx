@@ -7,6 +7,7 @@ import { InlineMath } from "@/components/inline-math";
 import { NoteBody } from "./reader";
 import { noteHref } from "./store";
 import { useNotes } from "./use-notes";
+import { NoteQuestions } from "../reading-review";
 
 export function Notes({id}:{id?:string}){
   const {rows,byId}=useNotes();
@@ -21,9 +22,12 @@ export function Notes({id}:{id?:string}){
     {source ? <article className="bk-document bk-single">
       <h1><InlineMath text={source.title}/></h1>
       <NoteBody source={source} includeWork/>
+      <NoteQuestions note={source}/>
       <div className="bk-row bk-control">
         {source.href && <Link className="bk-link" href={source.href}>继续学习<ArrowRight size={15}/></Link>}
         {!source.href && source.topicId && <Link className="bk-link" href={`/learn?topic=${encodeURIComponent(source.topicId)}`}>学习这个知识点<ArrowRight size={15}/></Link>}
+        {!source.href && !source.topicId && source.sections.some(section=>section.id.startsWith("clip:")) &&
+          <Link className="bk-link" href={`/learn?topic=${encodeURIComponent(source.id.slice(5))}`}>学习这个知识点<ArrowRight size={15}/></Link>}
         {source.topicId && !source.topicId.startsWith("pending-") && <Link className="bk-link" href={`/map?view=review&topic=${encodeURIComponent(source.topicId)}`}>复习这个知识点<ArrowRight size={15}/></Link>}
       </div>
     </article> : <section className="bk-editor bk-index" aria-label="主题笔记">

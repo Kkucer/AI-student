@@ -4,7 +4,7 @@
 .wb-retention meter { grid-column: 1 / -1; width: 100%; height: 10px; accent-color: var(--blue); }
 .wb-retention meter::-webkit-meter-bar { border: 0; border-radius: 99px; background: var(--scene-panel); }
 .wb-retention meter::-webkit-meter-optimum-value { border-radius: 99px; background: var(--scene-action); }
-.wb-retention meter::-webkit-meter-suboptimum-value { border-radius: 99px; background: #ebcf86; }
+.wb-retention meter::-webkit-meter-suboptimum-value { border-radius: 99px; background: var(--status-due); }
 .wb-topic-activity { margin-top: 8px; }
 .wb-topic-activity summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; cursor: pointer; }
 .wb-topic-activity summary::-webkit-details-marker { display: none; }

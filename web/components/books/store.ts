@@ -13,7 +13,7 @@ import { lessonSections, withAdditions } from "@/lib/whyboard/lecture";
 import type { ChapterOutline, ConceptSection } from "@/lib/whyboard/types";
 import { isRecord, readable } from "@/lib/whyboard/validation";
 
-export type Source={id:string;title:string;subject:string;sections:ConceptSection[];work:ConceptSection[];href?:string;topicId?:string};
+export type Source={id:string;title:string;subject:string;sections:(ConceptSection & {sourceUrl?:string})[];work:ConceptSection[];href?:string;topicId?:string};
 export const noteId=(topic:string)=>"note:"+topic;
 export const noteHref=(id:string)=>"/library?note="+encodeURIComponent(id);
 type Ordering={title:string; items:string[]; outline?:ChapterOutline};

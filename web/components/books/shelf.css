@@ -16,12 +16,12 @@
 .bk-shelf :is(h1,h2,h3,h4,p,ol) {margin:0;}
 .bk-editor,.bk-document {
   padding:clamp(20px,4vw,50px);border:1px solid var(--line);border-radius:24px;
-  background:light-dark(#fffefa,#142b35);box-shadow:0 18px 56px light-dark(#694e150b,#00161e32);
+  background:var(--scene-surface);box-shadow:0 18px 56px light-dark(#1925350b,#00161e32);
 }
 .bk-heading,.bk-heading nav,.bk-heading a {display:flex;align-items:center;}
 .bk-heading {flex-wrap:wrap;gap:14px 22px;margin-bottom:clamp(20px,3vh,32px);}
 .bk-heading h1 {font-size:clamp(30px,2.7vw,43px);line-height:1.2;letter-spacing:-.035em;font-weight:590;}
-.bk-heading nav {gap:4px;padding:3px;border:1px solid var(--line);border-radius:13px;background:light-dark(var(--scene-surface),#142b35);}
+.bk-heading nav {gap:4px;padding:3px;border:1px solid var(--line);border-radius:13px;background:var(--scene-surface);}
 .bk-heading a {gap:7px;justify-content:center;color:var(--muted);text-decoration:none;font-size:14px;min-height:36px;padding:4px 14px;border-radius:9px;}
 .bk-heading a:hover {background:var(--scene-hover);color:var(--ink);}
 .bk-heading a[aria-current] {color:var(--scene-action-ink);background:var(--scene-action);font-weight:590;}

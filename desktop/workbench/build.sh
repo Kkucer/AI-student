@@ -25,7 +25,13 @@ if [ -f build.sh ] && [ -f ../web/app/companion/page.tsx ]; then
 fi
 cp -R build/workbench-server "$res/server"
 cp workbench/desktop.cjs "$res/server/"
-cp "$node" "$bin/node"
+# Give the server its own background-only bundle. In the main MacOS folder
+# Launch Services can register node as a second foreground workbench.
+service="$out/Helpers/Whyboard Service.app"
+mkdir -p "$service/Contents/MacOS"
+cp workbench/Service.plist "$service/Contents/Info.plist"
+cp "$node" "$service/Contents/MacOS/node"
+codesign --force --sign - "$service"
 version=$("$node" -v)
 license="build/node-$version-LICENSE"
 if [ ! -s "$license" ]; then
@@ -48,6 +54,6 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$icons" -o "$res/Whyboard.icns"
 codesign --force --sign - "$bin/VisionOCR"
-codesign --force --sign - "$app"
+bash sign.sh "$app"
 codesign --verify --strict --deep "$app"
 echo "已生成 $PWD/$app"

@@ -11,7 +11,12 @@ import type { InlineDiscussion } from "./discussion";
 import type { Passage } from "./store";
 
 const quoteLimit = 6000;
-type QuotePopover = { passage: Passage; left: number; top: number };
+type QuotePopover = { passage: Passage; node:HTMLElement; left: number; top: number };
+const positionKey="whyboard:inquiry-position:v1";
+function prefersSidebar(){try{return localStorage.getItem(positionKey)==="side";}catch{return false;}}
+function rememberPosition(position:"side"|"below"){
+  try{localStorage.setItem(positionKey,position);}catch{ /* Still switch in the current view. */ }
+}
 
 // Recover source offsets from the rendered text leaves. KaTeX's visual and MathML trees
 // share one source annotation, which is represented once, even for a partial formula selection.
@@ -63,14 +68,15 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
   const origin=useRef<{sectionId:string;start:number;end:number}|null>(null);
   const [inline,setInline]=useState<InlineTarget>();
   const closeInline=useCallback(()=>setInline(undefined),[]);
-  function moveToSidebar(draft:string) {
-    if(!inline || !inquiry || inquiry.sidebarBusy)return;
-    inquiry.show(inline.passage,draft,question=>{
-      // A revision can replace the rendered formula while the chat is open.
-      if(!area.current?.contains(inline.node))return false;
-      setInline({...inline,draft:question});
+  function moveToSidebar(target:InlineTarget,draft?:string) {
+    if(!inquiry || inquiry.sidebarBusy)return;
+    if(draft!==undefined)rememberPosition("side");
+    inquiry.show(target.passage,draft,question=>{
+      if(!area.current?.contains(target.node))return false;
+      rememberPosition("below");
+      setInline({...target,draft:question});
       return true;
-    });
+    },!!target.text);
     closeInline();
   }
   const [warning,setWarning]=useState("");
@@ -127,15 +133,18 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       const range = selection.getRangeAt(0);
       if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) { setSelection(null); return; }
       const bodies=[...root.querySelectorAll<HTMLElement>("[data-concept-body]")].filter(el=>range.intersectsNode(el));
-      const section=plan.sections.find(s=>s.id===bodies[0]?.dataset.conceptBody);
-      if(!section){setSelection(null);return;}
+      const node=bodies.flatMap(el=>[...el.querySelectorAll<HTMLElement>(".markdown-view > *")])
+        .findLast(block=>!block.closest("[data-inquiry]") && range.intersectsNode(block));
+      if(!node){setSelection(null);return;}
       const pieces=bodies.map(el=>quotedSource(el,plan.sections.find(s=>s.id===el.dataset.conceptBody)!.body,range));
+      const first=pieces.findIndex(piece=>piece.quote);
+      const sectionId=bodies[first]?.dataset.conceptBody;
       const quote=pieces.map(piece=>piece.quote).filter(Boolean).join("\n\n");
       const bounding = range.getBoundingClientRect();
-      if (!quote || (!bounding.height && !bounding.width) || bounding.bottom < 0 || bounding.top > innerHeight) { setSelection(null); return; }
+      if (!sectionId || !quote || (!bounding.height && !bounding.width) || bounding.bottom < 0 || bounding.top > innerHeight) { setSelection(null); return; }
       const left = Math.max(9, Math.min(innerWidth - 119, bounding.left + bounding.width / 2 - 50));
       const top = bounding.top > 124 ? bounding.top - 48 : Math.min(innerHeight - 52, bounding.bottom + 6);
-      setSelection({passage:{sectionId:section.id,quote,at:pieces[0].at},left,top});
+      setSelection({passage:{sectionId,quote,at:pieces[first].at},node,left,top});
     }
     function queue() { cancelAnimationFrame(pending); pending = requestAnimationFrame(position); }
     function onScroll() {
@@ -158,12 +167,19 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       document.removeEventListener("keydown",dismiss);
     };
   },[plan]);
-  const attach = (passage: Passage) => {
+  const attach = (passage: Passage,node?:HTMLElement,text=true) => {
     if(passage.quote.length>quoteLimit){setWarning("选段超过 6000 字，请缩短后再试。");setSelection(null);return;}
     setWarning("");
-    closeInline();
     window.getSelection()?.removeAllRanges();
     setSelection(null);
+    const section=plan.sections.find(item=>item.id===passage.sectionId);
+    if(inquiry && section && node && area.current?.contains(node)){
+      const target={node,passage,body:section.body,text};
+      if(prefersSidebar() && !inquiry.sidebarBusy)moveToSidebar(target);
+      else setInline(active=>!text && active?.node===node && active.passage.quote===passage.quote ? undefined : target);
+      return;
+    }
+    closeInline();
     onAsk(passage);
   };
   function citeFormula(target:EventTarget,extend:boolean){
@@ -179,20 +195,17 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
     if(!previous || left<0){
       origin.current=current;
       const passage={sectionId,quote:section.body.slice(current.start,current.end),at:current.start};
-      if(inquiry && !extend && passage.quote.length<=quoteLimit){
-        setWarning("");setSelection(null);
-        setInline(active=>active?.node===node ? undefined : {node,passage,body:section.body});
-      }else attach(passage);
+      attach(passage,node,false);
     }else if(left===right){
       const start=Math.min(previous.start,current.start);
       const end=Math.max(previous.end,current.end);
-      attach({sectionId,quote:section.body.slice(start,end),at:start});
+      attach({sectionId,quote:section.body.slice(start,end),at:start},node,false);
     }else{
       const first=left<right ? previous : current;
       const last=left<right ? current : previous;
       const sections=plan.sections.slice(Math.min(left,right),Math.max(left,right)+1);
       const quote=sections.map((item,i)=>item.body.slice(i===0?first.start:0,i===sections.length-1?last.end:undefined)).join("\n\n");
-      attach({sectionId:first.sectionId,quote,at:first.start});
+      attach({sectionId:first.sectionId,quote,at:first.start},node,false);
     }
     return true;
   }
@@ -200,7 +213,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
     if((e.key==="Enter" || e.key===" ") && citeFormula(e.target,e.shiftKey)){e.preventDefault();return;}
     const root = e.currentTarget;
     if (e.target !== root) return;
-    if (e.key === "Enter" && selection) { e.preventDefault();attach(selection.passage);return; }
+    if (e.key === "Enter" && selection) { e.preventDefault();attach(selection.passage,selection.node);return; }
     if (!e.shiftKey || !["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)) return;
     const sel = window.getSelection();
     if (!sel || typeof sel.modify !== "function") return;
@@ -217,7 +230,11 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
   return <article className="cx-reading" ref={area} aria-label={label}>
     {plan.sections.map((section,i) => <section className="cx-passage" key={section.id} aria-labelledby={`cx-section-${i}`}>
       <div className="cx-section-heading"><h2 id={`cx-section-${i}`}><InlineMath text={section.title}/></h2>
-        <button type="button" className="cx-quiet cx-cite" onClick={() => attach({sectionId:section.id,quote:section.body.trim()})} aria-label={`引用本段：${section.title}`}><Quote size={15} aria-hidden="true"/>引用本段</button>
+        <button type="button" className="cx-quiet cx-cite" onClick={event=>{
+          const node=event.currentTarget.closest(".cx-passage")?.querySelector<HTMLElement>(".cx-prose > .markdown-view")?.lastElementChild;
+          const block=node?.hasAttribute("data-inquiry") ? node.previousElementSibling : node;
+          attach({sectionId:section.id,quote:section.body.trim(),at:section.body.indexOf(section.body.trim())},block instanceof HTMLElement ? block : undefined);
+        }} aria-label={`引用本段：${section.title}`}><Quote size={15} aria-hidden="true"/>引用本段</button>
       </div>
       <div className="cx-prose" data-concept-body={section.id} tabIndex={0} aria-label={`${section.title}正文`} onKeyDown={keyboardSelect}
         onMouseDown={e=>{if(e.shiftKey && (e.target as Element).closest("[data-equation-start]"))e.preventDefault();}}
@@ -226,9 +243,9 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       </div>
     </section>)}
     {inquiry && inline && plan.sections.some(section=>section.id===inline.passage.sectionId && section.body===inline.body) &&
-      <FormulaInquiry key={inline.passage.sectionId+"@"+inline.passage.at} target={inline} inquiry={inquiry} close={closeInline} moveToSidebar={moveToSidebar}/>}
+      <FormulaInquiry key={JSON.stringify(inline.passage)} target={inline} inquiry={inquiry} close={closeInline} moveToSidebar={draft=>moveToSidebar(inline,draft)}/>}
     {warning && <p role="alert">{warning}</p>}
-    {selection && <button type="button" className="cx-selection-action" aria-label="引用选中内容问 AI" style={{left:selection.left,top:selection.top}} onPointerDown={e=>e.preventDefault()} onMouseDown={e=>e.preventDefault()} onClick={()=>attach(selection.passage)}><MessageCircleMore size={15} aria-hidden="true"/>问 AI</button>}
+    {selection && <button type="button" className="cx-selection-action" aria-label="引用选中内容问 AI" style={{left:selection.left,top:selection.top}} onPointerDown={e=>e.preventDefault()} onMouseDown={e=>e.preventDefault()} onClick={()=>attach(selection.passage,selection.node)}><MessageCircleMore size={15} aria-hidden="true"/>问 AI</button>}
     {footer ?? <div className="cx-reading-end"><button type="button" className="cx-quiet" disabled={read} onClick={onRead}><BookOpenCheck size={17} aria-hidden="true"/>{read ? "已记为读过" : "标记已读"}</button>
       {onRecall && <button className="cx-action" type="button" onClick={onRecall}>自己复述 <ArrowRight size={16} aria-hidden="true"/></button>}</div>}
   </article>;

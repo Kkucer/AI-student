@@ -1,0 +1,54 @@
+:root[data-palette="newyear"] {
+  --scene-background:radial-gradient(ellipse 55% 60% at 49% 47%,#fffaf6 5%,transparent 100%),
+    linear-gradient(172deg,#edb8b4,#f5d5cd 42%,#f3e6e4 69%,#dce4ef);
+  & .formula-shade, & .formula-waves, & .formula-layers { display:none; }
+  & .wb-brand { color:var(--ink); }
+  & .wb-brand svg { color:var(--scene-accent); }
+  & .wb-question h1 { font-family:"Songti SC","STSong","Noto Serif CJK SC",serif; letter-spacing:.035em; color:#86343a; }
+  & .wb-question :is(.wb-composer,.wt-sheet) { box-shadow:0 12px 36px -18px #80333333; }
+  & .wb-question .wb-composer:focus-within { border-color:var(--scene-accent); }
+}
+.wb-swatch[data-palette="newyear"] {
+  background:url('/newyear-snow.svg') 44% 42% / 38px no-repeat,linear-gradient(155deg,#e8a6a0,#f7d7cf 62%,#fff8f6);
+}
+.wb-swatch[data-palette="newyear"] i { visibility:hidden; }
+.wb-newyear { position:absolute; inset:var(--nav-h) 0 0; overflow:hidden; pointer-events:none; user-select:none; }
+.ny-dragon {
+  position:absolute; right:-1%; top:2%; width:min(25vw,42svh); aspect-ratio:1;
+  background:url('/newyear-dragon.svg') center/contain no-repeat; opacity:.22;
+}
+.ny-hills { position:absolute; inset:auto 0 0; height:min(28svh,22vw); background:url('/newyear-hills.svg') center bottom/100% 100% no-repeat; }
+.ny-snow { position:absolute; inset:0; mask-image:radial-gradient(ellipse max(384px,35vw) 42% at 50% 48%,transparent 68%,#000 105%); }
+.ny-snow i { position:absolute; width:4px; height:4px; border-radius:50%; background:white; opacity:.76; --wind:24px; }
+.ny-snow i:nth-child(3n) { width:6px; height:6px; opacity:.95; --wind:-32px; }
+.ny-snow i:nth-child(4n) { width:13px; height:13px; background:radial-gradient(closest-side,white,transparent); }
+.ny-snow i:nth-child(7n+1) { width:20px; height:20px; opacity:.92; background:url('/newyear-snow.svg') center/contain no-repeat; --wind:44px; }
+.ny-snow i:nth-child(21n+1) { width:28px; height:28px; }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion="paused"]) .ny-snow { --ny-start:-28px; }
+  .ny-snow i { animation:ny-snowfall linear infinite; }
+  .wb-atmosphere[data-still] .ny-snow i { animation-play-state:paused; }
+}
+@keyframes ny-snowfall {
+  from { transform:translateX(-12px); }
+  25% { transform:translate(var(--wind),25svh) rotate(39deg); }
+  50% { transform:translate(0,50svh) rotate(66deg); }
+  75% { transform:translate(var(--wind),75svh) rotate(94deg); }
+  to { transform:translate(12px,100svh) rotate(125deg); }
+}
+@media (max-width:1040px) {
+  .ny-dragon { right:-3%; width:24vw; opacity:.19; }
+  .ny-hills { height:min(22svh,26vw); }
+}
+@media (max-width:720px) {
+  .ny-snow i:nth-child(even) { display:none; }
+  .ny-snow { mask-image:linear-gradient(#000,transparent 21% 73%,#000 89%); }
+  .ny-hills { height:min(20svh,36vw); background-size:160% 100%; background-position:93% 100%; }
+  .ny-dragon { width:min(39vw,19svh); top:0; }
+}
+@media (max-height:620px), (max-width:460px) and (max-height:755px) {
+  .ny-snow { mask-image:linear-gradient(#000,transparent 9% 84%,#000 98%); }
+  .ny-hills { height:14svh; }
+  .ny-dragon { opacity:.14; }
+}
+@media (forced-colors:active),print { .wb-newyear { display:none; } }

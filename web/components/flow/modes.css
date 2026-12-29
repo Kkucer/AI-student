@@ -2,22 +2,22 @@
 .wf-options, .wf-saved, .wf-palette, .wf-editor-head, .wf-editor-foot, .wf-link-preview {
   display: flex; align-items: center; gap: 8px;
 }
-.wf-options { justify-content: space-between; gap: 2px; border-radius: 15px; background: light-dark(#ffffff96, #0c1b2259); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.wf-options { justify-content: space-between; gap: 2px; border-radius: 15px; background: color-mix(in srgb,var(--paper) 76%,transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .wf-options button, .wf-saved button, .wf-palette button, .wf-icon, .wf-delete, .wf-select-page {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 42px; padding: 6px 10px; border: 1px solid transparent; border-radius: 13px;
   background: none; color: var(--muted); font: 500 14px/1.45 var(--face); touch-action: manipulation;
 }
-.wf-options button { color: light-dark(var(--ink), #d9e6e7); }
+.wf-options button { color: var(--ink); }
 .wf-modes svg { flex: none; }
+.wf-options .wf-custom { color: var(--scene-accent); }
+:is(.wf-options,.wf-saved,.wf-palette) button:not(:disabled,[aria-pressed=true]):hover, .wf-icon:not(:disabled):hover, .wf-select-page:hover, .wf-delete:hover { background: var(--scene-hover); color: var(--ink); }
 .wf-options button[aria-pressed=true], .wf-pages li[data-selected=true] {
-  background: light-dark(var(--scene-selected), #a6dcea24); color: light-dark(var(--ink), #bceefa); border-color: light-dark(transparent, #a6dcea73);
+  background: var(--scene-selected); color: var(--ink); border-color: var(--scene-edge);
 }
-.wf-options .wf-custom { color: var(--scene-gold); }
-.wf-options .wf-custom[aria-pressed=true] { background: light-dark(var(--scene-selected), #efd9ae1c); color: light-dark(var(--ink), #ffebc5); border-color: light-dark(transparent, #efd9ae6b); }
-:is(.wf-options,.wf-saved,.wf-palette) button:not(:disabled):hover, .wf-icon:not(:disabled):hover, .wf-select-page:hover, .wf-delete:hover { background: var(--scene-hover); color: var(--ink); }
-:root[data-theme="light"] .wf-options button[aria-pressed=true] {
-  background: #ffe574;
+.wf-options button[aria-pressed=true] {
+  background: var(--mode-selected);
+  border-color: light-dark(transparent,var(--scene-edge));
   font-weight: 610;
 }
 .wf-saved { gap: 6px; flex-wrap: wrap; margin-top: 9px; }
@@ -33,7 +33,7 @@ body:has(.wf-editor[open]) { overflow: hidden; }
   --wf-line: light-dark(var(--line), #8aa8b34f);
   color-scheme: inherit; color: var(--ink); width: min(850px,calc(100% - 32px)); max-width: none;
   max-height: calc(100dvh - 44px); overflow: hidden; margin: auto; padding: 0;
-  border: 1px solid light-dark(var(--scene-edge), #78949c); border-radius: 25px; background: light-dark(var(--scene-surface), #172e38);
+  border: 1px solid var(--scene-edge); border-radius: 25px; background: var(--scene-surface);
   box-shadow: 0 22px 100px light-dark(#26271d40, #020b1099); text-align: left;
 }
 .wf-editor[open] { display: flex; flex-direction: column; }
@@ -70,9 +70,9 @@ body:has(.wf-editor[open]) { overflow: hidden; }
 .wf-pages { list-style: none; padding: 0; }
 .wf-pages li { display: flex; position: relative; align-items: center; border: 1px solid transparent; border-radius: 14px; }
 .wf-pages li + li { margin-top: 5px; }
-.wf-pages li:not(:last-child)::after { content: ""; position: absolute; left: 22px; top: calc(50% + 13px); height: calc(100% - 19px); border-left: 1px solid light-dark(var(--scene-edge), #efd9ae73); pointer-events: none; }
+.wf-pages li:not(:last-child)::after { content: ""; position: absolute; left: 22px; top: calc(50% + 13px); height: calc(100% - 19px); border-left: 1px solid var(--scene-edge); pointer-events: none; }
 .wf-select-page { flex: 1; justify-content: flex-start; gap: 9px; color: var(--ink); text-align: left; min-height: 48px; }
-.wf-select-page span { flex: none; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; color: var(--scene-gold); font-size: 13px; border: 1px solid light-dark(var(--scene-edge), #efd9ae80); }
+.wf-select-page span { flex: none; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; color: var(--scene-gold); font-size: 13px; border: 1px solid var(--scene-edge); }
 .wf-select-page small { font-size: 12px; color: var(--scene-gold); }
 .wf-select-page .wf-here { color: var(--blue); }
 .wf-order-note { margin-inline-start: 10px; font-weight: 400; color: var(--muted); }
@@ -170,22 +170,24 @@ body:has(.wf-editor[open]) { overflow: hidden; }
 
 .wf-options.wf-compact {
   position:relative; z-index:5; display:flex; width:fit-content; max-width:100%; gap:2px;
-  margin-inline:auto; padding:3px; background:light-dark(#fffdf5c2,#10242db8); border-radius:16px;
+  margin-inline:auto; padding:3px; border-radius:16px;
 }
-.wf-options.wf-compact > button { padding-inline:14px; font-weight:520; }
+.wf-options.wf-compact > button { padding-inline:14px; font-weight:520; white-space:nowrap; }
+.wf-options.wf-compact .wf-more { min-width:calc(4em + 51px); }
 .wf-options.wf-compact .wf-more:not([aria-pressed="true"]) { color:var(--muted); }
 .wf-other {
-  position:absolute; background:light-dark(#fffef9,#1c343e);
+  position:absolute; background:light-dark(var(--paper),var(--scene-surface));
   border:1px solid var(--line); border-radius:18px; padding:7px;
   top:calc(100% + 6px); left:50%; transform:translateX(-50%);
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:2px; width:min(318px,92vw); box-shadow:0 14px 42px light-dark(#6b52121a,#04101655);
+  gap:2px; width:min(318px,92vw); box-shadow:0 14px 42px light-dark(#1018201a,#04101655);
   max-height:55dvh; overflow:auto;
 }
 .wf-other button { justify-content:flex-start; padding-inline:14px; }
 .wf-options .wf-other .wf-custom { grid-column:1/-1; justify-self:stretch; border-top:1px solid var(--line); border-radius:9px; }
 @media(max-width:470px){
   .wf-options.wf-compact > button { padding-inline:8px; font-size:13px; gap:4px; }
+  .wf-options.wf-compact .wf-more { min-width:calc(4em + 37px); }
 }
 @media(max-width:355px){
   .wf-options.wf-compact > button { padding-inline:6px; }

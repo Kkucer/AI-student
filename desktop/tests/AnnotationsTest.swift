@@ -1,0 +1,521 @@
+import AppKit
+import PDFKit
+import WebKit
+
+func testAnnotations(page:PDFPage,image:NSImage)throws {
+    check(Handwriting.pen(20).fontName==(NSFont(name:"HanziPenSC-W3",size:20)?.fontName ?? "STKaitiSC-Regular"),"use fourth handwriting sample, HanziPen SC W3")
+    check(Annotation.requestsInk("画出下划线") && !Annotation.requestsInk("不要标注，只解释") && !Annotation.requestsInk("解释这个式子") && !Annotation.requestsInk("解释高亮部分"),"only explicit mark requests draw on the original")
+    check(Annotation.requestsWriting("别弹窗，直接在屏幕上写") && !Annotation.requestsInk("在原文旁边写下解释") && Annotation.prefersPanel("不要在屏幕上写") && Annotation.prefersPanel("只在对话框解释"),"handwriting, marking and a request to stay in the panel are distinct")
+    check(Annotation.requestsWriting("在屏幕上加注释") && !Annotation.requestsWriting("不要加注释"),"recognize explicit screen notes and negation")
+    let bar=ReadingBar(monitorMovement:false),display=NSScreen.main!
+    let pageBounds=page.bounds(for:.mediaBox)
+    let area=CGRect(x:60,y:36,width:960,height:960*pageBounds.height/pageBounds.width)
+    let lines=try Source.lines(image.cgImage(forProposedRect:nil,context:nil,hints:nil)!,in:area)
+    guard let index=lines.firstIndex(where:{$0.text.contains("配方")}) else {fatalError("missing target")}
+    let scope=ReadingScope(source:Source(title:"PDF",url:page.document!.documentURL),location:"第 1 页",lines:lines)
+    let mock:Object=["kind":"annotation","lines":[index+1],"style":"circle","message":"配方后写成 a(x − h)² + k，\n就能读出顶点 (h, k) 了。"]
+    check(Annotation(mock,scope:scope)?.ink != .red && Annotation(mock.merging(["ink":"mint"]){_,new in new},scope:scope)?.ink == .mint,"non-red automatic ink and explicit color choice")
+    check(Annotation(mock.merging(["lines":[0]]){_,new in new},scope:scope)==nil,"reject invalid model positions")
+    check(Annotation(mock.merging(["lines":[1,1]]){_,new in new},scope:scope)==nil,"reject duplicate marks")
+    var picked:CGRect?
+    bar.choose(on:display){picked=$0}
+    check(!bar.layer.ignoresMouseEvents && !bar.bar.isVisible,"region selection alone intercepts pointer events")
+    check(bar.layer.frame==display.frame && bar.canvas.bounds.size==display.frame.size && bar.layer.level == .screenSaver,"selection covers the entire display including the Dock strip")
+    for (type,p) in [(NSEvent.EventType.leftMouseDown,CGPoint(x:220,y:180)),(.leftMouseDragged,CGPoint(x:80,y:0)),(.leftMouseUp,CGPoint(x:80,y:0))] {
+        let event=NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:0,windowNumber:bar.layer.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+        switch type {case .leftMouseDown:bar.canvas.mouseDown(with:event);case .leftMouseDragged:bar.canvas.mouseDragged(with:event);default:bar.canvas.mouseUp(with:event)}
+    }
+    check(picked==CGRect(x:80+display.frame.minX,y:display.frame.minY,width:140,height:180) && bar.layer.ignoresMouseEvents && bar.layer.level == .floating,"bottom-edge reverse drag maps to native screen points and restores click-through")
+    var request:Object?,stored:Object?,reply:Reply?,pair=false,sends=0
+    bar.send={sends+=1;request=$0["request"] as? Object;reply=$1};bar.save={stored=$0;$1(true)};bar.connect={pair=true}
+    let out=URL(fileURLWithPath:"build/test",isDirectory:true)
+    try FileManager.default.createDirectory(at:out,withIntermediateDirectories:true)
+    let root=bar.bar.contentView!
+    func moveOrb(_ window:NSWindow,dx:CGFloat,dy:CGFloat){
+        let start=window===bar.bubble ? CGPoint(x:19,y:19) : CGPoint(x:25,y:window.frame.height-25)
+        let screenPoint=window.convertPoint(toScreen:start)
+        for (type,part) in [(NSEvent.EventType.leftMouseDown,CGFloat(0)),(.leftMouseDragged,0.5),(.leftMouseDragged,1),(.leftMouseUp,1)] {
+            let p=window.convertPoint(fromScreen:CGPoint(x:screenPoint.x+dx*part,y:screenPoint.y+dy*part))
+            let event=NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+            window.sendEvent(event)
+        }
+    }
+    func snapshot(_ name:String)throws {
+        let root=bar.bubble.isVisible ? bar.bubble.contentView! : root
+        root.layoutSubtreeIfNeeded();root.displayIfNeeded()
+        let bitmap=root.bitmapImageRepForCachingDisplay(in:root.bounds)!
+        root.cacheDisplay(in:root.bounds,to:bitmap)
+        let w=bitmap.pixelsWide,h=bitmap.pixelsHigh
+        let corners=[(1,1),(w-2,1),(1,h-2),(w-2,h-2)]
+        check(corners.allSatisfy{bitmap.colorAt(x:$0.0,y:$0.1)!.alphaComponent==0},"transparent four corners: \(name)")
+        if bar.bubble.isVisible {
+            check(bitmap.colorAt(x:w/2,y:h/8)!.alphaComponent<0.02 && bitmap.colorAt(x:w/2,y:h*3/8)!.alphaComponent>0.95,"floating W without a visible disc: \(name)")
+        } else {
+            check(bitmap.colorAt(x:w/2,y:h/2)!.alphaComponent==1,"opaque center: \(name)")
+        }
+        if name.hasPrefix("newyear-") {
+            let diameter=bar.bubble.isVisible ? w : h
+            let ink=bitmap.colorAt(x:diameter/2,y:diameter*2/5)!.usingColorSpace(.sRGB)!
+            check(ink.redComponent>ink.blueComponent+0.2 && ink.greenComponent<0.4,"deep red W on the New Year theme: \(name)")
+        }
+        try bitmap.representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent("annotation-\(name).png"))
+    }
+    bar.embedded=true;bar.show(on:display);try snapshot("idle")
+    bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
+    try snapshot("newyear-bar")
+    let ime=bar.field.currentEditor() as! NSTextView
+    let insertion=NSRange(location:NSNotFound,length:0)
+    func markPinyin(_ text:String,in editor:NSTextView){
+        editor.setMarkedText(text,selectedRange:NSRange(location:text.utf16.count,length:0),replacementRange:insertion)
+    }
+    markPinyin("w",in:ime)
+    try snapshot("pinyin-first")
+    markPinyin("wei shen me",in:ime)
+    try snapshot("pinyin")
+    check(ime.hasMarkedText() && ime.string=="wei shen me" && bar.field.placeholderAttributedString?.string=="直接问当前屏幕","AppKit owns marked pinyin and the empty-field hint")
+    bar.ask();bar.sendLesson();bar.escape()
+    check(!pair && sends==0 && bar.bar.isVisible && ime.hasMarkedText(),"candidate composition cannot send, pair or fold the bar")
+    ime.insertText("为什么",replacementRange:ime.markedRange())
+    check(bar.field.stringValue=="为什么" && !ime.hasMarkedText() && sends==0,"committing Chinese candidates does not submit")
+    try snapshot("pinyin-committed")
+    ime.insertText("",replacementRange:NSRange(location:0,length:ime.string.utf16.count))
+    markPinyin("pin",in:ime);ime.insertText("",replacementRange:ime.markedRange())
+    try snapshot("pinyin-cancel")
+    check(!ime.hasMarkedText() && bar.field.stringValue.isEmpty,"canceling composition returns to an empty editor")
+    let buttons=bar.field.superview!.subviews.compactMap{$0 as? NSButton}
+    let selectButton=buttons.first{$0.toolTip?.contains("框选原文")==true}!
+    let lessonButton=buttons.first{$0.attributedTitle.string.contains("发送到 Whyboard")}!
+    check(selectButton.title.isEmpty && !selectButton.isHidden && !lessonButton.isHidden && bar.field.frame.maxX<lessonButton.frame.minX,"keep selection icon-only and show a separate Whyboard action before a question")
+    let idleFrame=bar.bar.frame
+    let longQuestion="这里为什么要先把分子和分母同时除以最高次项？能不能用一个例子说明？"
+    func replaceDraft(_ text:String,in editor:NSTextView){editor.insertText(text,replacementRange:NSRange(location:0,length:editor.string.utf16.count))}
+    func returnKey(shift:Bool){
+        let event=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:shift ? [.shift] : [],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:bar.bar.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!
+        bar.bar.sendEvent(event)
+    }
+    replaceDraft(longQuestion,in:ime);try snapshot("wrap")
+    check(bar.bar.frame.maxY==idleFrame.maxY && bar.bar.frame.height>90 && lessonButton.convert(lessonButton.bounds,to:root).maxY==root.bounds.maxY-9,"long questions wrap down while the buttons stay in the first row")
+    replaceDraft("第一问",in:ime);returnKey(shift:true);try snapshot("newline")
+    check(ime.string=="第一问\n" && bar.bar.frame.height>50 && !pair && sends==0,"Shift-Return creates an empty line without submitting")
+    replaceDraft("分母为什么不能直接",in:ime);markPinyin("qu xiao",in:ime)
+    try snapshot("pinyin-wrap")
+    check(ime.hasMarkedText() && bar.bar.frame.height>50 && sends==0,"in-progress pinyin can wrap without losing composition")
+    ime.insertText("约掉",replacementRange:ime.markedRange())
+    replaceDraft(String(repeating:"很长的一段话。",count:25)+"最后一句。",in:ime)
+    try snapshot("wrap-limit")
+    check(bar.bar.frame.height<=165 && ime.visibleRect.minY>0,"large drafts scroll to the last line within a bounded editor")
+    replaceDraft("",in:ime)
+    check(bar.bar.frame==idleFrame && ime.string.isEmpty,"deleting a long question restores the compact bar")
+    var selecting=false;bar.selectRegion={selecting=true};selectButton.performClick(nil)
+    check(selecting,"the selection icon starts the picker")
+    bar.toggleBubble();try snapshot("newyear-floating");bar.toggleBubble()
+    bar.apply(WorkspaceAppearance("appearance:light:0")!)
+    bar.field.stringValue="保留这段草稿"
+    bar.requireCaptureAccess(for:"Whyboard")
+    try snapshot("permission")
+    check(bar.permissionIssue && request==nil,"permission guidance does not submit a question")
+    bar.captureAccessReady()
+    check(!bar.permissionIssue && bar.field.stringValue=="保留这段草稿" && request==nil,"permission change keeps draft and waits for a new user action")
+    bar.requireCaptureAccess(for:"Whyboard");bar.escape()
+    check(!bar.permissionIssue && bar.bar.isVisible,"dismiss permission hint without hiding the reader")
+    bar.field.stringValue="";bar.clear()
+    let home=bar.bar.frame
+    let top=ReadingScope(source:scope.source,location:"",lines:[.init(text:"示例",rect:home.insetBy(dx:80,dy:15))])
+    bar.select(top,on:display)
+    bar.requireCaptureAccess(for:"Whyboard")
+    check(bar.current?.id==top.id && !bar.permissionIssue,"denied reselection preserves the previous excerpt")
+    check(!bar.bar.frame.intersects(top.area),"move toolbar out of selected text")
+    bar.clear();check(bar.bar.frame==home,"return toolbar to original position on clear")
+    bar.field.stringValue="圈出示例，说明为什么用它。";bar.select(scope,on:display)
+    try snapshot("selection")
+    bar.bar.appearance=NSAppearance(named:.darkAqua);try snapshot("dark");bar.bar.appearance=nil
+    bar.toggleReview();try snapshot("proofread")
+    bar.corrections[0].stringValue="f′(x) = 2x²"
+    bar.ask()
+    check(bar.current?.lines.first?.text=="f′(x) = 2x²" && bar.current?.lines.first?.rect==lines[0].rect && request==nil,"formula correction preserves coordinates without sending")
+    bar.toggleReview();bar.corrections[0].stringValue="old";bar.escape()
+    check(bar.current?.lines.first?.text=="f′(x) = 2x²" && bar.bar.frame.height==78+bar.field.frame.height-23,"cancel edit restores preview")
+    bar.toggleBubble();try snapshot("bubble")
+    check(bar.bubble.isVisible && !bar.bar.isVisible && bar.bubble.frame.width==38 && bar.current != nil,"fold to bubble without clearing source")
+    (bar.bubble.contentView as! NSButton).performClick(nil)
+    check(!bar.bubble.isVisible && bar.bar.isVisible && bar.field.stringValue=="圈出示例，说明为什么用它。" && bar.current?.quote.hasPrefix("f′")==true,"click bubble to restore draft and corrections")
+    bar.embedded=false;bar.select(scope,on:display)
+    check(request==nil && bar.layer.ignoresMouseEvents,"selection never sends a model request")
+    bar.ask();bar.connected=true
+    check(pair && request==nil,"pairing does not replay a question")
+    let editor=bar.field.currentEditor() as! NSTextView
+    returnKey(shift:false)
+    check(sends==1 && bar.field.currentEditor()===editor,"Return submits with keyboard focus retained")
+    bar.ask();check(sends==1,"repeated Enter does not double submit")
+    check(Set(request!.keys)==["mode","question","lines","history"] && request?["lines"] as? [String]==lines.map(\.text),"AI receives only selected text and question context, no pixels, path or geometry")
+    reply?(mock,nil)
+    try snapshot("followup")
+    bar.toggleBubble();check(bar.canvas.answer != nil && !bar.layer.isVisible,"folding the reader also hides the annotation")
+    bar.toggleBubble();check(bar.canvas.answer != nil && bar.layer.isVisible && sends==1,"expand without resending")
+    bar.recall={ [LocalStore.Entry(source:"阅读示例 · 第 1 页",question:"二次函数的顶点在哪里？",quote:"y = a(x − h)² + k",answer:"",explanation:"令 x = h，平方项为零，顶点为 (h, k)。",timestamp:1)] }
+    bar.browse(1);try snapshot("recall")
+    check(bar.recallIndex==0 && bar.field.stringValue.isEmpty,"recall is read-only and never prefills a question")
+    bar.ask();check(bar.recallIndex==nil && sends==1 && bar.canvas.answer != nil && bar.showingAnswer && bar.layer.isVisible,"without free space show the explanation in the bar and only the requested mark on the page, including after recall")
+    check(bar.canvas.answer?.targets==[lines[index].rect] && stored?["ai"] as? String==mock["message"] as? String && bar.layer.ignoresMouseEvents,"mock model picks the actual Vision text row, draws a click-through annotation and saves answer")
+    let view=AnnotationView(frame:CGRect(x:0,y:0,width:1120,height:area.height+160))
+    view.scope=scope
+    view.toolbar=CGRect(x:(view.bounds.width-root.bounds.width)/2,y:view.bounds.height-72,width:root.bounds.width,height:50)
+    let points:[Object]=[ ["x":10,"y":85,"label":"A"],["x":20,"y":50,"label":""],["x":30,"y":25,"label":""],["x":40,"y":10,"label":""],["x":50,"y":5,"label":"(h, k)"],["x":60,"y":10,"label":""],["x":70,"y":25,"label":""],["x":80,"y":50,"label":""],["x":90,"y":85,"label":"B"] ]
+    let edges:[Object]=(1..<points.count).map{["from":$0,"to":$0+1,"arrow":false]}
+    check(Annotation(mock.merging(["diagram":["points":points,"edges":[["from":1,"to":10,"arrow":true]]]]){_,new in new},scope:scope)==nil,"reject unbound diagram edges")
+    for style in ["circle","highlight","underline","lesson"] {
+        var response=mock
+        if style=="lesson" {
+            response["style"]="underline"
+            response["message"]="配方后，可以直接看出对称轴在哪。"
+            response["steps"]=["令 x = h，顶点就是 (h, k)。","左右各走相同距离，A 和 B 一样高。"]
+            response["diagram"]=["points":points,"edges":edges]
+        }else{response["style"]=style}
+        view.answer=Annotation(response,scope:scope)
+        view.paper=Paper(image.cgImage(forProposedRect:nil,context:nil,hints:nil)!,in:area)
+        check(view.paper?.dark(around:lines[index].rect)==true,"adapt pen to dark document independently of system theme")
+        let preview=NSImage(size:view.bounds.size)
+        preview.lockFocus()
+        NSColor.windowBackgroundColor.setFill();view.bounds.fill();image.draw(in:area);view.draw(view.bounds)
+        let root=bar.bar.contentView!;root.layoutSubtreeIfNeeded()
+        let snapshot=root.bitmapImageRepForCachingDisplay(in:root.bounds)!
+        root.cacheDisplay(in:root.bounds,to:snapshot)
+        let box=CGRect(x:(view.bounds.width-root.bounds.width)/2,y:view.bounds.height-root.bounds.height-10,width:root.bounds.width,height:root.bounds.height)
+        let note=view.noteFrame
+        check(view.answer != nil && note.isEmpty==(view.freeSpace(for:view.answer!,toolbar:view.toolbar)==nil),"use clear paper whenever space permits: \(style)")
+        check(!note.intersects(view.toolbar) && !note.intersects(lines[index].rect),"note avoids the toolbar and target")
+        snapshot.draw(in:box,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:false,hints:nil)
+        preview.unlockFocus()
+        let data=NSBitmapImageRep(data:preview.tiffRepresentation!)!.representation(using:.png,properties:[:])!
+        try data.write(to:out.appendingPathComponent("annotation-\(style).png"))
+    }
+    bar.field.stringValue="为什么？";bar.ask()
+    check((request?["history"] as? [Object])?.count==2,"follow-up uses the current selection history")
+    check(!bar.showingAnswer && !bar.layer.isVisible,"the previous answer and marks leave the screen while a follow-up is loading")
+    stored=nil;bar.moved();bar.field.stringValue="下一问";reply?(mock,nil)
+    check(bar.current?.id==scope.id && !bar.anchored && bar.showingAnswer && stored != nil && !bar.layer.isVisible,"scroll keeps in-flight answers, drops stale overlay")
+    check(bar.field.stringValue=="下一问","preserve a new draft while the answer arrives")
+    let sentBeforeMark=sends;bar.field.stringValue="圈出这一行";bar.ask()
+    check(sends==sentBeforeMark && !bar.layer.isVisible && bar.current != nil,"stale coordinates cannot draw or send a mark request")
+    bar.field.stringValue="为什么？"
+    bar.select(scope,on:display);bar.ask();reply?(nil,"连接已断开")
+    check(bar.current != nil && bar.field.stringValue=="为什么？" && bar.bar.frame.height==78,"failure keeps context and instruction available to retry")
+    var cancelled=false
+    bar.pairing=true;bar.cancelPairing={cancelled=true};bar.moved()
+    check(bar.pairing && !bar.anchored && bar.current != nil,"scroll during pairing only invalidates original position")
+    bar.escape()
+    check(cancelled && !bar.pairing && bar.current==nil,"Escape cancels pending pairing")
+    bar.choose(on:display){picked=$0};bar.escape()
+    check(picked==nil && bar.layer.ignoresMouseEvents && bar.bar.isVisible,"Escape cancels region selection")
+    // A known formula is typeset offline, with no source text embedded in the resulting PNG.
+    func until(_ predicate:()->Bool){
+        let deadline=Date().addingTimeInterval(9)
+        while !predicate() && deadline.timeIntervalSinceNow>0 {RunLoop.current.run(until:Date().addingTimeInterval(0.03))}
+    }
+    let latex=#"\lim_{x\to0^+}\frac{1}{x^3}\int_0^x\frac{\ln(1+t^2)}{\sqrt{1+t^4}}\,dt"#
+    let second=#"\int_0^1\!\int_{x^2}^{\sqrt{x}}\frac{e^{xy}}{1+y^2}\,dy\,dx"#
+    let sample=FormulaView();sample.appearance=NSAppearance(named:.aqua)
+    sample.frame=CGRect(x:0,y:0,width:610,height:112)
+    sample.display(latex+"\\qquad "+second)
+    until{sample.rendered};check(sample.rendered,"offline formula rendering, one-sided limit and iterated integral")
+    func bitmap(_ view:FormulaView)->NSImage {
+        var shot:NSImage?
+        let config=WKSnapshotConfiguration();config.snapshotWidth=NSNumber(value:Double(view.bounds.width)*2)
+        view.takeSnapshot(with:config){image,_ in shot=image}
+        until{shot != nil};return shot!
+    }
+    let original=bitmap(sample)
+    let bounds=CGRect(x:146,y:390,width:610,height:112)
+    let crop=ReadingCrop(original.cgImage(forProposedRect:nil,context:nil,hints:nil)!,in:bounds)!
+    let png=Data(base64Encoded:crop.png)!
+    try png.write(to:out.appendingPathComponent("formula-source.png"))
+    let picture=ReadingScope(source:scope.source,location:scope.location,lines:[],crop:crop)
+    let region=["left":50,"top":100,"right":450,"bottom":900]
+    let answer:Object=["kind":"annotation","style":"underline","lines":[Int](),"regions":[region],"latex":latex,"message":"这里是右极限，积分上限随 x 变化。"]
+    bar.field.stringValue="";bar.select(picture,on:display);let prior=sends
+    bar.ask();check(sends==prior && bar.attachment.state == .off && !bar.layer.isVisible && bar.showingExcerpt,"a crop waits at a local preview with no automatic marks")
+    let remove=root.subviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="移除选区"}!
+    bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
+    let input=bar.field.currentEditor() as! NSTextView
+    markPinyin("zhe",in:input);try snapshot("crop-composing")
+    bar.ask();bar.sendLesson();bar.escape()
+    check(input.hasMarkedText() && bar.current?.id==picture.id && sends==prior,"marked pinyin protects a crop from Escape and both send actions")
+    input.insertText("这一步为什么成立？",replacementRange:input.markedRange())
+    bar.attachment.performClick(nil);try snapshot("wrong-crop")
+    let removePoint=CGPoint(x:remove.frame.midX,y:remove.frame.midY)
+    check(!remove.isHidden && root.hitTest(removePoint)===remove && !remove.frame.intersects(bar.attachment.frame),"the remove icon receives clicks next to the attachment checkbox")
+    remove.performClick(nil)
+    check(bar.current==nil && !bar.showingExcerpt && bar.attachment.state == .off && remove.isHidden && sends==prior && bar.bar.frame.height==50,"remove a wrong screenshot, its text and image consent without sending")
+    check(bar.field.currentEditor()===input && input.string=="这一步为什么成立？" && !bar.layer.isVisible,"removing a screenshot keeps the question, focus and typing position")
+    try snapshot("crop-removed")
+    bar.select(picture,on:display);check(bar.attachment.state == .off && bar.field.stringValue=="这一步为什么成立？","reselecting starts with no attachment and the same question")
+    let reselected=bar.field.currentEditor() as! NSTextView
+    let shortHeight=bar.bar.frame.height
+    replaceDraft(longQuestion,in:reselected);try snapshot("crop-wrap")
+    check(bar.bar.frame.height>shortHeight && bar.showingExcerpt && remove.frame.maxY<bar.field.convert(bar.field.bounds,to:root).minY && root.hitTest(removePoint)===remove,"typing multiple lines moves the screenshot and remove button below the question")
+    reselected.insertText("",replacementRange:NSRange(location:0,length:reselected.string.utf16.count))
+    reselected.doCommand(by:#selector(NSResponder.deleteBackward(_:)))
+    check(bar.current==nil && !bar.showingExcerpt && bar.bar.isVisible,"empty Backspace removes the selected image")
+    bar.select(picture,on:display);bar.escape()
+    check(bar.current==nil && remove.isHidden && bar.field.stringValue.isEmpty,"Escape removes the image and returns to screen mode")
+    bar.select(picture,on:display);bar.apply(WorkspaceAppearance("appearance:light:0")!)
+    bar.attachment.performClick(nil);try snapshot("attach")
+    bar.field.stringValue="   ";bar.ask()
+    check(sends==prior && bar.current?.area==bounds,"attaching never sends or expands the crop")
+    bar.field.stringValue="只识别原式"
+    bar.moved();bar.moved()
+    check(bar.showingExcerpt && bar.attachment.state == .on && bar.field.stringValue=="只识别原式" && sends==prior && !bar.anchored,"paging while typing preserves draft and original crop without sending")
+    bar.ask();check(request?["cropPng"] as? String==crop.png && (request?["lines"] as? [String])?.isEmpty==true,"explicit image-only request without local coordinates")
+    reply?(answer,nil)
+    check(!bar.layer.isVisible && bar.showingAnswer,"an unsolicited underline from the model cannot paint over the document")
+    until{bar.formula?.rendered==true};check(bar.formula?.rendered==true && bar.formula?.latex==latex,"typeset returned formula in the original bar")
+    func saveFormula(_ name:String)throws {
+        let rendered=bitmap(bar.formula!)
+        let combined=NSImage(size:root.bounds.size);combined.lockFocus();root.layoutSubtreeIfNeeded()
+        let backing=root.bitmapImageRepForCachingDisplay(in:root.bounds)!;root.cacheDisplay(in:root.bounds,to:backing)
+        backing.draw(in:root.bounds);rendered.draw(in:bar.formula!.frame);combined.unlockFocus()
+        try NSBitmapImageRep(data:combined.tiffRepresentation!)!.representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent(name+".png"))
+    }
+    try saveFormula("formula-bar")
+    let savedCount=sends
+    bar.field.stringValue="追问草稿";bar.toggleAnswer();try snapshot("collapsed")
+    check(bar.bar.isVisible && bar.bar.frame.height==78 && !bar.showingAnswer && bar.canvas.answer?.latex==latex,"collapse just the answer and keep the toolbar")
+    bar.toggleAnswer()
+    check(bar.showingAnswer && bar.field.stringValue=="追问草稿" && sends==savedCount,"expand without losing the draft or sending again")
+    let followup=bar.field.currentEditor() as! NSTextView
+    replaceDraft(longQuestion,in:followup);try saveFormula("formula-wrap")
+    check(bar.formula!.frame.maxY<bar.field.convert(bar.field.bounds,to:root).minY && display.visibleFrame.contains(bar.bar.frame),"a long follow-up leaves room for the typeset answer")
+    replaceDraft("",in:followup)
+    bar.field.stringValue=""
+    let originalAppearance=bar.bar.appearance
+    for id in ["pine","sky","ember","mint","newyear","dark","light"] {
+        let theme=WorkspaceAppearance("appearance:\(id):1")!
+        bar.bar.appearance=theme.style;bar.apply(theme)
+        var paper:String?
+        bar.formula?.evaluateJavaScript("document.body.style.backgroundColor"){ value,_ in paper=value as? String }
+        until{paper != nil}
+        let rgb=Int(theme.paper,radix:16)!
+        check(paper=="rgb(\(rgb>>16), \((rgb>>8)&255), \(rgb&255))" && bar.canvas.paused && bar.formula?.latex==latex && bar.showingAnswer,"\(id) preserves the answer and recolours the formula while paused")
+        if id=="ember" {try saveFormula("formula-ember")}
+    }
+    bar.apply(WorkspaceAppearance("appearance:light:0")!);bar.bar.appearance=originalAppearance
+    check(!bar.canvas.paused && WorkspaceAppearance("appearance:other:0")==nil,"resume animations and reject unknown preferences")
+    let mark=bar.canvas.answer!.targets[0]
+    check(abs(mark.minX-176.5)<0.1 && abs(mark.minY-401.2)<0.1 && abs(mark.width-244)<0.1,"crop coordinates map to AppKit points, independent of Retina scale")
+    check((stored?["ai"] as? String)?.contains(latex)==true && !(try! String(decoding:JSONSerialization.data(withJSONObject:stored!,options:.withoutEscapingSlashes),as:UTF8.self)).contains(crop.png),"store the recognized expression, never the PNG")
+    bar.pasteboard=NSPasteboard.withUniqueName();bar.toggleReview()
+    check(bar.pasteboard.string(forType:.string)==latex,"copy LaTeX verbatim to isolated pasteboard");bar.pasteboard.releaseGlobally()
+    bar.browse(1);bar.escape();check(bar.formula?.isHidden==false && bar.attachment.state == .off,"restore formula after recall without reattaching image")
+    let old=bar.bar.frame
+    bar.field.stringValue="为什么？";moveOrb(bar.bar,dx:50,dy:-70)
+    check(bar.bar.isVisible && bar.bar.frame==old.offsetBy(dx:50,dy:-70) && bar.canvas.toolbar==bar.bar.frame && bar.formula?.window===bar.bar,"drag expanded W moves the whole panel, including typeset math")
+    moveOrb(bar.bar,dx:1,dy:1)
+    check(bar.bubble.isVisible && !bar.bar.isVisible,"small pointer jitter still toggles the orb")
+    let orb=bar.bubble.frame;moveOrb(bar.bubble,dx:60,dy:-24)
+    check(!bar.bar.isVisible && bar.bubble.frame==orb.offsetBy(dx:60,dy:-24),"drag collapsed W without triggering a click")
+    moveOrb(bar.bubble,dx:0,dy:0)
+    check(bar.bar.isVisible && bar.bar.frame==old.offsetBy(dx:110,dy:-94) && bar.field.stringValue=="为什么？" && bar.canvas.answer?.latex==latex,"expand at moved position with draft and formula intact")
+    moveOrb(bar.bar,dx:0,dy:0);moveOrb(bar.bubble,dx:display.frame.width,dy:-display.frame.height)
+    moveOrb(bar.bubble,dx:0,dy:0)
+    check(bar.bar.isVisible && display.visibleFrame.contains(bar.bar.frame),"edge expansion remains on the visible display")
+    bar.ask();check(request?["cropPng"]==nil && (request?["lines"] as? [String])==[latex],"image-only formula allows a text follow-up with no further uploads")
+    reply?(["kind":"annotation","style":"none","lines":[Int](),"message":"积分上限 x 从右侧趋近零。"],nil)
+    check(!bar.layer.isVisible && bar.formula?.isHidden==false && bar.formula?.latex==latex && bar.canvas.answer?.message.hasPrefix("积分上限")==true,"keep the original equation visible during text follow-ups")
+    bar.clear()
+    bar.select(picture,on:display);bar.attachment.performClick(nil);bar.field.stringValue="识别原式";bar.ask()
+    reply?(["kind":"annotation","style":"underline","lines":[Int](),"regions":[Object](),"message":"请重新框选积分上限。"],nil)
+    check(bar.canvas.answer?.targets.isEmpty==true && bar.attachment.state == .off && bar.showingAnswer && bar.formula?.latex=="","unclear image leaves only a note and clears image consent")
+    check(Annotation(answer,scope:picture)==nil && Annotation(answer.merging(["regions":[["left":0,"top":20,"right":1001,"bottom":900]]]){_,b in b},scope:picture,attached:true)==nil,"block unrequested and out-of-bounds visual replies")
+    let ordinary=ReadingScope(source:scope.source,location:scope.location,lines:[.init(text:"普通文字",rect:bounds)],crop:crop)
+    bar.select(ordinary,on:display);bar.field.stringValue="保留选段";bar.toggleBubble()
+    bar.setWorkspaceHidden(true);bar.toggleBubble()
+    check(!bar.bubble.isVisible && !bar.bar.isVisible && !bar.layer.isVisible,"fullscreen suppresses the floating W")
+    bar.setWorkspaceHidden(false)
+    check(bar.bubble.isVisible && bar.field.stringValue=="保留选段" && bar.current?.id==ordinary.id && !bar.anchored,"restore folded selection without coordinates")
+    let beforeFullscreen=sends
+    bar.toggleBubble();bar.select(ordinary,on:display);bar.field.stringValue="高亮这段";bar.ask()
+    check(sends==beforeFullscreen+1,"start mark before entering fullscreen")
+    bar.setWorkspaceHidden(true)
+    reply?(mock.merging(["lines":[1]]){_,b in b},nil)
+    check(!bar.bar.isVisible && !bar.layer.isVisible && bar.showingAnswer,"late answers stay hidden in fullscreen")
+    bar.setWorkspaceHidden(false)
+    check(bar.bar.isVisible && bar.showingAnswer && !bar.layer.isVisible,"return to expanded answer without old marks")
+    bar.select(ordinary,on:display)
+    check(bar.attachment.state == .off && bar.formula?.isHidden==true,"new selection resets image consent and prior math")
+    let count=sends;bar.ask();check(count==sends,"empty text selection cannot trigger a request")
+    bar.field.stringValue="翻译";bar.ask();check(request?["cropPng"]==nil && sends==count+1,"normal OCR stays text only")
+    reply?(["kind":"annotation","style":"none","lines":[Int](),"message":"Plain text."],nil)
+    bar.attachment.performClick(nil);bar.field.stringValue="再看原图";bar.ask();bar.moved();reply?(answer,nil)
+    check(bar.current?.id==ordinary.id && bar.formula?.latex==latex && !bar.layer.isVisible,"scroll retains late formula without drawing on the new page")
+    bar.select(ordinary,on:display);bar.field.stringValue="划出重点";bar.ask();bar.moved();reply?(mock.merging(["lines":[1]]){_,b in b},nil)
+    check(!bar.layer.isVisible && bar.showingAnswer,"mark arriving after a scroll stays in the answer panel")
+    bar.field.stringValue="解释";bar.ask();let stale=reply;bar.clear();stale?(mock,nil)
+    check(bar.current==nil && !bar.showingAnswer,"explicit clear still discards a stale answer")
+    let derivative=#"\begin{aligned}\left[1+\left(\frac{dy}{dx}\right)^2\right]y&=C\\[5pt]\frac{dy}{dx}&=\sqrt{\frac{C-y}{y}}\end{aligned}"#
+    sample.frame.size=CGSize(width:360,height:180);sample.display(derivative);until{sample.rendered}
+    let formImage=bitmap(sample),regionBox=CGRect(x:200,y:380,width:360,height:180)
+    let formCrop=ReadingCrop(formImage.cgImage(forProposedRect:nil,context:nil,hints:nil)!,in:regionBox)!
+    let fragments=["一-+（岁），=C","dy二へ","dx","C−y"].enumerated().map{Source.Line(text:$0.element,rect:CGRect(x:305,y:[505,438,413,421][$0.offset],width:155,height:20))}
+    let broken=ReadingScope(source:scope.source,location:scope.location,lines:fragments,crop:formCrop)
+    bar.field.stringValue="";bar.select(broken,on:display);try snapshot("math-preview")
+    let requests=sends;bar.field.stringValue="这两式怎么变形？";bar.ask()
+    check(bar.showingExcerpt && sends==requests && !bar.layer.isVisible,"garbled fraction OCR cannot be sent as text without review")
+    bar.toggleReview();try snapshot("math-proofread")
+    check(bar.corrections.count==2 && bar.corrections.allSatisfy{$0.stringValue.isEmpty},"group broken derivative and radical rows under the intact image")
+    bar.escape();bar.attachment.performClick(nil);bar.ask()
+    check((request?["lines"] as? [String])?.isEmpty==true && request?["cropPng"] as? String==formCrop.png,"no corrupted OCR hints accompany the original image")
+    let explanation:Object=["kind":"annotation","style":"none","lines":[Int](),"latex":derivative,"message":"在 $y>0$ 时，可以这样变形：","steps":[#"两边除以 $y$，再减去 $1$。"#,#"得到 $$\left(\frac{dy}{dx}\right)^2=\frac{C-y}{y}$$"#,#"若斜率非负，取正根：$\frac{dy}{dx}=\sqrt{\frac{C-y}{y}}$。"#]]
+    reply?(explanation,nil)
+    until{bar.formula?.rendered==true};try saveFormula("derivative-result")
+    check(bar.current?.quote==derivative && bar.showingAnswer && !bar.layer.isVisible,"clean formulas replace corrupted OCR for follow-ups without marking the page")
+    func checkPage(_ page:FormulaView){
+        var fits:Bool?
+        page.evaluateJavaScript("document.querySelectorAll('.katex').length===6 && document.querySelectorAll('li').length===3 && document.documentElement.scrollHeight<=innerHeight+1 && document.documentElement.scrollWidth<=innerWidth+1"){value,_ in fits=value as? Bool}
+        until{fits != nil};check(fits==true,"original, inline math and derivation share one fully visible page")
+    }
+    checkPage(bar.formula!)
+    bar.field.stringValue="追问草稿";bar.moved()
+    bar.recall={ [LocalStore.Entry(source:"示例",question:"这两式怎么变形？",quote:derivative,answer:"",explanation:"",timestamp:1,latex:derivative,annotation:explanation)] }
+    let menu=bar.recentMenu()!;menu.performActionForItem(at:2)
+    until{bar.historyView?.rendered==true};checkPage(bar.historyView!)
+    check(bar.recallIndex==0 && !bar.showingAnswer,"history menu opens the chosen typeset explanation")
+    bar.escape();check(bar.showingAnswer && bar.field.stringValue=="追问草稿" && bar.current?.quote==derivative,"closing history restores draft and current selection")
+    let five=#"\begin{aligned}f(x)&=\frac{x^2+2x+1}{x+1}\\x&\ne-1\\x^2+2x+1&=(x+1)^2\\f(x)&=x+1\\\lim_{x\to-1}f(x)&=0\end{aligned}"#
+    bar.apply(WorkspaceAppearance("appearance:mint:0")!)
+    bar.select(picture,on:display);bar.attachment.performClick(nil);bar.field.stringValue="为什么这里可以约分？";bar.ask()
+    reply?(["kind":"annotation","style":"none","lines":[Int](),"latex":five,"message":"约分前先看分母。只要它不为零，就能在分子、分母中约去相同的因子。","steps":["第2行：因为分母 $x+1$ 不能为零，所以要排除 $x=-1$。","第3行：把分子写成完全平方，就能看出它含有两个相同的因子。","第4行：约掉一个公因子，原式就化成了 $x+1$。","第5行：当 $x$ 趋近 $-1$ 时，$x+1$ 趋近零。"]],nil)
+    until{bar.formula?.rendered==true};try saveFormula("five-equations")
+    check(bar.bar.frame.width==640 && bar.formula!.contentHeight<=bar.formula!.bounds.height && display.visibleFrame.contains(bar.bar.frame),"five equations with four steps fit one adaptive reading surface")
+    var paired:Bool?
+    bar.formula?.evaluateJavaScript("document.querySelectorAll('.derivation > div > p').length===5 && document.querySelectorAll('.derivation .katex-display').length===5"){value,_ in paired=value as? Bool}
+    until{paired != nil};check(paired==true && bar.formula?.latex==five,"each explicitly referenced source row sits with its explanation and remains copyable")
+    bar.toggleBubble();bar.toggleBubble();check(bar.bar.frame.width==640,"reopen detailed answer without squeezing the equations")
+    bar.recall={ [LocalStore.Entry(source:"讲义",question:"示例",quote:String(repeating:"较长的选文。\n",count:90),answer:"",explanation:"解答",timestamp:1,latex:five)] }
+    bar.browse(1);until{bar.historyView?.rendered==true}
+    var scrolls:Bool?
+    bar.historyView?.evaluateJavaScript("window.scrollTo(0,240);scrollY>0 && document.querySelector('.original').getBoundingClientRect().top<0 && document.querySelectorAll('main').length===1"){value,_ in scrolls=value as? Bool}
+    until{scrolls != nil};check(scrolls==true && display.visibleFrame.contains(bar.bar.frame),"long history scrolls as one document with the original formula")
+    bar.escape();bar.apply(WorkspaceAppearance("appearance:light:0")!)
+    // Optional offline replay of a validated reply to the two expressions above.
+    if let data=try? Data(contentsOf:out.appendingPathComponent("formula-replay.json")) {
+        let live=try JSONSerialization.jsonObject(with:data) as! Object
+        bar.field.stringValue="转写并划出两条公式";bar.select(picture,on:display);bar.attachment.performClick(nil);bar.ask();reply?(live,nil)
+        until{bar.formula?.rendered==true}
+        check(bar.formula?.rendered==true && bar.canvas.answer?.targets.count==2,"replay both model-recognized expressions and positions offline")
+        try saveFormula("formula-result")
+        let frame=NSRect(x:0,y:0,width:920,height:580),draw=AnnotationView(frame:frame)
+        draw.scope=picture;draw.answer=bar.canvas.answer
+        let page=NSImage(size:frame.size);page.lockFocus()
+        NSColor(srgbRed:1,green:0.992,blue:0.961,alpha:1).setFill();frame.fill();original.draw(in:bounds);page.unlockFocus()
+        draw.paper=Paper(page.cgImage(forProposedRect:nil,context:nil,hints:nil)!,in:frame)
+        let combined=NSImage(size:frame.size);combined.lockFocus();page.draw(in:frame)
+        draw.draw(frame);combined.unlockFocus()
+        check(!draw.noteFrame.isEmpty && !draw.noteFrame.intersects(bounds),"write the short math note directly on clear paper")
+        try NSBitmapImageRep(data:combined.tiffRepresentation!)!.representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent("formula-overlay.png"))
+    }
+    bar.clear()
+    let base=sends,frame=display.frame
+    let white=CGContext(data:nil,width:1200,height:800,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+    white.setFillColor(gray:1,alpha:1);white.fill(CGRect(x:0,y:0,width:1200,height:800))
+    let paper=Paper(white.makeImage()!,in:frame,writingArea:display.visibleFrame)
+    let rows=[Source.Line(text:"这是上面的另一个窗口",rect:CGRect(x:300,y:600,width:150,height:24)),.init(text:"验证码 123456",rect:CGRect(x:400,y:560,width:100,height:20)),.init(text:"缩放控制方差",rect:CGRect(x:450,y:230,width:130,height:20))]
+    let dense=(0..<220).map{Source.Line(text:String(repeating:"整屏材料",count:28),rect:CGRect(x:30,y:$0*4,width:300,height:12))}
+    let limited=ReadingScope.screenText(dense+[rows[2]],question:"下面的缩放有什么用？",in:frame)
+    check(limited.lines.count<=120 && limited.quote.utf16.count<=12000 && limited.quote.contains(rows[2].text),"dense screens keep matches near the bottom within the model budget")
+    var captures=0
+    bar.prepareScope={ [weak bar] question,purpose in
+        captures+=1
+        bar?.readForQuestion(question,on:display,purpose:purpose){(ReadingScope.screenText(rows,question:question,in:frame),paper)}
+    }
+    bar.field.stringValue="";bar.ask();check(captures==0,"blank Return never reads the display")
+    bar.field.stringValue="为什么要缩放？";bar.ask();bar.ask();until{sends>base}
+    check(captures==1 && sends==base+1 && request?["screen"] as? Bool==true && request?["cropPng"]==nil && request?["lines"] as? [String]==[rows[0].text,rows[2].text],"one direct Return sends filtered screen OCR only, with no crop or second confirmation")
+    let short:Object=["kind":"annotation","style":"none","lines":[2],"message":"除以标准差，可以控制方差。","steps":["先求标准差。","再将每个值除以它。"]]
+    reply?(short,nil);bar.layer.displayIfNeeded()
+    check(stored?["quote"] as? String=="","screen transcript stays out of history")
+    check(!bar.canvas.drawMarks,"no unsolicited marks on a screen answer")
+    check(bar.layer.isVisible && !bar.showingAnswer,"short steps go directly on blank paper")
+    until{!bar.canvas.noteFrame.isEmpty}
+    check(!bar.canvas.noteFrame.isEmpty && !bar.canvas.noteFrame.intersects(rows[2].rect),"write beside the relevant line, leaving it unobstructed")
+    try snapshot("onscreen")
+    let firstPlace=bar.canvas.noteFrame
+    var samples=0
+    bar.samplePaper={_,_,done in samples+=1;done(paper)}
+    let holdStart=ProcessInfo.processInfo.systemUptime
+    bar.checkMovement();bar.checkMovement();bar.canvas.toolbar=frame;bar.layer.displayIfNeeded()
+    check(bar.canvas.holdPosition && bar.canvas.noteFrame==firstPlace && bar.layer.isVisible,"keep the existing position from the first scroll event")
+    until{samples==1}
+    check(ProcessInfo.processInfo.systemUptime-holdStart>=4.95 && !bar.canvas.holdPosition,"recheck just once after five seconds and keep restored source coordinates")
+    check(bar.anchored && bar.layer.isVisible && !bar.showingAnswer && bar.canvas.noteFrame==firstPlace,"repaint, drag and scroll at a document boundary keep the note in place")
+    bar.canvas.toolbar=bar.bar.frame
+    bar.togglePlacement();check(bar.showingAnswer && !bar.layer.isVisible,"move a handwritten reply into the panel")
+    bar.togglePlacement();bar.toggleAnswer();check(!bar.layer.isVisible && !bar.showingAnswer,"hide screen writing independently")
+    bar.toggleAnswer();check(bar.layer.isVisible && sends==base+1,"restore handwriting without another request")
+    bar.field.stringValue="请在屏幕上加注释";bar.ask();until{sends>base+1}
+    check(captures==2 && (request?["history"] as? [Object])?.count==2,"screen follow-up reads a fresh screen while keeping the conversation")
+    reply?(short,nil)
+    white.setFillColor(gray:0,alpha:1);white.fill(CGRect(x:0,y:0,width:1200,height:800))
+    let changed=Paper(white.makeImage()!,in:frame,writingArea:display.visibleFrame)
+    let held=bar.canvas.noteFrame,start=ProcessInfo.processInfo.systemUptime
+    bar.samplePaper={_,_,done in done(changed)};bar.checkMovement()
+    until{ProcessInfo.processInfo.systemUptime-start>=4}
+    check(bar.layer.isVisible && bar.canvas.holdPosition && bar.canvas.noteFrame==held && !bar.showingAnswer,"ink stays at the original point during movement, even through step animation")
+    bar.checkMovement();until{!bar.anchored}
+    let elapsed=ProcessInfo.processInfo.systemUptime-start
+    check(elapsed>=4.95 && elapsed<7,"additional movement does not restart the five-second timer")
+    check(!bar.layer.isVisible && !bar.showingAnswer && bar.collapsed,"real movement clears stale ink without popping open the panel")
+    bar.toggleAnswer();check(bar.showingAnswer && sends==base+2,"expand the preserved answer after moving the page")
+    bar.samplePaper=nil
+    bar.field.stringValue="看下一页";bar.ask();bar.field.stringValue="还在改草稿";until{!bar.anchored}
+    check(sends==base+2 && bar.field.stringValue=="还在改草稿","a changed draft cancels the screen submission")
+    bar.ask();bar.connected=false;bar.connected=true;until{!bar.anchored}
+    check(sends==base+2 && bar.field.stringValue=="还在改草稿","reconnecting during OCR never sends the old request")
+    bar.field.stringValue="只在对话框回答";bar.ask();until{sends>base+2};reply?(short,nil)
+    check(!bar.layer.isVisible && bar.showingAnswer,"an explicit panel request overrides automatic handwriting")
+    var lesson:Object?
+    bar.send={sends+=1;lesson=$0;reply=$1}
+    bar.apply(WorkspaceAppearance("appearance:newyear:0")!);bar.toggleAnswer();try snapshot("screen-folded")
+    check(!lessonButton.isHidden && lessonButton.isEnabled && bar.collapsed,"send to Whyboard is available on a folded screen answer")
+    lessonButton.performClick(nil);bar.sendLesson()
+    check(sends==base+4 && bar.generating && lesson?["quote"] as? String==rows[2].text && (lesson?["previousTurn"] as? String)?.contains("除以标准差")==true && lesson?["cropPng"]==nil,"send just the current turn and matched source line once, without other windows")
+    reply?(["saved":true],nil);lesson=nil
+    let draft=bar.field.currentEditor() as! NSTextView
+    replaceDraft("讲解屏幕内容",in:draft)
+    check(remove.accessibilityLabel()=="清除本轮问答" && !remove.isHidden,"a folded screen answer has a direct clear button")
+    let savedQuestion=stored?["text"] as? String
+    remove.performClick(nil);try snapshot("cleared-answer")
+    check(bar.current==nil && !bar.collapsed && bar.canvas.answer==nil && bar.bar.frame.height==50 && !bar.layer.isVisible && draft.string=="讲解屏幕内容" && remove.isHidden,"clear the whole turn and leave the new draft in place")
+    check(bar.recentMenu() != nil && savedQuestion=="只在对话框回答" && stored?["text"] as? String==savedQuestion && sends==base+4,"clearing the answer does not delete history or send another question")
+    lessonButton.performClick(nil);until{lessonButton.attributedTitle.string=="确认发送文字"}
+    check(lesson==nil && !bar.generating,"direct lesson without a selection previews the scope before sending screen text")
+    try snapshot("screen-confirm")
+    lessonButton.performClick(nil)
+    check(lesson?["quote"] as? String==[rows[0].text,rows[2].text].joined(separator:"\n") && lesson?["question"] as? String=="讲解屏幕内容" && lesson?["cropPng"]==nil,"confirmed screen lesson contains filtered text only")
+    reply?(["saved":true],nil);bar.clear()
+    lesson=nil;bar.sendLesson();until{lessonButton.attributedTitle.string=="确认发送文字"}
+    bar.moved();bar.sendLesson();until{lessonButton.attributedTitle.string=="确认发送文字"}
+    check(lesson==nil && !bar.generating,"moving before confirmation requires a fresh screen and another explicit confirmation")
+    bar.escape();bar.field.stringValue="这里说的是什么？";bar.ask();until{lesson?["op"] as? String=="model"}
+    reply?(["kind":"annotation","style":"none","lines":[Int](),"message":"请指出要讲解的那一行。"],nil)
+    bar.sendLesson()
+    let fallback=lesson?["quote"] as? String ?? ""
+    check(fallback.contains("这里说的是什么？") && !fallback.contains(rows[0].text) && !fallback.contains(rows[2].text) && lesson?["previousTurn"]==nil,"without a target, forward only the latest question and answer")
+    reply?(["saved":true],nil)
+    check(!remove.isHidden && bar.showingAnswer,"the same clear button is available with an expanded answer")
+    remove.performClick(nil);lesson=nil;bar.field.stringValue="新的问题";bar.ask();until{lesson?["op"] as? String=="model"}
+    check(((lesson?["request"] as? Object)?["history"] as? [Object])?.isEmpty==true,"the next question after clearing gets no prior conversation")
+    reply?(short,nil);bar.checkMovement();remove.performClick(nil)
+    check(!bar.layer.isVisible && !bar.canvas.holdPosition && bar.current==nil,"clear immediately dismisses held handwriting and cancels its timer")
+    bar.prepareScope={_,_ in}
+    bar.select(ordinary,on:display);bar.field.stringValue="解释这句话"
+    bar.sendLesson()
+    check(bar.generating && lesson?["quote"] as? String=="普通文字" && lesson?["cropPng"]==nil,"background lesson defaults to OCR without the source image")
+    reply?(nil,"连接失败，请重试。")
+    check(!bar.generating && bar.field.stringValue=="解释这句话" && bar.current?.id==ordinary.id,"failed background lesson retains the question and selection")
+    bar.sendLesson();bar.toggleBubble();reply?(["saved":true],nil)
+    let notice=NSApp.windows.first{window in window.isVisible && window.contentView?.subviews.contains(where:{($0 as? NSTextField)?.stringValue.contains("讲解已生成")==true})==true}
+    check(notice?.ignoresMouseEvents==true && bar.bubble.isVisible && !bar.bar.isVisible,"a folded reader shows a click-through completion message without expanding")
+    bar.setWorkspaceHidden(true)
+    check(notice?.isVisible==false,"fullscreen also hides the completion message")
+    bar.hide()
+}

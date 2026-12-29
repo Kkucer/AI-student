@@ -40,15 +40,15 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
   const reader=useRecognition(plan,sessionId,paper,setPaper,files.materials,files.importing,style);
   const {text,complete,conclusions,feedback}=paper;
   useEffect(()=>{
-    onContext?.({draft:text,materials:files.readyItems.map(({name,text})=>({name,text}))});
-  },[text,files.readyItems,onContext]);
+    onContext?.({draft:text,materials:files.materials});
+  },[text,files.materials,onContext]);
   const previousCompletion=useRef(complete);
   const online=plan.source==="model";
   const busy=reader.status==="reading" || reader.reviewing;
 
   useEffect(()=>{
     let failed=false;
-    try { localStorage.setItem(paperKey(sessionId),JSON.stringify({...paper,rootId:plan.id,files:files.readyItems})); }
+    try { localStorage.setItem(paperKey(sessionId),JSON.stringify({...paper,rootId:plan.id,files:files.readyItems.filter(item=>!item.ocrFile && !item.image)})); }
     catch {failed=true;}
     const frame=requestAnimationFrame(()=>setStorageFailed(failed));
     return ()=>cancelAnimationFrame(frame);
@@ -127,7 +127,7 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
             }}/>
             {feedback && <div className="wd-review" role="status"><MarkdownView source={feedback}/></div>}
             <div className="wd-footer">
-              {online && <label className="wd-auto" title="换行时将演算和本页附件发给已连接的模型，可能产生费用">
+              {online && <label className="wd-auto" title="换行只发送演算文字和文字附件。">
                 <input type="checkbox" role="switch" checked={paper.auto} onChange={reader.toggleAuto}/>
                 <span>换行自动识别</span>
               </label>}
@@ -135,7 +135,7 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
                 {busy ? <><LoaderCircle size={15} className="wb-spin"/>{reader.reviewing?"正在检查…":"正在识别…"}</> :
                   complete ? <><CircleCheck size={15}/>已推出结论</> :
                   reader.status==="empty" && !conclusions.length ? "暂未发现关键结论" :
-                  storageFailed ? null : <><CheckCheck size={15}/>已保存</>}
+                  files.hasImages ? "图片仅本次使用" : storageFailed ? null : <><CheckCheck size={15}/>已保存</>}
               </div>
               {online && <div className="wd-review-actions">
                 <select aria-label="推导反馈方式" value={style} disabled={reader.reviewing}
@@ -154,7 +154,7 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
       </div>
       {storageFailed && <p className="wd-notice" role="alert">无法写入浏览器存储，请在离开前复制演算。</p>}
       {online && <p className="wd-note">{paper.auto ?
-        "换行后会把演算和本页附件发给已连接的模型，可能产生费用。" :
+        "换行后会把演算和文字附件发给已连接的模型，可能产生费用。" :
         "自动识别已关闭。点击「检查推导」可更新结论并查看反馈。"}</p>}
   </>;
   if("onContext" in props)return <div className="wb-desk wd-compact">{board}</div>;

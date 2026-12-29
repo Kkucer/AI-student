@@ -5,21 +5,30 @@ import { useId, useRef, useState } from "react";
 import { StudyAttachmentList, useStudyAttachments } from "@/components/why/study-attachments";
 import { MarkdownEditor } from "@/components/writing/markdown-editor";
 import { examAnswerLimit } from "@/lib/exam/paper";
-import { attachmentAccept } from "@/lib/whyboard/attachments";
+import { attachmentAccept, type StudyMaterial } from "@/lib/whyboard/attachments";
+import { resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
 import "../why/learn.css";
 
+export type ExamSubmission=(signal:AbortSignal)=>Promise<{answer:string;materials?:StudyMaterial[]}>;
+
+function formatAnswer(draft:string,items:StudyMaterial[]) {
+  const images=items.filter(item=>item.image);
+  const answer=[draft.trim(),...items.map(item=>item.image ? `附图 ${images.indexOf(item)+1}：${item.name}` : "### 附件："+item.name+"\n\n"+item.text)].filter(Boolean).join("\n\n");
+  return {answer,materials:images.length ? images : undefined};
+}
+
 export function ExamAnswer({ label, submitLabel="提交作答", busy, onSubmit }: {
-  label:string; submitLabel?:string; busy:boolean; onSubmit:(answer:string)=>void;
+  label:string; submitLabel?:string; busy:boolean; onSubmit:(resolve:ExamSubmission)=>void;
 }) {
   const id=useId();
   const [draft,setDraft]=useState("");
   const fileInput=useRef<HTMLInputElement>(null);
   const attachments=useStudyAttachments();
   const failed=attachments.items.some(item=>item.status==="failed");
-  const answer=[draft.trim(),...attachments.materials.map(({name,text})=>"### 附件："+name+"\n\n"+text)].filter(Boolean).join("\n\n");
+  const {answer}=formatAnswer(draft,attachments.materials);
   const tooLong=answer.length>examAnswerLimit;
   const canSubmit=!!answer && !busy && !attachments.importing && !failed && !tooLong;
-  const submit=()=>{if (canSubmit) onSubmit(answer);};
+  const submit=()=>{if (canSubmit) onSubmit(async signal=>formatAnswer(draft,await resolveStudyMaterials(attachments.materials,signal)));};
 
   return <form className="ex-answer" aria-label={label} onSubmit={event=>{event.preventDefault(); submit();}}
     onDragOver={event=>{if (!busy && event.dataTransfer.types.includes("Files")) event.preventDefault();}}

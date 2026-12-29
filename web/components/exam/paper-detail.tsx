@@ -6,7 +6,7 @@ import { MarkdownView } from "@/components/markdown";
 import { paperStatus, questionResolved, wrongQuestions, type ExamPaper, type PaperGrade } from "@/lib/exam/paper";
 import { syncPaperLearning } from "@/lib/exam/paper-learning";
 import { updateExamPaper } from "@/lib/exam/paper-store";
-import { ExamAnswer } from "./answer";
+import { ExamAnswer, type ExamSubmission } from "./answer";
 import { PaperChat } from "./paper-chat";
 import { examError, readGrades, readMarkdown, requestExamWork } from "./request";
 
@@ -62,9 +62,10 @@ export function PaperDetail({paper,backLabel,onBack}:{paper:ExamPaper;backLabel:
     finally { if (request.current===controller) {request.current=null;setBusy(null);} }
   }
 
-  function grade(answer:string) {
+  function grade(resolve:ExamSubmission) {
     void run("grade",async signal=>{
-      const result=await requestExamWork({action:"grade",topics:paper.topics,questions:paper.questions,answer},signal);
+      const {answer,materials}=await resolve(signal);
+      const result=await requestExamWork({action:"grade",topics:paper.topics,questions:paper.questions,answer,materials},signal);
       signal.throwIfAborted();
       const grades=readGrades(result.grades,paper.questions);
       const saved=updateExamPaper(paper.id,current=>{
@@ -100,10 +101,11 @@ export function PaperDetail({paper,backLabel,onBack}:{paper:ExamPaper;backLabel:
     });
   }
 
-  function retry(answer:string) {
+  function retry(resolve:ExamSubmission) {
     if (!question || resolved) return;
     void run("repair",async signal=>{
-      const result=await requestExamWork({action:"repair",topics:paper.topics,questions:[question],answer,variant},signal);
+      const {answer,materials}=await resolve(signal);
+      const result=await requestExamWork({action:"repair",topics:paper.topics,questions:[question],answer,variant,materials},signal);
       signal.throwIfAborted();
       const [grade]=readGrades(result.grades,[question]);
       const saved=updateExamPaper(paper.id,current=>{

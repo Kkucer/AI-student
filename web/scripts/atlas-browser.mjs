@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chooseTheme } from "./choose-theme.mjs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
@@ -120,10 +121,48 @@ try {
   assert.equal(await ties.count(),1);
   await page.locator('.ka-node[data-topic="angular-momentum"]').click();
   assert.equal(await ties.count(),0);
+  const verifyWires=async selected=>{
+    const [main,secondary]=await page.locator(".ka-lines").evaluate(svg=>["primary","secondary"].map(kind=>
+      Number(getComputedStyle(svg.querySelector(`.ka-wires-${kind}:not([data-active])`)).opacity)));
+    assert.ok(main>secondary && secondary>0);
+    if(selected) assert.ok(main<=.13 && secondary<=.05);
+    else assert.ok(main>=.25 && secondary>=.08);
+    const wires=await page.locator(".ka-wire").evaluateAll(paths=>paths.map(path=>({
+      from:path.dataset.from,to:path.dataset.to,muted:!path.parentElement.hasAttribute("data-active"),
+      primary:path.parentElement.classList.contains("ka-wires-primary"),
+      width:parseFloat(getComputedStyle(path).strokeWidth),opacity:Number(getComputedStyle(path.parentElement).opacity),
+    })));
+    assert.ok(wires.some(wire=>wire.muted));
+    if(selected) assert.ok(wires.some(wire=>!wire.muted));
+    for(const wire of wires){
+      assert.equal(wire.muted,wire.from!==selected && wire.to!==selected);
+      if(wire.muted) assert.equal(wire.opacity,wire.primary ? main : secondary);
+      else if(wire.primary) assert.ok(wire.width>=2 && wire.opacity>=.9);
+      else assert.ok(wire.width<2 && wire.opacity>.5 && wire.opacity<.9);
+    }
+    return [main,secondary];
+  };
+  const dark=await verifyWires();
+  assert.equal(dark[0],.56);
+  await page.locator('.ka-node[data-topic="angular-momentum"]').click();
+  await verifyWires("angular-momentum");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await verifyWires(),dark);
+  await chooseTheme(page,"暖纸");
+  await page.locator('.ka-node[data-topic="atlas-trees"]').hover();
+  const light=await verifyWires();
+  assert.ok(light[0]<dark[0]);
+  await shot("atlas-overview-light");
   await page.locator('.ka-node[data-topic="atlas-trees"]').click();
   assert.equal(await ties.count(),0);
+  await verifyWires("atlas-trees");
+  await shot("atlas-overview-light-selected");
   await page.locator('.ka-node[data-topic="cross-product"]').click();
   assert.equal(await ties.count(),1);
+  await verifyWires("cross-product");
+  await page.locator('.ka-node[data-topic="cross-product"]').click();
+  assert.deepEqual(await verifyWires(),light);
+  await chooseTheme(page,"青墨");
   await button("还原缩放").click();
   await button("缩小全图").click();
   assert.equal(await button("还原缩放").textContent(),"85%");
@@ -164,14 +203,14 @@ try {
     return title.height>0 && title.bottom<=map.top && map.bottom<=modes.top;
   }),"切换复习方式后知识点标题仍应位于关系图上方");
   await page.setViewportSize({width:375,height:812});
-  await button("切换明暗主题").click();
+  await chooseTheme(page,"暖纸");
   await checkOverflow();
   await shot("review-mobile-light");
   await page.waitForFunction(()=>{
     const rect=document.querySelector('.rv-queue button[aria-pressed=true]')?.getBoundingClientRect();
     return rect && rect.right>0 && rect.left<innerWidth;
   });
-  await button("切换明暗主题").click();
+  await chooseTheme(page,"青墨");
   await page.setViewportSize({width:1440,height:900});
   await page.locator('.rv-map .ka-neighbor[data-topic="atlas-limits"]').click();
   await hub("atlas-limits").waitFor();
@@ -264,6 +303,7 @@ try {
   const beforeCheck=await positions();
   await node("angular-momentum").click();
   assert.equal(await selected.count(),1);
+  await verifyWires("angular-momentum");
   assert.equal(await ties.count(),1);
   assert.deepEqual(await positions(),beforeCheck);
   assert.equal(await node("cross-product").getAttribute("aria-checked"),"false");
@@ -410,6 +450,79 @@ try {
     }
     await shot("atlas-"+width);
   }
+  // A long file and an atlas spanning multiple legacy batches still take one extraction and comparison.
+  const introduction="力矩描述力对物体的转动作用。";
+  const ending="转动惯量与质量分布以及选定的转轴有关。";
+  const material=introduction+"\n"+"理论力学课程讲义（重复页眉）\n".repeat(2000)+
+    Array.from({length:1500},(_,i)=>`第 ${i+1} 个例题讨论刚体的转动运动与受力分析。\n`).join("")+ending;
+  const upload = {name:"刚体力学.md",mimeType:"text/markdown",buffer:Buffer.from(material)};
+  const notice = {...upload,name:"考试通知.md",buffer:Buffer.from("下周三考动量定理，请准时参加。")};
+  const requests=[];
+  let hold=false;
+  let release;
+  const pause=new Promise(resolve=>{release=resolve;});
+  await page.route("**/api/atlas/import",async route=>{
+    const body=route.request().postDataJSON();
+    requests.push(body);
+    if(body.action==="extract" && body.name===notice.name) return route.fulfill({json:{topics:[],links:[]}});
+    if(body.action==="extract") return route.fulfill({json:{topics:[
+      {id:"p1",title:"力矩",subject:"物理",summary:introduction,quote:introduction,mode:"concept"},
+      {id:"p2",title:"转动惯量",subject:"物理",summary:ending,quote:ending,mode:"concept"},
+    ],links:[{from:"p1",to:"p2",kind:"related"}]}});
+    if(hold) await pause;
+    return route.fulfill({json:{comparisons:body.candidates.map(({id})=>({id,matches:id==="torque"?[{id:"p1",relation:"same"}]:[]}))}}).catch(()=>{});
+  });
+  await button("导入学习资料").click();
+  const panel=page.locator("#ka-import-panel");
+  const input=panel.locator('input[type="file"]').first();
+  const initialCount=await page.locator(".ka-index-row").count();
+  assert.ok(initialCount>24);
+  const beforeSkip=await snapshot();
+  await input.setInputFiles([{...upload,name:"空白.md",buffer:Buffer.alloc(0)},
+    {...upload,name:"空格.md",buffer:Buffer.from(" \n \t")},
+    {...upload,name:"页码.md",buffer:Buffer.from("## 第 1 页\n## 第 2 页")},notice]);
+  await panel.getByText("已处理完毕，图谱未改动。").waitFor();
+  await panel.getByText("已跳过 4 份未提炼出知识点的文件。").waitFor();
+  assert.equal(await panel.locator("details").count(),0);
+  assert.deepEqual(requests.map(item=>[item.action,item.name]),[["extract",notice.name]]);
+  assert.deepEqual(await snapshot(),beforeSkip);
+  requests.length=0;
+  await input.setInputFiles(upload);
+  await panel.getByText("新增：转动惯量").waitFor();
+  await panel.getByText("匹配已有：力矩").waitFor();
+  await panel.getByText(/1 份长文使用了原文节选/).waitFor();
+  assert.deepEqual(requests.map(item=>item.action),["extract","compare"]);
+  assert.ok(requests[0].text.length<=24000 && requests[0].text.startsWith(introduction) && requests[0].text.endsWith(ending));
+  assert.equal(requests[0].text.split("重复页眉").length,2);
+  assert.ok(requests[1].candidates.length<=12 && requests[1].candidates.some(item=>item.id==="torque"));
+  assert.equal(await page.locator(".ka-index-row").count(),initialCount+1);
+  const imported=(await snapshot()).map(row=>JSON.parse(row)).filter(item=>item.kind==="imported");
+  assert.equal(imported.length,2);
+  assert.ok(imported.some(item=>item.topicId==="torque" && item.evidence.includes(introduction)));
+  assert.ok(imported.some(item=>item.evidence.includes(ending) && !item.evidence.includes("[…]")));
+  console.log(`图谱导入：${material.length} → ${requests[0].text.length} 字符，${initialCount} → ${requests[1].candidates.length} 个候选，${requests.length} 次请求。`);
+  await checkOverflow();
+  await shot("atlas-import");
+  const saved=await snapshot();
+  hold=true;
+  await input.setInputFiles({...upload,name:"停止导入.md"});
+  await panel.getByText(/个候选知识点比对/).waitFor();
+  await button("停止导入").click();
+  await panel.getByText(/已停止/).waitFor();
+  release();
+  assert.deepEqual(await snapshot(),saved);
+  hold=false;
+  requests.length=0;
+  await input.setInputFiles([notice,{...upload,name:"编码错误.md",buffer:Buffer.from([0xff,0xfe])},
+    {...upload,name:"讲义.md",buffer:Buffer.from(introduction+ending)}]);
+  await panel.getByText(/3 \/ 3 份文件已处理 · 已整理 2 个知识点/).waitFor();
+  await panel.getByText("已跳过 1 份未提炼出知识点的文件。").waitFor();
+  await panel.getByText("1 份文件有提示").click();
+  await panel.getByText(/编码错误.md · 无法读取/).waitFor();
+  assert.deepEqual(requests.map(item=>item.action),["extract","extract","compare"]);
+  const added=(await snapshot()).filter(row=>!saved.includes(row)).map(row=>JSON.parse(row));
+  assert.deepEqual(added.map(item=>item.materialName),["讲义.md","讲义.md"]);
+  await checkOverflow();
   // A separate browser profile holds precisely one record for the empty/restore path.
   const solo=await browser.newPage({baseURL:base.origin,viewport:{width:1280,height:800},reducedMotion:"reduce"});
   solo.setDefaultTimeout(8000);

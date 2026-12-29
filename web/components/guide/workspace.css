@@ -32,8 +32,7 @@
 .wg-actions, .wg-options { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-top: 24px; }
 .wg-stage .wb-button, .wg-stage .wb-quiet-button { gap: 9px; font-size: 15px; font-weight: 560; padding: 10px 20px; }
 .wg-stage .wb-button { background: var(--scene-action); color: var(--scene-action-ink); }
-.wg-stage .wb-button:hover { background: light-dark(var(--scene-action-hover), #ceeff6); }
-.wg-stage .wb-quiet-button { border-color: light-dark(var(--scene-edge), #86a1a9); background: var(--scene-subtle); }
+.wg-stage .wb-quiet-button { border-color: var(--scene-edge); background: var(--scene-subtle); }
 .wg-stage .wb-quiet-button:hover { background: var(--scene-panel); }
 .wg-stage .wg-link:disabled { opacity:.6; }
 .wg-stage summary { cursor:pointer; font-size:14px; color:var(--muted); padding:10px 0; min-height:44px; }
@@ -45,19 +44,19 @@
 .wg-reading[data-chat=true] .wg-reading-layout { width:100%; grid-template-columns:minmax(0,1.9fr) minmax(296px,1fr); gap:clamp(16px,2.5vw,36px); }
 .wg-body {
   --reader-pad:clamp(26px,4vw,54px);
-  min-width:0; border:1px solid light-dark(var(--line), #43636e); border-radius:24px; background:light-dark(var(--scene-surface), #142b35);
+  min-width:0; border:1px solid var(--line); border-radius:24px; background:var(--scene-surface);
   box-shadow:0 22px 70px light-dark(#3031250f, #0411193d); padding:0 var(--reader-pad);
 }
-.wg-reader-heading { padding:clamp(26px,3.4vw,44px) 0 24px; border-bottom:1px solid light-dark(var(--line), #44606a); }
+.wg-reader-heading { padding:clamp(26px,3.4vw,44px) 0 24px; border-bottom:1px solid var(--line); }
 .wg-reader-heading::before { content:""; display:block; background:var(--gold); width:35px; height:3px; border-radius:3px; margin-bottom:19px; }
 .wg-reading .wg-body h1 { font-size:clamp(22px,2.1vw,30px); margin:0; font-weight:570; letter-spacing:-.025em; line-height:1.4; text-wrap:pretty; }
 .wg-reading .wg-body .cx-reading {
   width:100%; background:transparent; border:0; padding:28px 0 34px; border-radius:0;
   -webkit-backdrop-filter:none; backdrop-filter:none;
 }
-.wg-reading .cx-prose { line-height:1.96; font-size:clamp(16px,1.24vw,18px); color:light-dark(var(--ink), #e1eeef); }
+.wg-reading .cx-prose { line-height:1.96; font-size:clamp(16px,1.24vw,18px); color:var(--ink); }
 .wg-reading .cx-prose .katex-display {
-  margin:1.1em 0; padding:16px 18px; background:light-dark(var(--scene-subtle), #0d212b); color:light-dark(var(--ink), #d5edf2); border-radius:10px; line-height:1.45;
+  margin:1.1em 0; padding:16px 18px; background:var(--scene-subtle); color:var(--ink); border-radius:10px; line-height:1.45;
 }
 .wg-reading .wg-preparing { margin-bottom:0; }
 .wg-reading .cx-section-heading h2 { font-size:clamp(18px,1.45vw,22px); color:var(--gold); font-weight:530; }
@@ -66,7 +65,7 @@
 .wg-reading-end { border-top:1px solid var(--thin); padding-top:22px; }
 .wg-preparing { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:30px 0; padding:16px 18px; border:1px solid var(--thin); border-radius:14px; background:var(--scene-subtle); color:var(--muted); line-height:1.7; }
 .wg-preparing .wb-button { margin-left:auto; flex:none; }
-.wg-atlas-status { display:flex; align-items:center; flex-wrap:wrap; gap:8px; width:min(100%,808px); margin:10px auto 0 !important; padding:10px 13px; border:1px solid var(--thin); border-radius:12px; background:var(--scene-subtle); color:var(--muted); font-size:13px; line-height:1.6; }
+.wg-atlas-status { display:flex; align-items:center; gap:6px; margin:0; color:var(--muted); font-size:13px; line-height:1.5; }
 .wg-atlas-status .wb-inline-action { flex:none; }
 .wg-references { min-width:0; display:flex; flex-wrap:wrap; gap:0 24px; margin:12px 0 -10px; }
 .wg-references details[open] { flex:1 0 100%; min-width:0; margin-bottom:8px; }
@@ -86,13 +85,13 @@
   display:grid; grid-template-columns:20px minmax(0,1fr); align-items:center; gap:10px;
   min-width:0; width:100%; min-height:52px; border:1px solid var(--thin); border-radius:12px;
   text-align:left; color:var(--ink); font-size:16px; line-height:1.65;
-  background:light-dark(#fbfbf8,#19343f); padding:9px 16px;
+  background:var(--scene-subtle); padding:9px 16px;
   transition:background .16s, border-color .16s;
 }
 .wg-choices button:enabled:is(:hover,:focus-visible) { border-color:var(--blue); background:var(--scene-selected); }
 .wg-choices button[data-result]:disabled { opacity:1; }
 .wg-choices button[data-result=right] { background:var(--scene-success); border-color:var(--green); }
-.wg-choices button[data-result=wrong] { background:var(--scene-warning); border-color:light-dark(#dfc088,#b69161); }
+.wg-choices button[data-result=wrong] { background:var(--scene-error); border-color:light-dark(#c77969,#e8a496); }
 .wg-letter { color:var(--blue); font-size:14px; font-weight:600; }
 .wg-choices button[data-result=right] .wg-letter { color:var(--green); }
 .wg-choices button[data-result=wrong] .wg-letter { color:var(--gold); }
@@ -105,7 +104,7 @@
 .wg-previous summary { display:flex; align-items:center; gap:6px; color:var(--green); }
 .wg-previous[open] { padding-bottom:12px; }
 .wg-write { margin-top:22px; padding:18px; background:var(--sheet); border:1px solid var(--scene-edge); border-radius:18px; }
-.wg-write:focus-within { border-color:var(--blue); }
+:where(:root:not([data-pointer-focus])) .wg-write:focus-within { border-color:var(--blue); }
 .wg-write textarea { display:block; width:100%; min-height:88px; padding:0; resize:vertical; color:inherit; font:inherit; outline:none; border:none; background:none; }
 .wg-write textarea::placeholder { color:var(--muted); }
 .wg-write-actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-top:10px; }
@@ -131,7 +130,7 @@
 @media(max-width:720px) {
   .wg-stage { padding-bottom:34px; }
   .wg-reading[data-chat=true] .wg-reading-layout { grid-template-columns:minmax(0,1fr); }
-  .wg-reading[data-chat=true] .cx-conversation { background:light-dark(var(--scene-surface), #1b343e); }
+  .wg-reading[data-chat=true] .cx-conversation { background:var(--scene-surface); }
   .wg-body { --reader-pad:clamp(16px,4vw,24px); border-radius:18px; }
   .wg-reader-heading { padding-block:24px 18px; }
   .wg-reader-heading::before { margin-bottom:14px; }

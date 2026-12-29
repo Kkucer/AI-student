@@ -1,6 +1,6 @@
 import { readStudyFocus } from "../knowledge-atlas/study-focus";
 import type { AtlasCandidate } from "../knowledge-atlas/placement";
-import { attachmentCount, attachmentTextLimitForName, type StudyMaterial } from "./attachments";
+import { attachmentCount, attachmentTextLimitForName, fileExtension, importKind, studyImageUrlLimit, type StudyMaterial } from "./attachments";
 import type { BoardRequest, ChatTurn, StudyActivity } from "./types";
 import { proofLimit } from "./free-proof";
 
@@ -30,12 +30,17 @@ function readHistory(input: unknown): ChatTurn[] | undefined {
     return { role: item.role, content: item.content.trim() };
   });
 }
-function readMaterials(input: unknown): StudyMaterial[] | undefined {
+export function readMaterials(input: unknown): StudyMaterial[] | undefined {
   if (input === undefined) return;
   if (!Array.isArray(input) || !input.length || input.length > attachmentCount) return invalid();
   return input.map(item => {
-    if (!isRecord(item) || !hasOnly(item, ["name", "text"]) ||
-        !readable(item.name, 160) || !readable(item.text, attachmentTextLimitForName(item.name))) return invalid();
+    if (!isRecord(item) || !readable(item.name, 160)) return invalid();
+    if (item.image !== undefined) {
+      if (!hasOnly(item,["name","text","image"]) || item.text !== "" || importKind(fileExtension(item.name)) !== "image" ||
+          typeof item.image !== "string" || item.image.length > studyImageUrlLimit || !/^data:image\/(png|jpeg);base64,/.test(item.image)) return invalid();
+      return { name:item.name.trim(), text:"", image:item.image };
+    }
+    if (!hasOnly(item, ["name", "text"]) || !readable(item.text, attachmentTextLimitForName(item.name))) return invalid();
     return { name: item.name.trim(), text: item.text.trim() };
   });
 }
@@ -63,6 +68,39 @@ export function parseBoardRequest(input: unknown): BoardRequest {
   const memory = typeof input.memory === "string" ? input.memory.trim() : "";
   const context = { source, ...(memory ? {memory} : {}) } as const;
   const allowed = (...keys: string[]) => hasOnly(input, ["action", "source", "memory", ...keys]);
+  if (input.action==="inspectOcr") {
+    const {pages}=input;
+    if (source!=="model" || !hasOnly(input,["action","source","pages"]) || !Array.isArray(pages) || !pages.length ||
+        pages.length>attachmentCount || !pages.every(page=>readable(page,24_000) && !/data:image\//i.test(page)) ||
+        pages.join("").length>24_000) return invalid();
+    return {action:"inspectOcr",source,pages};
+  }
+  if(input.action==="reading"){
+    if(source!=="model")return invalid();
+    const {mode,selections,question,quote,draft,history}=input;
+    const fields=(...keys:string[])=>hasOnly(input,["action","source","mode",...keys]);
+    if(mode==="annotate"){
+      const {lines,cropPng,screen}=input;
+      if(screen!==undefined && (screen!==true || cropPng!==undefined))return invalid();
+      if(cropPng!==undefined && (typeof cropPng!=="string" || cropPng.length>760_000 || !cropPng.startsWith("iVBORw0KGgo")))return invalid();
+      if(!fields("question","lines","history","cropPng","screen") || !readable(question,6000) || !Array.isArray(lines) ||
+         (!lines.length && !cropPng) || lines.length>120 || !lines.every(line=>readable(line,12_000)) || lines.join("\n").length>12_000)return invalid();
+      return {action:"reading",source,mode,question,lines,history:readHistory(history),...(cropPng && {cropPng}),...(screen && {screen:true as const})};
+    }
+    if(mode==="organize"){
+      if(!fields("selections") || !Array.isArray(selections) || !selections.length || selections.length>32 ||
+        !selections.every(s=>readable(s,36_000)) || selections.join("").length>36_000)return invalid();
+      return {action:"reading",source,mode,selections};
+    }
+    if((mode!=="ask" && mode!=="hint" && mode!=="explain" && mode!=="feedback") ||
+      !fields("question","quote",...(mode==="ask"?["history"]:mode==="feedback"?["draft"]:[])) ||
+      !readable(question,6000) || (quote!=="" && !readable(quote,12_000)))return invalid();
+    if(mode==="feedback"){
+      if(!readable(draft,12_000))return invalid();
+      return {action:"reading",source,mode,question,quote,draft};
+    }
+    return {action:"reading",source,mode,question,quote,history:readHistory(history)};
+  }
   if(input.action==="chapter"){
     const {book,title,lessons}=input;
     if(source!=="model" || !hasOnly(input,["action","source","book","title","lessons"]) ||
@@ -143,6 +181,7 @@ export function parseBoardRequest(input: unknown): BoardRequest {
         (input.style!==undefined && (input.review!==true || (input.style!=="first" && input.style!=="hint" && input.style!=="strict" && input.style!=="compare"))) ||
         (input.review!==undefined && typeof input.review!=="boolean") || (!input.review && input.prerequisites!==undefined)) return invalid();
     const materials=readMaterials(input.materials);
+    if (!input.review && materials?.some(item=>item.image)) return invalid();
     if (!readable(input.text,proofLimit) && !(input.text==="" && materials)) return invalid();
     return {action:"recognize",...context,source,planId,text:input.text,materials,review:input.review===true,style:input.style,
       prerequisites:readAtlasTopics(input.prerequisites)};

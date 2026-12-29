@@ -8,6 +8,7 @@ import { ArrowRight, ExternalLink, RefreshCw } from "lucide-react";
 import { modelProviders, readTarget, targetIdentity } from "@/lib/tutor-provider";
 import { readStudyResponse, streamType, type OnPreview } from "@/lib/whyboard/stream";
 import { lessonSnapshot } from "@/lib/whyboard/resume";
+import { resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
 import type { ChapterRequest, ConceptPlan, LessonRequest, ListenRequest, Plan, ResumeRequest } from "@/lib/whyboard/types";
 import { isRecord } from "@/lib/whyboard/validation";
 import { useConnection, type Connection } from "./connection";
@@ -69,6 +70,9 @@ export function LessonAccess({plan,children}:{plan:Plan|ConceptPlan;children:Rea
     return ()=>{mounted.current=false;pending.current?.finish();};
   },[]);
   const request=useCallback<RequestLesson>(async (input,signal,options={})=>{
+    if ("materials" in input && input.materials?.some(item=>item.ocrFile)) {
+      input={...input,materials:await resolveStudyMaterials(input.materials,signal)};
+    }
     const {planId}=input;
     const liveId=()=>input.source==="model" ? aliases.current.get(planId) ?? readAlias(planId) : planId;
     async function send(id:string) {

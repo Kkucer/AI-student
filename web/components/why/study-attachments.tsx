@@ -11,6 +11,7 @@ export function useStudyAttachments(initial: ReadyStudyAttachment[] = []) {
   const [items, setItems] = useState<Attachment[]>(initial);
   const [problem, setProblem] = useState<{ message: string; scope?: string } | null>(null);
   const readyItems = useMemo(() => items.filter(item => item.status === "ready"), [items]);
+  const materials = useMemo(() => readyItems.map(({ name, text, ocrFile }) => ({ name, text, ...(ocrFile && { ocrFile }) })), [readyItems]);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
@@ -68,8 +69,18 @@ export function useStudyAttachments(initial: ReadyStudyAttachment[] = []) {
   return {
     items, readyItems, error: problem?.message ?? "", errorScope: problem?.scope, add, remove, move,
     importing: items.some(item => item.status === "reading"),
-    materials: readyItems.map(({ name, text }) => ({ name, text })),
+    materials, hasImages: materials.some(item => !!item.ocrFile),
   };
+}
+
+function Thumbnail({file}:{file:File}) {
+  const element=useRef<HTMLSpanElement>(null);
+  useEffect(()=>{
+    const url=URL.createObjectURL(file);
+    if (element.current) element.current.style.backgroundImage=`url("${url}")`;
+    return ()=>URL.revokeObjectURL(url);
+  },[file]);
+  return <span ref={element} className="wb-attachment-preview" aria-hidden="true"/>;
 }
 
 export function StudyAttachmentList({ items, error, disabled, onRemove }: {
@@ -80,7 +91,8 @@ export function StudyAttachmentList({ items, error, disabled, onRemove }: {
     {error && <p className="wb-attachment-error" role="alert">{error}</p>}
     {items.length > 0 && <ul aria-label="已选文件">
       {items.map(item => <li className="wb-attachment" key={item.id} data-status={item.status}>
-        {item.status === "reading" ? <LoaderCircle size={17} className="wb-spin" aria-hidden="true" /> : <FileText size={17} aria-hidden="true" />}
+        {item.status === "reading" ? <LoaderCircle size={17} className="wb-spin" aria-hidden="true" /> :
+          item.status === "ready" && item.ocrFile ? <Thumbnail file={item.ocrFile}/> : <FileText size={17} aria-hidden="true" />}
         <div className="wb-attachment-file">
           <span className="wb-attachment-name" title={item.name}>{item.name}</span>
           {item.status === "reading" && <span className="wb-attachment-detail" role="status">{item.label}</span>}

@@ -1,7 +1,7 @@
 "use client";
 
 import { InlineMath } from "@/components/inline-math";
-import { memo, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, Minus, Plus, Scaling } from "lucide-react";
 import { TopicCheck } from "./topic-check";
 import { labelText } from "@/lib/markdown-math";
@@ -56,6 +56,7 @@ export function AtlasDiagram(props:DiagramProps) {
   const selectedId = graph.nodes.some(node => node.id === props.selectedId) ? props.selectedId : graph.nodes[0]?.id;
   const scroll = useRef<HTMLDivElement>(null);
   const selectedNode=graph.nodes.find(node=>node.id===selectedId);
+  const focused = props.active.size > 0 && graph.nodes.some(node => props.active.has(node.id));
   const selectedX=selectedNode?.x;
   const selectedY=selectedNode?.y;
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -106,6 +107,15 @@ export function AtlasDiagram(props:DiagramProps) {
   function pan(direction: number) {
     scroll.current?.scrollBy({ left: direction * 220, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }
+  const layers: Record<"secondary" | "primary" | "selectedSecondary" | "selectedPrimary", ReactElement[]> = {
+    secondary: [], primary: [], selectedSecondary: [], selectedPrimary: [],
+  };
+  for (const edge of graph.edges) {
+    const active = props.active.has(edge.from) || props.active.has(edge.to);
+    const layer = active ? (edge.primary ? layers.selectedPrimary : layers.selectedSecondary)
+      : (edge.primary ? layers.primary : layers.secondary);
+    layer.push(<AtlasWire key={JSON.stringify([edge.from, edge.to])} edge={edge} active={active} arrowId={arrowId}/>);
+  }
   return <div className="ka-plot-column">
     <div className="ka-overview-tools">
         <label><select aria-label="跳转到学科" value="" onChange={event => {
@@ -130,10 +140,12 @@ export function AtlasDiagram(props:DiagramProps) {
         {graph.bands.map(band => <div key={band.subject} className="ka-band" style={{top:band.top,height:band.bottom-band.top}} data-subject={band.subject}>
           <h2>{band.subject}</h2>
         </div>)}
-        <svg width={graph.width} height={graph.height} className="ka-lines" aria-hidden="true" focusable="false">
+        <svg width={graph.width} height={graph.height} className="ka-lines" data-focused={focused} aria-hidden="true" focusable="false">
           <defs>{["ordinary", "selected"].map(kind => <marker id={`${arrowId}-${kind}`} key={kind} markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M 1 1 L 5.5 3.5 L 1 6" fill="none" stroke={kind === "selected" ? "var(--ka-accent)" : "var(--ka-wire)"} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"/></marker>)}</defs>
-          {graph.edges.map(edge => <AtlasWire key={JSON.stringify([edge.from, edge.to])}
-            edge={edge} active={props.active.has(edge.from) || props.active.has(edge.to)} arrowId={arrowId}/>)}
+          <g className="ka-wires-secondary">{layers.secondary}</g>
+          <g className="ka-wires-primary">{layers.primary}</g>
+          <g className="ka-wires-secondary" data-active="true">{layers.selectedSecondary}</g>
+          <g className="ka-wires-primary" data-active="true">{layers.selectedPrimary}</g>
         </svg>
         {graph.nodes.map(node => <button type="button" key={node.id} ref={el => { if (el) buttons.current.set(node.id, el); else buttons.current.delete(node.id); }}
           className="ka-node" data-topic={node.id} data-subject={node.subject} data-status={node.status}

@@ -1,11 +1,13 @@
 import { atlasContext, recordLearningBatch } from "../learning-agent/memory";
 import { attachmentDisplayName, cleanAttachmentText, fileExtension, importKind } from "../whyboard/attachments";
+import { resolveStudyMaterials } from "../whyboard/resolve-materials";
 import { getTopic } from "./topics";
 import type { AtlasCandidate, AtlasPlacement } from "./placement";
 import type { TopicDetail } from "./topic-details";
-import {
-  atlasImportCandidateBatch, materialChunks, type ImportComparison, type ImportOutline,
-} from "./import-protocol";
+import { importPointKey, type ImportComparison, type ImportOutline } from "./import-protocol";
+import { hasImportContent, importCandidates, prepareImportText } from "./import-selection";
+
+export type ImportedPoint = { id: string; title: string; existing: boolean };
 
 export function atlasFileName(file: File) {
   return attachmentDisplayName(file.webkitRelativePath || file.name);
@@ -32,7 +34,7 @@ function delay(ms: number, signal: AbortSignal) {
   });
 }
 
-async function analyze<T>(input: object, signal: AbortSignal, splitOnInvalid = false): Promise<T> {
+async function analyze<T>(input: object, signal: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try {
@@ -46,15 +48,13 @@ async function analyze<T>(input: object, signal: AbortSignal, splitOnInvalid = f
       return data as T;
     } catch (error) {
       signal.throwIfAborted();
-      if (attempt >= 2 || (error instanceof ImportRequestError &&
-          (!([429, 502, 503, 504].includes(error.status)) || (splitOnInvalid && error.status === 502)))) throw error;
-      await delay(1800 * 2 ** attempt, signal);
+      // Invalid replies already get a targeted retry on the server.
+      if ("materials" in input || attempt >= 1 || (error instanceof ImportRequestError && ![429, 503].includes(error.status)) ||
+          (error instanceof Error && error.name === "TimeoutError")) throw error;
+      await delay(1800, signal);
     }
   }
 }
-
-const pointKey = (point: Pick<AtlasCandidate, "title" | "subject">) =>
-  point.subject + ":" + point.title.normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
 
 function compareTopic({ id, title, subject, summary }: AtlasCandidate): AtlasCandidate {
   return { id, title, subject, summary };
@@ -62,6 +62,7 @@ function compareTopic({ id, title, subject, summary }: AtlasCandidate): AtlasCan
 
 function excerpt(text: string, quote: string) {
   const offset = text.indexOf(quote);
+  if (offset < 0) throw new Error("无法在原文件中定位引文，请重新导入。");
   const start = Math.max(0, offset - 360);
   const end = Math.min(text.length, offset + quote.length + 580);
   return cleanAttachmentText(text.slice(start, end));
@@ -76,30 +77,19 @@ async function eventId(name: string, quote: string, placement: AtlasPlacement, d
 }
 
 async function saveOutline(outline: ImportOutline, text: string, name: string, progress: (message: string) => void, signal: AbortSignal) {
-  if (!outline.topics.length) return [];
   const previous = atlasContext();
-  const results: ImportComparison[] = [];
   const topics = outline.topics.map(compareTopic);
-  async function compare(candidates: AtlasCandidate[]) {
-    try {
-      const result = await analyze<{ comparisons: ImportComparison[] }>(
-        { action: "compare", topics, candidates }, signal, candidates.length > 1);
-      results.push(...result.comparisons);
-    } catch (error) {
-      if (!(error instanceof ImportRequestError) || error.status !== 502 || candidates.length < 2) throw error;
-      const middle = Math.floor(candidates.length / 2);
-      await compare(candidates.slice(0, middle));
-      await compare(candidates.slice(middle));
-    }
-  }
-  for (let start = 0; start < previous.length; start += atlasImportCandidateBatch) {
-    progress(`已提取 ${topics.length} 个知识点，正在比对已有图谱（${start} / ${previous.length}）…`);
-    await compare(previous.slice(start, start + atlasImportCandidateBatch));
+  const candidates = importCandidates(topics, previous);
+  let results: ImportComparison[] = [];
+  if (candidates.length) {
+    progress(`正在与图谱中的 ${candidates.length} 个候选知识点比对…`);
+    const result = await analyze<{ comparisons: ImportComparison[] }>({ action: "compare", topics, candidates }, signal);
+    results = result.comparisons;
   }
 
-  const latest = atlasContext();
+  const latest = candidates.length ? atlasContext() : previous;
   const latestById = new Map(latest.map(item => [item.id, item]));
-  const byKey = new Map(latest.map(item => [pointKey(item), item]));
+  const byKey = new Map(latest.map(item => [importPointKey(item), item]));
   const newIds = new Map<string, string>();
   const placements = new Map<string, AtlasPlacement>();
   for (const point of outline.topics) {
@@ -107,7 +97,7 @@ async function saveOutline(outline: ImportOutline, text: string, name: string, p
       const relation = item.matches.find(match => match.id === point.id)?.relation;
       return relation && latestById.has(item.id) ? [{ id: item.id, relation }] : [];
     });
-    const key = pointKey(point);
+    const key = importPointKey(point);
     const matches = relations.filter(item => item.relation === "same").flatMap(item => latestById.get(item.id) ?? []);
     const exact = byKey.get(key);
     if (exact && !matches.some(item => item.id === exact.id)) matches.unshift(exact);
@@ -133,11 +123,11 @@ async function saveOutline(outline: ImportOutline, text: string, name: string, p
     else from.relatedIds.push(to.topicId);
   }
 
-  const assigned = new Set<string>();
+  const assigned = new Map<string, ImportedPoint>();
   const records = await Promise.all(outline.topics.map(async point => {
     const atlas = placements.get(point.id)!;
-    assigned.add(atlas.topicId);
     const existing = latestById.get(atlas.topicId);
+    assigned.set(atlas.topicId, { id: atlas.topicId, title: atlas.title, existing: Boolean(existing) });
     const id = await eventId(name, point.quote, atlas, point.details);
     return { id, topicId: atlas.topicId, title: atlas.title, atlas, kind: "imported" as const, source: "model" as const,
       materialName: name, summary: point.summary, evidence: excerpt(text, point.quote), topicDetails: point.details,
@@ -146,29 +136,36 @@ async function saveOutline(outline: ImportOutline, text: string, name: string, p
   }));
   signal.throwIfAborted();
   recordLearningBatch(records);
-  return [...assigned];
+  return [...assigned.values()];
 }
 
 export async function importAtlasFile(file: File, signal: AbortSignal, progress: (message: string) => void,
-  onSaved: (ids: string[]) => void, onExtracted: (count: number) => void) {
+  onExtracted: (titles: string[]) => void): Promise<{ points: ImportedPoint[]; sampled: boolean; notice?: string }> {
+  signal.throwIfAborted();
+  if (!file.size) return { points: [], sampled: false };
   const { importStudyMaterial } = await import("../whyboard/import-material");
   const name = atlasFileName(file);
   progress("正在读取资料…");
   const material = await importStudyMaterial(file, signal, progress, { full: true });
-  let batch = 0;
-  const problems: string[] = [];
-  for (const text of materialChunks(material.text)) {
-    progress(`正在提取第 ${++batch} 段的知识点…`);
-    try {
-      const outline = await analyze<ImportOutline>({ action: "extract", text, name }, signal);
-      onExtracted(outline.topics.length);
-      const saved = await saveOutline(outline, text, name, progress, signal);
-      if (saved.length) onSaved(saved);
-    } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof ImportRequestError && error.blocksImport) throw error;
-      problems.push(error instanceof Error ? error.message : "这一段分析未完成。");
-    }
+  signal.throwIfAborted();
+  const { text, sampled } = prepareImportText(material.text);
+  const [source]=material.ocrFile ? await resolveStudyMaterials([{name,text,ocrFile:material.ocrFile}],signal) : [];
+  if (source?.image) {
+    progress("正在提炼文件的核心知识点…");
+    const outline=await analyze<ImportOutline & {visualEvidence:string}>({action:"extract",materials:[source]},signal);
+    signal.throwIfAborted();
+    if (!outline.topics.length) return {points:[],sampled:false};
+    onExtracted(outline.topics.map(point=>point.title));
+    const points=await saveOutline(outline,outline.visualEvidence,name,progress,signal);
+    return {points,sampled:false};
   }
-  return [material.notice, problems.length && `${problems.length} 段分析未完成。首条提示：${problems[0]}`].filter(Boolean).join(" ");
+  const skipped = { points: [], sampled, notice: material.notice };
+  if (!hasImportContent(text)) return skipped;
+  progress(sampled ? "正在从各处原文节选提炼核心知识点…" : "正在提炼文件的核心知识点…");
+  const outline = await analyze<ImportOutline>({ action: "extract", text, name }, signal);
+  signal.throwIfAborted();
+  if (!outline.topics.length) return skipped;
+  onExtracted(outline.topics.map(point => point.title));
+  const points = await saveOutline(outline, material.text, name, progress, signal);
+  return { points, sampled, notice: material.notice };
 }

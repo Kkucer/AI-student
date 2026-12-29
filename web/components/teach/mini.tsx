@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { BookmarkPlus, Check, Lightbulb, LoaderCircle, LocateFixed, MessageCircle, Plus, Speech, X } from "lucide-react";
 import { MarkdownView } from "@/components/markdown";
-import { InlineMath } from "@/components/inline-math";
 import { locate, TalkPad } from "./pad";
 import { post } from "@/components/why/lesson-request";
 import type { AtlasTopic } from "@/lib/knowledge-atlas/topics";
@@ -122,9 +121,7 @@ export function TeachMini({initialId,initialTopic,configured,provider,topic}:Pro
     else if(canListen)void listen(doc);
   }
   return <div className="wt-mini">
-    <div className="wt-sheet">
-      {doc.title && <div className="wt-topic"><InlineMath text={doc.title}/></div>}
-      <TalkPad key={doc.id} field={editor} value={doc.text} edit={edit} listen={()=>{if(canListen)void listen(doc);}}/>
+    <TalkPad key={doc.id} topic={doc.title} field={editor} value={doc.text} edit={edit} listen={()=>{if(canListen)void listen(doc);}}>
       <div className="wt-actions">
         <label title="写完一段并停笔 7 秒后自动听讲，可能产生模型费用">
           <input type="checkbox" checked={auto} disabled={!configured} onChange={event=>{
@@ -136,7 +133,7 @@ export function TeachMini({initialId,initialTopic,configured,provider,topic}:Pro
           {busy ? <><LoaderCircle size={16} className="wb-spin"/>停止</> : <><Speech size={17}/>请 AI 听听</>}
         </button>
       </div>
-    </div>
+    </TalkPad>
     <div className="wt-listener" aria-live="polite" aria-atomic="true">
       {open && <aside className="wt-question" aria-label="AI 追问" key={open.id}>
         <div className="wt-row">

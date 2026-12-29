@@ -107,7 +107,7 @@ export async function POST(request: Request) {
     if (actualPage !== processingPage || typeof text !== "string" || !Array.isArray(formulas)) throw new Error("Invalid OCR data shape");
     const excerpts = fullText ? text.trim() : text.trim().slice(0, 6000);
     const expressions = formulas.filter((formula): formula is string => typeof formula === "string" && formula.trim().length > 0 && formula.length <= 1000).slice(0, 24);
-    if (!excerpts && !expressions.length) return privateResponse({ message: "这一页未识别出可用的文字或公式，可手动转录。" }, 422);
+    if (!excerpts && !expressions.length) return privateResponse({ code: "no-content", message: "这一页未识别出可用的文字或公式，可手动转录。" }, 422);
     return privateResponse({ page, engine: selected.engine, text: excerpts, formulas: expressions });
   } catch (error) {
     const cause = error as NodeJS.ErrnoException & { killed?: boolean };

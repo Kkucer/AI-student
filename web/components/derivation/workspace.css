@@ -49,7 +49,7 @@
 .wd-file-quote { flex-direction:column; align-items:start; }
 .wd-file-quote > span { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; }
 .wd-findings .markdown-view { max-width:100%; }
-.wd-findings .markdown-view .katex { color:light-dark(var(--scene-gold), #f6e2b9); }
+.wd-findings .markdown-view .katex { color:var(--scene-accent); }
 .wd-sheet {
   background:light-dark(var(--scene-raised), #1b3440); border-radius:0 0 22px 0; border-left:1px solid light-dark(var(--line), #43606a);
   padding:0 var(--study-inset,24px) 20px;
@@ -64,8 +64,8 @@
   min-height:40px; background:transparent; color:var(--muted); font:500 14px/1.4 var(--face);
   border:0; padding:5px; border-radius:8px; cursor:pointer;
 }
-.wd-board:has(#wd-draft:focus-visible) { border-color:light-dark(var(--scene-focus), #78adbb); }
-.wd-sheet:has(#wd-draft:focus-visible) .wd-header { border-color:light-dark(var(--scene-focus), #8dbcc7); }
+:where(:root:not([data-pointer-focus])) .wd-board:has(#wd-draft:focus-visible) { border-color:light-dark(var(--scene-focus), #78adbb); }
+:where(:root:not([data-pointer-focus])) .wd-sheet:has(#wd-draft:focus-visible) .wd-header { border-color:light-dark(var(--scene-focus), #8dbcc7); }
 .wd-sheet :is(.wd-preview,.wd-answer) { margin-block:18px; min-height:270px; font-size:17px; line-height:1.9; }
 .wd-sheet .markdown-view > * + * { margin-top:.85em; }
 .wd-sheet .wb-attachment-list { margin-top:10px; }

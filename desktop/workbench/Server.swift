@@ -1,8 +1,10 @@
 import Foundation
 
 final class Server {
-    let origin = URL(string: "http://127.0.0.1:3188")!
+    // Smoke runs use an isolated port and a non-persistent WebKit store.
+    let origin = URL(string: CommandLine.arguments.contains("--smoke-test") ? "http://127.0.0.1:3199" : "http://127.0.0.1:3188")!
     private let process = Process()
+    var processID: pid_t { process.processIdentifier }
     private let input = Pipe()
     private let output = Pipe()
     private var buffer = ""
@@ -11,7 +13,7 @@ final class Server {
 
     func start(onReady: @escaping () -> Void, onError: @escaping (String) -> Void) {
         let bin = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS")
-        process.executableURL = bin.appendingPathComponent("node")
+        process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Whyboard Service.app/Contents/MacOS/node")
         process.currentDirectoryURL = Bundle.main.resourceURL!.appendingPathComponent("server")
         process.arguments = ["desktop.cjs"]
         process.environment = [

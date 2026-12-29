@@ -65,7 +65,6 @@
   resize: none;
 }
 .wb-md-editor[data-mode="source"] .wb-md-current textarea { min-height: 138px; font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; }
-.wb-md-editor .wb-md-current textarea:focus { border-color: var(--md-accent); }
 .wb-md-editor .wb-md-current textarea:focus-visible { outline: 1px solid var(--scene-focus); outline-offset: 0; }
 .wb-md-editor .wb-md-current textarea::placeholder, .wb-md-editor .wb-md-placeholder { color: var(--md-muted); opacity: 1; }
 .wb-md-editor .wb-md-compiled { padding: 6px 12px; margin: 7px 2px 0; border-inline-start: 2px solid var(--md-edge); }
@@ -94,7 +93,7 @@
 }
 .wb-math-preview .markdown-view > * {margin-block:0;}
 .wb-math-preview .markdown-view .katex-display {margin:.25em 0; overflow:auto hidden;}
-.wb-md-editor .wb-md-current textarea:focus {border-color:var(--scene-focus);}
+:where(:root:not([data-pointer-focus])) .wb-md-editor .wb-md-current textarea:focus {border-color:var(--scene-focus);}
 .wb-md-editor .katex-error,.wb-math-preview .katex-error {color:light-dark(#97532c,#ffc3ad) !important;}
 
 

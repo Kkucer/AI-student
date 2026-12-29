@@ -1,26 +1,22 @@
 "use client";
 
-import { ViewTransition, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ViewTransition, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { Masthead } from "./masthead";
+import { ReaderNotice } from "./reader-notice";
+import { NewYear } from "./new-year";
+import { prefersReduced, useAppearance, useReducedMotion, useSyncAppearance } from "./appearance";
 import { sectionIndex, sectionTravel } from "./sections";
 
 gsap.registerPlugin(useGSAP);
-const reducedMedia = "(prefers-reduced-motion: reduce)";
-const prefersReduced = () => window.matchMedia(reducedMedia).matches;
 type SnapshotDocument = Document & { activeViewTransition?: ViewTransition | null };
 const hasSnapshotLifecycle = () => typeof document.startViewTransition === "function" && "activeViewTransition" in document;
 const staticCapability = () => () => {};
 const serverCapability = () => false;
-function watchReduced(notify: () => void) {
-  const media = window.matchMedia(reducedMedia);
-  media.addEventListener("change", notify);
-  return () => media.removeEventListener("change", notify);
-}
 
-function Atmosphere({ field, playing }: { field: ReactNode; playing: boolean }) {
+function Atmosphere({ field, playing, snowy }: { field: ReactNode; playing: boolean; snowy: boolean }) {
   const sky = useRef<HTMLDivElement>(null);
   const drift = useRef<gsap.core.Timeline[]>([]);
   useGSAP(() => {
@@ -58,12 +54,15 @@ function Atmosphere({ field, playing }: { field: ReactNode; playing: boolean }) 
   }, { scope: sky });
 
   useEffect(() => {
-    const sync = () => { for (const loop of drift.current) loop.paused(!playing || document.hidden); };
+    const sync = () => {
+      sky.current?.toggleAttribute("data-still",!playing || document.hidden);
+      for (const loop of drift.current) loop.paused(snowy || !playing || document.hidden);
+    };
     sync();
     document.addEventListener("visibilitychange", sync);
     return () => document.removeEventListener("visibilitychange", sync);
-  }, [playing]);
-  return <div className="wb-atmosphere" ref={sky} aria-hidden="true">{field}</div>;
+  }, [playing, snowy]);
+  return <div className="wb-atmosphere" ref={sky} aria-hidden="true">{field}{snowy && <NewYear/>}</div>;
 }
 
 export function SiteFrame({ field, children }: { field: ReactNode; children: ReactNode }) {
@@ -73,15 +72,18 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
   const previous = useRef(current);
   const content = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const reduced = useSyncExternalStore(watchReduced, prefersReduced, () => true);
-  const [motionOverride, setMotionOverride] = useState<boolean | null>(null);
-  const playing = motionOverride ?? !reduced;
+  useSyncAppearance();
+  const {palette,paused}=useAppearance();
+  const reduced = useReducedMotion() || paused;
   const canPair = useSyncExternalStore(staticCapability, hasSnapshotLifecycle, serverCapability);
   useEffect(() => {
     // Focus can be restored by a dialog or route after the original click has finished.
     const root = document.documentElement;
     const pointer = () => { root.dataset.pointerFocus = ""; };
     const keyboard = (event: KeyboardEvent) => {
+      // Typing in a clicked field doesn't move keyboard focus.
+      if (event.key !== "Tab" && event.target instanceof HTMLElement &&
+          (event.target.isContentEditable || event.target.matches("input, textarea"))) return;
       if (event.key === "Tab" || (!event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && event.key !== "Shift")) {
         delete root.dataset.pointerFocus;
       }
@@ -148,10 +150,11 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
   }, [canPair, current, reduced]);
 
   return <div className="wb-world" data-section={current === 0 ? "home" : "inside"} data-learning={learning || undefined}>
-    <Atmosphere field={field} playing={playing}/>
-    <Masthead current={current} playing={playing} onToggleMotion={() => setMotionOverride(!playing)}/>
+    <Atmosphere field={field} snowy={palette==="newyear"} playing={!reduced}/>
+    <Masthead current={current}/>
+    {path!=="/companion" && <ReaderNotice/>}
     <main id="main-content" ref={content} tabIndex={-1}>
-      <ViewTransition key={current} name="wb-chapter" share={canPair ? "wb-slide" : "none"} default="none">
+      <ViewTransition key={current} name="wb-chapter" share={canPair && !reduced ? "wb-slide" : "none"} default="none">
         <div ref={sheet} className="wb-route-sheet">{children}</div>
       </ViewTransition>
     </main>

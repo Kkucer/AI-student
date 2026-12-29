@@ -1,18 +1,15 @@
-.wb-question[data-teach=true] { align-items:start; padding-top:clamp(25px,12vh,132px); }
-.wb-question[data-teach=true] h1 { font-size:clamp(31px,3.6vw,51px); margin-bottom:28px; }
 .wt-mini { position:relative; text-align:left; overflow-wrap:anywhere; }
 .wt-sheet {
-  display:flex; flex-direction:column; min-width:0;
-  padding:clamp(17px,2.1vw,25px) clamp(17px,2.4vw,26px) 12px;
-  border:1px solid var(--scene-edge); border-radius:25px;
-  background:light-dark(var(--scene-surface),#172f3aed);
-  box-shadow:0 12px 45px light-dark(#75570c0d,#08192226);
+  display:flex; flex-direction:column; min-width:0; height:var(--entry-height);
+  padding:21px 22px 13px;
+  border:1px solid var(--scene-edge); border-radius:26px;
+  background:var(--scene-raised); box-shadow:0 12px 35px -20px light-dark(#2e312537,#02090fcc);
+  -webkit-backdrop-filter:var(--scene-composer-blur);backdrop-filter:var(--scene-composer-blur);
 }
-.wt-sheet:focus-within {border-color:var(--scene-focus);}
-.wt-topic {font-size:14px;color:var(--scene-accent);overflow:auto;max-height:4.25em;margin-bottom:10px;}
+:where(:root:not([data-pointer-focus])) .wt-sheet:focus-within {border-color:var(--scene-focus);}
+.wt-topic {font-size:14px;color:var(--scene-accent);overflow:auto;max-height:2.9em;margin-bottom:8px;}
 .wt-pad {
-  display:block; flex:1 0 auto; width:100%; resize:none; margin:0; padding:0;
-  field-sizing:content; min-height:clamp(156px,24dvh,270px); max-height:max(180px,44dvh);
+  display:block; flex:1; min-height:2lh; width:100%; resize:none; margin:0; padding:0 3px;
   font:400 17px/1.9 var(--face); color:var(--ink); caret-color:var(--scene-accent);
   border:0; border-radius:0; background:transparent; tab-size:2; scrollbar-width:thin; overflow:auto;
 }
@@ -20,17 +17,17 @@
 .wt-pad::placeholder {color:var(--muted);opacity:1;}
 .wt-formula {
   position:relative; margin:9px 0 2px; padding:9px 14px; text-align:center;
-  max-height:min(18dvh,160px); overflow:auto; border-radius:10px; background:var(--scene-subtle);
+  max-height:min(19svh,155px); overflow:auto; border-radius:10px; background:var(--scene-subtle);
 }
 .wt-formula .markdown-view :is(.katex-display,p) {margin:0;}
 .wt-formula button {position:absolute;inset:0;display:block;width:100%;height:100%;border:0;background:none;cursor:text;}
 .wt-formula .katex-error {color:light-dark(#934830,#ffc4a9) !important;}
-.wt-count {text-align:right;font-size:12px;color:var(--muted);}
+.wt-count {display:block;text-align:right;font-size:12px;color:var(--muted);}
 .wt-mini :is(.wt-actions,.wt-row,.wt-documents,.wt-row > span) {display:flex;align-items:center;gap:10px;}
 .wt-actions,.wt-row {justify-content:space-between;}
-.wt-actions {padding-block:14px 0;margin:0 -6px 0 0;}
+.wt-actions {padding-block:8px 0;}
 .wt-actions input {width:16px;height:16px;accent-color:var(--scene-accent);margin:0;}
-.wt-actions .wb-button {font-size:14px;gap:7px;min-height:42px;padding:9px 17px;}
+.wt-actions .wb-button {font-size:14px;gap:7px;min-height:44px;min-width:8em;padding:9px 17px;}
 .wt-text,.wt-actions label,.wt-documents select,.wt-log summary,.wt-question summary {
   display:inline-flex; gap:5px; align-items:center; color:var(--muted); background:none; border:0; padding:0;
   font:480 14px/1.4 var(--face); cursor:pointer; min-height:36px;
@@ -68,9 +65,7 @@
   .wb-world:has(.wb-question[data-teach=true]) .formula-layers {opacity:.55;}
 }
 @media(max-width:640px){
-  .wb-question[data-teach=true] {padding-top:clamp(20px,5vh,50px);}
-  .wb-question[data-teach=true] h1 {margin-bottom:18px;}
-  .wt-sheet {padding:16px 16px 10px;border-radius:20px;}
+  .wt-sheet {padding:17px 14px 10px;}
   .wt-pad {font-size:16px;line-height:1.8;}
   .wt-actions .wb-button {padding-inline:12px;}
   .wt-actions label {font-size:13px;}
@@ -80,9 +75,6 @@
   .wt-foot:has(.wt-log) .wt-documents {padding-right:102px;}
 }
 @media(max-width:530px) and (max-height:770px){
-  .wb-question[data-teach=true] {padding-top:13px;}
-  .wb-question[data-teach=true] h1 {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;}
-  .wt-pad {max-height:max(165px,36dvh);}
   .wt-question {padding:0;}
 }
 @media(max-width:370px){

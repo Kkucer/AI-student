@@ -4,15 +4,17 @@
 
 ## 本机打包和安装
 
+从「文件」菜单按 ⌘B 打开顶部提问框，⌘O 用伴读打开 PDF。工作台与内置伴读在本机自动核验进程并连接，无需输入配对码。工作台通过 `Contents/Helpers/Whyboard Service.app` 启动仅在后台运行的 Node.js 服务，活动监视器中仍能看到子进程，Dock 只显示工作台图标。更新已有桌面应用时，退出工作台及伴读，再双击 [更新桌面版.command](../../更新桌面版.command)。详见 [伴读说明](../README.md)。
+
 在 Mac 上安装 Xcode 命令行工具，按 `web/README.md` 安装依赖。使用当前架构的独立版 Node.js 24，可以用 `WHYBOARD_NODE` 指定其可执行文件路径。首次打包需要联网读取对应版本的 Node.js 许可证。在项目根目录运行：
 
 ```sh
 bash desktop/workbench/build.sh
-desktop/build/Whyboard.app/Contents/MacOS/Whyboard --smoke-test
+bash desktop/test-workbench.sh
 bash desktop/workbench/install.sh
 ```
 
-本机临时签名的应用生成在 `desktop/build`。安装脚本会校验签名并拒绝覆盖桌面同名应用。若 `web/.env.local` 配置了共享模型，首次安装会将共享密钥和配额另存到 `~/Library/Application Support/Whyboard/shared-model.json`，明文，仅当前用户可读写。不会把此配置复制到应用包。可删除该文件并重启以取消共享配置。
+新 Mac 首次正式打包前运行一次 `bash desktop/sign.sh --setup`，为工作台和伴读保留固定的本机代码签名身份，详见[本机签名说明](../README.md#从源码打包)。未配置时使用临时签名。应用生成在 `desktop/build`。安装脚本会校验签名并拒绝覆盖桌面同名应用。若 `web/.env.local` 配置了共享模型，首次安装会将共享密钥和配额另存到 `~/Library/Application Support/Whyboard/shared-model.json`，明文，仅当前用户可读写。不会把此配置复制到应用包。可删除该文件并重启以取消共享配置。
 
 服务仅监听 `127.0.0.1:3188`。学习记录保存在桌面应用的 WebKit 存储里，与普通浏览器分开。「文件 → 在浏览器中打开」可查看原浏览器在同一地址的记录。更新时退出并移走旧应用即可，无需删除用户数据。
 

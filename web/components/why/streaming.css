@@ -4,20 +4,20 @@
 .wb-stream-text .markdown-view :is(ol,ul) { padding-inline-start:1.6em; }
 .wb-live-lecture {
   margin:0 auto; width:min(calc(100% - 2 * var(--gutter)),908px); min-height:calc(100svh - var(--nav-h));
-  font-size:clamp(16px,1.23vw,18px); line-height:1.94; color:var(--ink); padding-bottom:14vh;
+  font-size:clamp(16px,1.24vw,18px); line-height:1.96; color:var(--ink); padding-bottom:14vh;
 }
 .wb-live-lecture article {
-  margin-top:10px; min-height:48svh; padding:clamp(26px,3.4vw,44px) clamp(22px,4vw,54px);
-  border:1px solid light-dark(var(--line),#43636e); border-radius:24px;
-  background:light-dark(var(--scene-surface),#142b35); box-shadow:0 22px 70px light-dark(#3031250f,#0411193d);
+  margin-top:10px; min-height:48svh; padding:clamp(26px,3.4vw,44px) clamp(26px,4vw,54px);
+  border:1px solid var(--line); border-radius:24px;
+  background:var(--scene-surface); box-shadow:0 22px 70px light-dark(#3031250f,#0411193d);
 }
 .wb-live-lecture article::before { content:""; display:block; background:var(--scene-gold); width:35px; height:3px; border-radius:3px; }
-.wb-live-lecture .katex-display { padding:16px 12px; background:light-dark(var(--scene-subtle),#0d212b); border-radius:10px; }
-.wb-live-lecture h1 { font-size:clamp(23px,2.1vw,32px); line-height:1.48; letter-spacing:-.024em; margin:15px 0 20px; font-weight:570; }
+.wb-live-lecture .katex-display { padding:16px 12px; background:var(--scene-subtle); border-radius:10px; }
+.wb-live-lecture h1 { font-size:clamp(22px,2.1vw,30px); line-height:1.4; letter-spacing:-.025em; margin:15px 0 20px; font-weight:570; overflow-wrap:anywhere; text-wrap:pretty; }
 .wb-live-tools {
   position:sticky; top:var(--nav-h); z-index:4; display:flex; justify-content:space-between;
-  align-items:center; min-height:46px; color:var(--muted); font-size:14px;
-  background:light-dark(#fffcf0,#102731); box-shadow:inset 0 -1px light-dark(#ede9dc,#29434e); padding-inline:15px 4px;
+  align-items:center; min-height:52px; color:var(--muted); font-size:14px;
+  background:var(--scene-toolbar); box-shadow:inset 0 -1px var(--line); padding-inline:15px 4px;
 }
 .wb-live-tools span,.wb-stop { display:inline-flex; gap:7px; align-items:center; }
 .wb-stop { appearance:none; border:0; cursor:pointer; background:transparent; color:var(--blue); min-height:38px; padding-inline:11px; font-size:14px; border-radius:12px; }
@@ -25,7 +25,7 @@
 .wb-world:has(.wb-live-lecture) .formula-layers {mask-image:linear-gradient(90deg,#000,transparent 23% 77%,#000);opacity:.48;}
 .wb-world:has(.wb-live-lecture) .formula-waves {opacity:.28;}
 .wb-stop svg {width:10px;height:10px;}
-@media (max-width:640px) {
-  .wb-live-lecture {width:calc(100% - 32px);}
-  .wb-live-lecture article {padding:25px 15px 34px; border-radius:18px;}
+@media (max-width:720px) {
+  .wb-live-tools {min-height:50px;}
+  .wb-live-lecture article {margin-top:5px; padding:24px clamp(15px,4vw,23px) 34px; border-radius:18px;}
 }

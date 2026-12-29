@@ -11,7 +11,7 @@
 .formula-field { overflow: hidden; }
 .formula-light, .wb-world[data-learning] .wb-header {
   background:
-    radial-gradient(ellipse at 95% 23%, #9a785540 0, transparent 39%),
+    radial-gradient(ellipse at 95% 23%, #51899a40 0, transparent 39%),
     radial-gradient(ellipse at 68% 39%, #447b8a74 0, transparent 49%),
     radial-gradient(ellipse at 24% 14%, #30566890 0, transparent 46%),
     linear-gradient(155deg, #101c25 0%, #18313d 44%, #122831 70%, #101e24);
@@ -26,23 +26,22 @@
   transform-origin: 50% 50%;
   white-space: nowrap;
 }
-.formula-slot-0 .formula-glyph { color: #f5e4c4; }
-.formula-slot-3 .formula-glyph { color: #dbeae0; }
-.formula-slot-6 .formula-glyph, .formula-slot-9 .formula-glyph { color: #d9c9a4; }
+.formula-slot-0 .formula-glyph, .formula-slot-3 .formula-glyph { color: var(--scene-text); }
+.formula-slot-6 .formula-glyph, .formula-slot-9 .formula-glyph { color: var(--scene-accent); }
 .formula-shade {
   background: radial-gradient(ellipse at 10% 85%, #0a161ee8 0, #0b171fce 18%, transparent 50%), linear-gradient(0deg,#07151c91,transparent 24%,transparent 90%,#09191f22);
 }
 :root[data-theme="light"] .wb-atmosphere { background: var(--paper); }
 :root[data-theme="light"] .wb-atmosphere::after { background: var(--paper); }
-:root[data-theme="light"] .formula-light, :root[data-theme="light"] :where(.wb-world[data-learning]) .wb-header {
+:root[data-palette="light"] .formula-light, :root[data-palette="light"] :where(.wb-world[data-learning]) .wb-header {
   background:
     radial-gradient(ellipse 55% 72% at 91% 16%, #ffe77b, transparent 96%),
     radial-gradient(ellipse 56% 56% at 0% 97%, #fff0a1, transparent 94%),
     linear-gradient(155deg, #fffefb, #fffdf3 60%, #fff9de);
 }
 :root[data-theme="light"] .formula-slot { opacity: .4; }
-:root[data-theme="light"] .formula-glyph { color: #9b7813; }
-:root[data-theme="light"] .formula-shade {
+:root[data-palette="light"] .formula-glyph { color: #9b7813; }
+:root[data-palette="light"] .formula-shade {
   background: linear-gradient(#fffdf894, transparent 22%, transparent 76%, #fffef756);
 }
 /* Match the scene at the top of the viewport with an opaque, non-scrolling
@@ -50,15 +49,15 @@
 :root .wb-world[data-learning] .wb-header { background-size: 100% 100svh; }
 .wb-world[data-learning] .wb-header::before {
   content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: light-dark(#fffdf57a, #07131b7a);
+  background: color-mix(in srgb,var(--paper) 48%,transparent);
 }
-:root[data-theme="light"] .wb-world[data-learning] .wb-header::before {
+:root[data-palette="light"] .wb-world[data-learning] .wb-header::before {
   background: linear-gradient(#fffdf8c7, #fffdf57a 22%) 0 0 / 100% 100svh;
 }
 :where([data-theme="light"]) .formula-waves { opacity: .42; }
-:root[data-theme="light"] #wb-spectrum stop { stop-color: #e7b621; }
-:root[data-theme="light"] #wb-spectrum stop:nth-child(3) { stop-color: #ffdb62; }
-:root[data-theme="light"] #wb-spectrum stop:last-child { stop-color: #df9300; }
+:root[data-palette="light"] #wb-spectrum stop { stop-color: #e7b621; }
+:root[data-palette="light"] #wb-spectrum stop:nth-child(3) { stop-color: #ffdb62; }
+:root[data-palette="light"] #wb-spectrum stop:last-child { stop-color: #df9300; }
 :root[data-theme="light"] .wb-world[data-section="home"] .formula-waves {
   mask-image: linear-gradient(90deg, transparent 26%, #0001 43%, #000 61%);
 }
@@ -78,7 +77,7 @@
   .formula-slot-6 { top: 11% !important; }
   .formula-slot-9 { display: none; }
   .formula-shade { background: linear-gradient(0deg,#0a161e 0%,#0a161ed4 23%,transparent 61%); }
-  :root[data-theme="light"] .formula-shade { background: linear-gradient(var(--paper) 0%, transparent 28%, transparent 65%, #fffef7a3); }
+  :root[data-palette="light"] .formula-shade { background: linear-gradient(var(--paper) 0%, transparent 28%, transparent 65%, #fffef7a3); }
   :root[data-theme="light"] .formula-slot { opacity: .25; }
   :root[data-theme="light"] .wb-world[data-section="home"] .formula-waves { opacity: .18; }
 }
@@ -92,3 +91,15 @@
 @media (prefers-reduced-motion:reduce) {
   .wb-atmosphere::after { transition: none; }
 }
+.wb-reader-notice {
+  position:fixed; z-index:50; right:clamp(12px,3vw,40px); bottom:calc(16px + env(safe-area-inset-bottom));
+  max-width:min(420px,calc(100vw - 24px)); display:flex; align-items:center; padding-left:14px;
+  border:1px solid var(--scene-subtle); border-radius:16px; background:var(--paper); color:var(--ink);
+  box-shadow:0 5px 22px color-mix(in srgb,var(--ink) 12%,transparent); font-size:14px;
+}
+.wb-reader-notice a,.wb-reader-notice button { display:flex; align-items:center; min-width:0; min-height:42px; gap:6px; color:inherit; }
+.wb-reader-notice span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wb-reader-notice svg { flex:none; }
+.wb-reader-notice button { flex:none; width:42px; justify-content:center; border:0; background:none; cursor:pointer; color:var(--muted); }
+.wb-reader-notice a:hover,.wb-reader-notice button:hover { color:var(--blue); }
+@media print { .wb-reader-notice { display:none; } }

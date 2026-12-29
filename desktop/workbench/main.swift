@@ -1,22 +1,55 @@
 import AppKit
 import WebKit
 
-final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     private let server = Server()
     private var main: NSWindow!
     private var web: WKWebView!
-    private var pairing: NSWindow?
-    private var pendingPair: URL?
+    private let channel = ReaderChannel()
+    private var readerPage: WKWebView?
+    private var session: String?
+    private var pendingPage: URL?
     private let readerURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Whyboard 伴读.app")
     private let spinner = NSProgressIndicator()
     private let testing = CommandLine.arguments.contains("--smoke-test")
     private lazy var store: WKWebsiteDataStore = testing ? .nonPersistent() : .default()
     private var failed = false
+    private var testStartup = false
+    private var launchingReader = false
+    private var quitting = false
+    private var readerStartup: Bool {
+        get { testing ? testStartup : UserDefaults.standard.bool(forKey: "openReaderAtLaunch") }
+        set {
+            if testing { testStartup = newValue }
+            else { UserDefaults.standard.set(newValue, forKey: "openReaderAtLaunch") }
+        }
+    }
+    private var readers: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "app.whyboard.reader").filter {
+            !$0.isTerminated && $0.executableURL?.path == readerURL.appendingPathComponent("Contents/MacOS/Reader").path
+        }
+    }
+    private var runningReader: NSRunningApplication? { readers.first }
+    private var readerState: [String: Bool] { ["startup": readerStartup, "running": runningReader != nil] }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(readerChanged), name: event, object: nil)
+        }
+        let reader = readerURL.appendingPathComponent("Contents/MacOS/Reader")
+        if !channel.start(reader: reader, receive: { [weak self] fragment in
+            self?.session = fragment
+            self?.connectReader()
+        }) { NSLog("Whyboard: reader channel unavailable") }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         (main, web) = window(title: "Whyboard", width: min(1420, screen.width - 48), height: min(940, screen.height - 76))
+        main.delegate=self
+        DistributedNotificationCenter.default().addObserver(self,selector:#selector(visibilityRequested(_:)),name:ReaderChannel.requestVisibility,object:nil,suspensionBehavior:.deliverImmediately)
+        NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(visibilityRequested(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        if !testing, let value = UserDefaults.standard.string(forKey: WorkspaceAppearance.key), let theme = WorkspaceAppearance(value) {
+            main.appearance = theme.style
+        }
         main.minSize = NSSize(width: 720, height: 520)
         if !testing { main.setFrameAutosaveName("WhyboardWorkspace") }
         // A previously saved frame can extend behind the Dock or beyond the screen.
@@ -42,16 +75,39 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         #else
         if !testing { NSApp.activate(ignoringOtherApps: true) }
         server.start(onReady: { [weak self] in
-            self?.learn()
-            self?.showPairing()
+            guard let self else { return }
+            self.go(self.pendingPage ?? self.learningURL)
+            self.pendingPage = nil
+            self.connectReader()
+            guard !self.testing, !self.quitting else { return }
+            let resumed = ReaderChannel.consumeResume(.standard, allowed: CGPreflightScreenCaptureAccess)
+            if (self.readerStartup || resumed) && self.runningReader == nil {
+                self.launchReader(afterPermission: resumed) { _ in }
+            }
         }, onError: { [weak self] message in self?.fail(message) })
         #endif
     }
 
+    @objc private func visibilityRequested(_ notification:Notification){publishVisibility()}
+    private func publishVisibility(){
+        guard let main else {return}
+        let full=main.styleMask.contains(.fullScreen) && main.isVisible && main.isOnActiveSpace && !NSApp.isHidden
+        DistributedNotificationCenter.default().postNotificationName(ReaderChannel.visibility,object:String(getpid()),userInfo:["full":full],deliverImmediately:true)
+    }
+    func windowDidEnterFullScreen(_ notification:Notification){publishVisibility()}
+    func windowDidExitFullScreen(_ notification:Notification){publishVisibility()}
+    func windowDidChangeOcclusionState(_ notification:Notification){publishVisibility()}
+    func applicationDidHide(_ notification:Notification){publishVisibility()}
+    func applicationDidUnhide(_ notification:Notification){publishVisibility()}
+    func applicationDidBecomeActive(_ notification:Notification){
+        publishVisibility()
+        if let url=web?.url,local(url),url.path=="/learn" {web.evaluateJavaScript("window.dispatchEvent(new Event('whyboard-activated'));void 0")}
+    }
     private func window(title: String, width: CGFloat, height: CGFloat) -> (NSWindow, WKWebView) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = store
         config.userContentController.add(self, name: "printPage")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "whyboardPreferences")
         config.userContentController.addUserScript(WKUserScript(source: "window.print = () => window.webkit.messageHandlers.printPage.postMessage(document.title)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let rect = NSRect(x: 0, y: 0, width: width, height: height)
         let view = WKWebView(frame: rect, configuration: config)
@@ -88,6 +144,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         let file = menu("文件")
         if FileManager.default.fileExists(atPath: readerURL.path) {
             file.addItem(withTitle: "打开桌面伴读", action: #selector(reader), keyEquivalent: "b").target = self
+            file.addItem(withTitle: "用伴读打开 PDF…", action: #selector(readPDF), keyEquivalent: "o").target = self
         }
         file.addItem(withTitle: "在浏览器中打开", action: #selector(browser), keyEquivalent: "").target = self
         file.addItem(.separator())
@@ -112,7 +169,48 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     @objc private func learn() { go(learningURL) }
     @objc private func settings() { go(server.origin.appendingPathComponent("settings")) }
     @objc private func browser() { if server.ready { NSWorkspace.shared.open(learningURL) } }
-    @objc private func reader() { NSWorkspace.shared.open(readerURL) }
+    @objc private func reader() {
+        launchReader { success in
+            if !success { let alert = NSAlert(); alert.messageText = "未能打开桌面伴读"; alert.runModal() }
+        }
+    }
+    private func launchReader(afterPermission: Bool = false, _ done: @escaping (Bool) -> Void) {
+        guard !launchingReader, !quitting else { done(false); return }
+        launchingReader = true
+        let options = NSWorkspace.OpenConfiguration()
+        options.createsNewApplicationInstance = runningReader == nil
+        if afterPermission { options.arguments = ["--after-screen-access"] }
+        NSWorkspace.shared.openApplication(at: readerURL, configuration: options) { app, error in
+            DispatchQueue.main.async {
+                self.launchingReader = false
+                if self.quitting { app?.terminate(); return }
+                done(error == nil && app != nil && self.runningReader?.processIdentifier == app?.processIdentifier)
+            }
+        }
+    }
+    @objc private func readerChanged(_ notice: Notification) {
+        guard let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.bundleIdentifier == "app.whyboard.reader" else { return }
+        if notice.name == NSWorkspace.didTerminateApplicationNotification && runningReader == nil {
+            readerPage = nil; session = nil
+        }
+        if web?.url?.path == "/settings" { web.evaluateJavaScript("window.dispatchEvent(new Event('whyboard-reader-change'));void 0") }
+    }
+    @objc private func readPDF() {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.pdf]
+        picker.beginSheetModal(for: main) { result in
+            guard result == .OK, let url = picker.url, !self.quitting, !self.launchingReader else { return }
+            self.launchingReader = true
+            NSWorkspace.shared.open([url], withApplicationAt: self.readerURL, configuration: .init()) { app, error in
+                DispatchQueue.main.async {
+                    self.launchingReader = false
+                    if self.quitting { app?.terminate(); return }
+                    if let error { NSAlert(error: error).runModal() }
+                }
+            }
+        }
+    }
     @objc private func back() { web.goBack() }
     @objc private func forward() { web.goForward() }
     @objc private func reload() { web.reload() }
@@ -128,6 +226,50 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.webView === web, message.frameInfo.isMainFrame, let title = message.body as? String { printDocument(title) }
     }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler reply: @escaping (Any?, String?) -> Void) {
+        if message.name == "whyboardPreferences" {
+            let origin = message.frameInfo.securityOrigin
+            guard server.ready, message.webView === web, message.frameInfo.isMainFrame,
+                  origin.protocol == "http", origin.host == server.origin.host, origin.port == server.origin.port,
+                  let url = web.url, local(url), let command = message.body as? String else { reply(nil, "Unavailable"); return }
+            if let theme = WorkspaceAppearance(command) {
+                main.appearance = theme.style
+                if !testing && UserDefaults.standard.string(forKey: WorkspaceAppearance.key) != command {
+                    UserDefaults.standard.set(command, forKey: WorkspaceAppearance.key)
+                    UserDefaults.standard.synchronize()
+                    DistributedNotificationCenter.default().postNotificationName(WorkspaceAppearance.changed, object: nil, userInfo: nil, deliverImmediately: true)
+                }
+                reply(readerState, nil); return
+            }
+            guard url.path == "/settings" else { reply(nil, "Settings only"); return }
+            switch command {
+            case "status": break
+            case "startup:0", "startup:1": readerStartup = command == "startup:1"
+            case "open":
+                launchReader { ok in
+                    if ok { reply(self.readerState, nil) } else { reply(nil, "Launch failed") }
+                }
+                return
+            case "close":
+                if let app = runningReader {
+                    guard app.terminate() else { reply(nil, "Cannot quit"); return }
+                    func finish(_ remaining: Int) {
+                        if app.isTerminated { reply(self.readerState, nil) }
+                        else if remaining == 0 { reply(nil, "Still running") }
+                        else { DispatchQueue.main.asyncAfter(deadline: .now()+0.1) { finish(remaining-1) } }
+                    }
+                    finish(40); return
+                }
+            default: reply(nil, "Unknown setting"); return
+            }
+            reply(readerState, nil); return
+        }
+        guard message.name == "readerSession", message.frameInfo.isMainFrame, message.webView === readerPage,
+              message.frameInfo.request.url == server.origin.appendingPathComponent("companion"),
+              let endpoint = session else { reply(nil, "No active reader"); return }
+        session = nil
+        reply(endpoint, nil)
+    }
 
     private func go(_ url: URL) {
         guard server.ready else { return }
@@ -138,27 +280,30 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         url.scheme == "http" && url.host == server.origin.host && url.port == server.origin.port && url.user == nil && url.password == nil
     }
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first, local(url), url.path == "/companion", url.query == nil,
-              url.fragment?.range(of: #"^port=\d{4,5}&token=[a-f0-9]{64}$"#, options: .regularExpression) != nil else { return }
-        pendingPair = url
-        showPairing()
+        guard let url = urls.first, local(url) else { return }
+        if ["/library", "/map?view=review", "/settings"].contains(where: { url.absoluteString == server.origin.absoluteString + $0 }) {
+            if server.ready { go(url) } else { pendingPage = url }
+            return
+        }
     }
-    private func showPairing() {
-        guard server.ready, let url = pendingPair else { return }
-        pendingPair = nil
-        pairing?.close()
-        let (panel, page) = window(title: "连接桌面伴读", width: 780, height: 520)
-        pairing = panel
-        panel.delegate = self
-        panel.makeKeyAndOrderFront(nil)
-        page.load(URLRequest(url: url))
-    }
-    func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === pairing { pairing = nil }
+    private func connectReader() {
+        guard server.ready, session != nil else { return }
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = store
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "readerSession")
+        if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .throttle }
+        let page = WKWebView(frame: NSRect(x: 0, y: 0, width: 620, height: 460), configuration: config)
+        readerPage = page
+        page.navigationDelegate = self
+        page.load(URLRequest(url: server.origin.appendingPathComponent("companion")))
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
+        if view === readerPage {
+            decisionHandler(url == server.origin.appendingPathComponent("companion") && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
+            return
+        }
         if action.shouldPerformDownload && (url.scheme == "blob" || local(url)) { decisionHandler(.download); return }
         if local(url) && action.targetFrame != nil { decisionHandler(.allow); return }
         decisionHandler(.cancel)
@@ -183,7 +328,13 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
         guard view === web else { return }
         revealPage(view)
+        #if COMPANION_TEST
+        if testing, view.url?.path=="/learn" {
+            testCompanion(main:view, origin:server.origin, pair:{ self.readerPage }, fail:fail)
+        }
+        #else
         if testing { smokeTest(view) }
+        #endif
     }
     private func revealPage(_ view: WKWebView) {
         spinner.stopAnimation(nil)
@@ -207,6 +358,9 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         NSApp.terminate(nil)
     }
     private func smokeTest(_ view: WKWebView) {
+        if let service = NSRunningApplication(processIdentifier: server.processID), service.activationPolicy == .regular {
+            fail("Local server registered as a Dock application"); return
+        }
         let routes = ["/learn", "/library", "/map", "/settings"]
         guard let path = view.url?.path, let index = routes.firstIndex(of: path) else { fail("Unexpected URL"); return }
         view.callAsyncJavaScript("""
@@ -218,11 +372,63 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             if (location.pathname === '/learn') {
                 const root = await fetch('/');
                 if (new URL(root.url).pathname !== '/learn' || !document.querySelector('.wb-composer')) throw Error('Expected learning page');
-                const toggle = document.querySelector('.wb-theme-control');
-                const before = document.documentElement.dataset.theme;
-                toggle.click();
-                if (document.documentElement.dataset.theme === before) throw Error('Learning controls unavailable');
+                if (document.querySelector('.wb-theme-control')) throw Error('Legacy theme control');
+                const selected = document.querySelector('.wf-compact > button[aria-pressed=true]');
+                if (!selected) throw Error('Missing learning mode');
+                const palette = document.documentElement.dataset;
+                const colours = new Set();
+                const sample = document.createElement('span');
+                sample.style.backgroundColor = 'var(--mode-selected)';
+                document.body.append(sample);
+                for (const id of ['light','sky','mint','pine','ember','newyear','dark']) {
+                    palette.theme = ['light','sky','mint','newyear'].includes(id) ? 'light' : 'dark';
+                    palette.palette = id;
+                    const colour = getComputedStyle(selected).backgroundColor;
+                    if (colour !== getComputedStyle(sample).backgroundColor) throw Error('Wrong learning mode colour: ' + id);
+                    colours.add(colour);
+                }
+                sample.remove();
+                if (colours.size !== 7) throw Error('Learning modes share a hard-coded colour');
+                const bridge = window.webkit.messageHandlers.whyboardPreferences;
+                if (await bridge.postMessage('status').then(()=>true,()=>false)) throw Error('Wrong route accepted');
                 localStorage.setItem('test', 'ok');
+            }
+            if (location.pathname === '/settings') {
+                const bridge = window.webkit.messageHandlers.whyboardPreferences;
+                const command = name => bridge.postMessage(name);
+                const waitFor = async predicate => {
+                    for (let n=0; n<160; n++) {
+                        if (predicate()) return;
+                        await new Promise(resolve=>setTimeout(resolve,50));
+                    }
+                    throw Error('Settings did not update: ' + predicate);
+                };
+                await waitFor(()=>document.querySelectorAll('[role=switch]:enabled').length===3);
+                const [motion,reader,startup] = document.querySelectorAll('[role=switch]');
+                if (document.querySelectorAll('[name=theme]').length !== 7) throw Error('Missing themes');
+                document.querySelector('[value=newyear]').click();
+                motion.click();
+                await waitFor(()=>document.querySelector('.wb-newyear'));
+                if (document.documentElement.dataset.palette !== 'newyear' || document.documentElement.dataset.motion !== 'paused') throw Error('Appearance controls');
+                startup.click();
+                await waitFor(()=>startup.checked && !startup.disabled);
+                if (!(await command('status')).startup) throw Error('Startup preference');
+                if (await command('appearance:invalid:1').then(()=>true,()=>false)) throw Error('Unknown palette accepted');
+                if (!(await command('status')).running) {
+                    reader.click();
+                    await waitFor(()=>reader.checked && !reader.disabled);
+                    if (!(await command('status')).running) throw Error('Reader launch');
+                    reader.click();
+                    await waitFor(()=>!reader.checked && !reader.disabled);
+                    const closed = await command('status');
+                    if (closed.running || !closed.startup) throw Error('Reader switch');
+                }
+                startup.click();
+                await waitFor(()=>!startup.checked && !startup.disabled);
+                if (!(await command('status')).running) {
+                    reader.click();
+                    await waitFor(()=>reader.checked && !reader.disabled);
+                }
             }
             if (localStorage.getItem('test') !== 'ok') throw Error('Storage unavailable');
             return document.title + ' (configured: ' + settings.configured + ')';
@@ -238,8 +444,40 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quitting { return .terminateLater }
+        quitting = true
+        let active = readers
+        guard !active.isEmpty || launchingReader else { return .terminateNow }
+        if !testing {
+            let request = UserDefaults.standard.persistentDomain(forName: "app.whyboard.reader")?[ReaderChannel.permissionRequest] as? [String: Any]
+            if active.contains(where: { ReaderChannel.pendingPermission(request, pid: $0.processIdentifier) }) {
+                UserDefaults.standard.set(Date(), forKey: ReaderChannel.resumeKey)
+            }
+        }
+        for app in active { app.terminate() }
+        // Finish quitting only after the old process has released its hotkeys.
+        func finish(_ remaining: Int) {
+            if !launchingReader && readers.isEmpty {
+                if testing { print("PASS workbench quit closed its embedded reader") }
+                sender.reply(toApplicationShouldTerminate: true)
+            } else if remaining == 0 {
+                if testing { fail("Reader did not exit with workbench"); return }
+                quitting = false
+                UserDefaults.standard.removeObject(forKey: ReaderChannel.resumeKey)
+                sender.reply(toApplicationShouldTerminate: false)
+                main.makeKeyAndOrderFront(nil)
+                let alert = NSAlert(); alert.messageText = "伴读尚未退出"
+                alert.informativeText = "请从菜单栏的书本图标退出伴读，再退出 Whyboard。"; alert.runModal()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { finish(remaining - 1) }
+            }
+        }
+        DispatchQueue.main.async { finish(100) }
+        return .terminateLater
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { main.makeKeyAndOrderFront(nil); return true }
-    func applicationWillTerminate(_ notification: Notification) { server.stop() }
+    func applicationWillTerminate(_ notification: Notification) { channel.stop(); server.stop() }
 }
 
 let app = NSApplication.shared

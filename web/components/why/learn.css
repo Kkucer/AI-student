@@ -1,6 +1,15 @@
-.wb-question { grid-template-columns:minmax(0,1fr); }
-.wb-question .wb-question-inner { width:min(100%,742px); }
-.wb-question h1 { margin-block-end:clamp(24px,4.2vh,40px); text-wrap:balance; }
+/* Anchor the first row to the viewport, independent of drafts, notices and history. */
+.wb-question {
+  --entry-height:clamp(195px, calc(18svh + 80px), 290px);
+  padding-block:clamp(20px, calc(42svh - 235px), 28svh) 48px;
+}
+.wb-question-inner { width:min(100%,742px); margin-inline:auto; }
+.wb-question h1 { text-align:center; margin:0 0 clamp(20px,4svh,40px); text-wrap:balance; }
+@media(max-height:540px) {
+  .wb-question {--entry-height:172px;padding-block:12px 24px;}
+  .wb-question h1 {font-size:32px;margin-bottom:12px;}
+  .wb-question .wf-compact {margin-bottom:10px;}
+}
 .wb-world:has(.wb-question) .formula-layers {
   mask-image: radial-gradient(ellipse max(395px,38vw) max(290px,39vh) at 50% 49%, transparent 52%, #000 98%);
 }
@@ -10,12 +19,14 @@
 }
 .wb-world:has(.wg-stage) .formula-waves { opacity:.32; }
 .wb-world[data-section="home"] .wb-atmosphere::after { opacity:.26; }
-.wb-world[data-section="home"] .wb-composer { background:light-dark(var(--scene-panel), rgb(48 72 82 / 78%)); }
-.wb-world[data-section="home"] .wb-composer-note { color:light-dark(var(--muted), #ccdadb); text-shadow:0 1px 4px var(--paper); }
-.wb-question .wb-status-dot[data-active=false] { background:light-dark(#986100, #edd1a0); }
+.wb-world[data-section="home"] .wb-composer { background:light-dark(var(--scene-panel), color-mix(in srgb,var(--scene-surface) 90%,var(--ink))); }
+.wb-world[data-section="home"] .wb-composer-note { color:var(--muted); text-shadow:0 1px 4px var(--paper); }
+.wb-question .wb-status-dot[data-active=false] { background:var(--muted); }
 .wb-question .wb-history-toggle { font-size:14px; border-radius:15px; min-height:44px; }
 .wb-question .wb-composer-note { font-size:13px; text-wrap:pretty; }
-.wb-question .wb-composer textarea { resize:none; field-sizing:content; }
+.wb-question .wb-composer { display:flex;flex-direction:column;height:var(--entry-height); }
+.wb-question .wb-composer textarea { flex:1;min-height:0;overflow:auto;scrollbar-width:thin; }
+.wb-question-inner > .wb-math-preview,.wb-question-inner > .wb-attachment-list {margin-top:12px;}
 .wb-question .wb-composer-tools { gap:9px; }
 .wb-question .wb-composer-tools .wb-source-picker { min-width:0; margin-right:6px; }
 .wb-question .wb-source-picker a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:18em; }
@@ -35,6 +46,7 @@
 .wb-attachment-list ul { display: flex; flex-wrap: wrap; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .wb-attachment { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 4px 4px 4px 10px; border: 1px solid var(--scene-edge); border-radius: 12px; background: var(--scene-subtle); }
 .wb-attachment > svg { flex: none; color: var(--scene-accent); }
+.wb-attachment-preview { flex:none; width:44px; height:40px; border-radius:5px; background:white center/contain no-repeat; }
 .wb-attachment-file { display: grid; gap: 1px; min-width: 0; padding-block: 4px; }
 .wb-attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; }
 .wb-attachment-detail, .wb-attachment-error { color: light-dark(var(--muted), #d2dfe1); font-size: 12px; overflow-wrap: anywhere; }
@@ -49,9 +61,6 @@
 
 @media (max-width:570px) {
   .wb-composer-tools { gap: 5px; }
-}
-@media (max-height:620px) {
-  .wb-question { padding-block: 20px 90px; }
 }
 
 .wb-learning-history { margin-top: 16px; text-align: left; }

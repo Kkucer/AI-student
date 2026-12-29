@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpen, Check, Eye, GitBranch, ListChecks, NotebookPen, Pencil, Plus, RotateCcw, Route, Sigma, Sparkles, Speech, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { showModal } from "@/components/why/modal";
 import {
   destinations, isPageKind, labelLimit, linkedPage, pageDescriptions, pageKinds, pageNames, readFlow, readPreferences, removePage, unreachablePages,
@@ -49,7 +49,7 @@ export function PageIcon({kind,size=17}:{kind:PageKind|"auto";size?:number}) {
   const Icon=icons[kind];
   return <Icon size={size} strokeWidth={1.75} aria-hidden="true"/>;
 }
-export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePreferences;disabled:boolean;teaching?:boolean;onTeach?:(active:boolean)=>void}) {
+export function ModePicker({modes,disabled,teaching=false,onTeach,children}:{modes:ModePreferences;disabled:boolean;teaching?:boolean;onTeach?:(active:boolean)=>void;children:ReactNode}) {
   const {selected,templates}=modes;
   const [editing,setEditing]=useState<FlowTemplate | "new" | null>(null);
   const [more,setMore]=useState(false);
@@ -68,8 +68,8 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
   const custom=templates.find(item=>item.id===selected);
   const select=(id:string)=>{if(id!=="auto")closeMenu();else setMore(false);onTeach?.(false);saveModes({selected:id,templates});};
   const current=selected==="guided" ? "智能引导" : isPageKind(selected) ? pageNames[selected] : custom ? "自定义" : "更多方式";
-  return <div className="wf-modes">
-    <div className="wf-options wf-compact" role="group" aria-label="学习模式" ref={options}
+  return <>
+    <div className="wf-modes wf-options wf-compact" role="group" aria-label="学习模式" ref={options}
       onKeyDown={event=>{if(event.key==="Escape" && more)closeMenu();}}
       onBlur={event=>{if(event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMore(false);}}>
       <button type="button" aria-pressed={!teaching && selected==="auto"} disabled={disabled} onClick={()=>select("auto")}>
@@ -94,6 +94,7 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
         </button>
       </div>}
     </div>
+    {children}
     {!teaching && selected==="guided" && <p className="wf-description">AI 会根据你的问题和学习记录，选择适合的页面并安排顺序。</p>}
     {teaching ? null : custom ? <div className="wf-saved">
       <select aria-label="我的学习流程" disabled={disabled} value={custom.id} onChange={event=>select(event.target.value)}>
@@ -105,7 +106,7 @@ export function ModePicker({modes,disabled,teaching=false,onTeach}:{modes:ModePr
     </div> : isPageKind(selected) && <p className="wf-description">{pageDescriptions[selected]}</p>}
     {temporary && <p className="wf-description" role="status">浏览器存储不可用，模式设置只在本次打开期间有效。</p>}
     {editing && <FlowEditor template={editing==="new"?undefined:editing} close={()=>setEditing(null)}/>}
-  </div>;
+  </>;
 }
 
 type EditorProps={

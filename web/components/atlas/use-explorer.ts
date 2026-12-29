@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useHydrated } from "@/components/why/library";
 import { useLearningMemory } from "@/lib/learning-agent/memory";
 import { buildAtlas, placeAtlas } from "@/lib/knowledge-atlas/graph";
 import { useAtlasAdjustments } from "@/lib/knowledge-atlas/adjustment-store";
@@ -13,6 +14,7 @@ type Options = { initialTopic?: string; checkedIds?: ReadonlySet<string> };
 const emptyTrail = {back: [] as string[], forward: [] as string[]};
 
 export function useAtlasExplorer({initialTopic, checkedIds}: Options) {
+  const ready = useHydrated();
   const memory = useLearningMemory();
   const {settings, save} = useAtlasAdjustments();
   const atlas = useMemo(() => buildAtlas(memory, settings), [memory, settings]);
@@ -92,7 +94,7 @@ export function useAtlasExplorer({initialTopic, checkedIds}: Options) {
   }
 
   return {
-    atlas, byId, subjects, memory, settings, save, matches, filters, filtering, filter, reset,
+    ready, atlas, byId, subjects, memory, settings, save, matches, filters, filtering, filter, reset,
     choice:choice.id, resolved, selected, topic, current, next, active, showRelated, checkedIds, graph,
     overview, setOverview, expanded, setExpanded, pick, collapse, afterRemoval,
     canBack:back.length > 0, canForward:forward.length > 0, historyStep,

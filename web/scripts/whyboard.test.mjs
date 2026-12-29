@@ -37,6 +37,189 @@ const draft = (title, result) => ({ title, result, conclusion: result, hint: "�
 const modelPlan = () => ({ kind: "derivation", message: "", title: "配方法", subject: "数学", steps: [draft("移项", "$x^2+bx=-c$"), draft("配成平方", "$(x+b/2)^2=b^2/4-c$")], answer: "移项后配平方，再讨论实数根的条件。", sections: [], prerequisites: [], links:["平方恒等式"], suggestions: ["为什么要补上系数一半的平方？"] });
 const modelConcept = () => ({ kind: "concept", message: "判别式刻画实根的情形。", title:"判别式", subject:"数学", steps:[], answer:"", suggestions:["零判别式怎样理解？"], links:["二次方程"], prerequisites:[], sections:[{title:"重根",body:"判别式为零，对应两个重合的实根。"},{title:"交点",body:"抛物线此时与横轴相切。"}] });
 const modelStart = { action: "start", source: "model", question: "推导一般二次方程的配方形式" };
+const visualSession = {...configured,credential:{...configured.credential,model:"gpt-4o"}};
+const photo={name:"手稿.png",text:"",image:"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="};
+
+test("只凭文字核对 OCR：错误需引用对应页面，不接收图片、越界、猜测或含糊指令",async()=>{
+  const pages=["这是清晰的积分公式：∫x dx。","分母为：� /","代入下式：\n可知速度为零。"];
+  const input={action:"inspectOcr",source:"model",pages};
+  const first={page:2,kind:"misread",quote:"� /"};
+  const second={page:3,kind:"missing_formula",quote:"代入下式："};
+  const calls=[];
+  const send=issues=>post(input,{...defaultServices(),invoke:async(_,query)=>{calls.push(query);return {issues};}});
+  assert.deepEqual(await (await send([])).json(),{kind:"ocrCheck",pages:[]});
+  assert.deepEqual(await (await send([first,second])).json(),{kind:"ocrCheck",pages:[2,3]});
+  for (const issue of [{page:1},{page:4},{kind:"math_error"},{quote:"未出现"},{quote:""}])assert.equal((await send([{...first,...issue}])).status,502);
+  assert.equal(calls.length,7);
+  assert.ok(calls.every(q=>q.name==="whyboard_inspect_ocr" && !q.pngDataUrl && !q.imageDataUrls));
+  for(const extra of [{materials:[photo]},{pages:[photo.image]},{source:"local"},{pages:[""]},{pages:Array(5).fill("a")}])assert.equal((await post({...input,...extra})).status,400);
+  assert.equal((await post(input,defaultServices(),{Origin:"https://example.org"})).status,403);
+});
+
+test("图文混排：图片只发给本次看图的模型，自动换行、无图追问和教案均不附图",async()=>{
+  const calls=[];
+  const services={...defaultServices(),loadSession:async()=>visualSession,invoke:async(_,query)=>{
+    calls.push(query);
+    if(query.name==="whyboard_start")return modelPlan();
+    if(query.name==="whyboard_review_proof")return {conclusions:["图中才有"],complete:true,feedback:"图中配方正确。",hasMistake:false};
+    return {message:"可以先看等式两端。"};
+  }};
+  const note={name:"说明.md",text:"检查两张图的符号"};
+  const input={...modelStart,materials:[photo,note,{...photo,name:"图二.webp"}]};
+  const blocked=await post(input);
+  assert.equal(blocked.status,409);
+  assert.match((await blocked.json()).message,/不支持看图/);
+  for(const bad of [{image:"https://example.org/file"},{image:photo.image.slice(0,-4)},{image:photo.image.replace("png","jpeg")},
+    {image:photo.image+"a".repeat(2400000)},{name:"a.txt"},{text:"不应回退成文字"}]) {
+    assert.equal((await post({...input,materials:[{...photo,...bad}]},services)).status,400);
+  }
+  assert.equal((await post(input,services,{Origin:"https://example.org"})).status,403);
+  assert.equal(calls.length,0);
+  const reply=await (await post(input,services)).json();
+  assert.doesNotMatch(JSON.stringify(reply),/data:image/);
+  assert.deepEqual(calls[0].imageDataUrls,[photo.image,photo.image]);
+  assert.equal(calls[0].imageDetail,"high");
+  assert.deepEqual(calls[0].input.materials,[{name:photo.name,imageNumber:1},note,{name:"图二.webp",imageNumber:2}]);
+  const proof={source:"model",action:"recognize",planId:reply.plan.id,text:"",materials:[photo]};
+  assert.equal((await post(proof,services)).status,400);
+  const checked=await (await post({...proof,review:true},services)).json();
+  assert.deepEqual(checked.conclusions,[]);
+  assert.equal(checked.complete,false);
+  assert.match(checked.feedback,/图中/);
+  assert.deepEqual(calls.at(-1).imageDataUrls,[photo.image]);
+  const ask={action:"ask",source:"model",question:"解释一下",planId:reply.plan.id,activity:{page:"derivation"}};
+  assert.equal((await post({...ask,materials:[photo]},services)).status,200);
+  assert.deepEqual(calls.at(-1).imageDataUrls,[photo.image]);
+  assert.equal((await post(ask,services)).status,200);
+  assert.doesNotMatch(JSON.stringify(calls.at(-1)),/data:image|手稿.png/);
+});
+
+test("图谱直接看图，节点和补充细节须在读图依据中能定位",async()=>{
+  const {handleAtlasImport}=require("../lib/knowledge-atlas/import-server.ts");
+  const visualEvidence="图中惯性系下物体的合外力等于质量乘以加速度。";
+  const point={id:"p1",title:"牛顿第二定律",subject:"物理",summary:visualEvidence,mode:"concept",quote:"合外力等于质量乘以加速度"};
+  const send=(materials,session=visualSession)=>handleAtlasImport(new Request(origin+"/api/atlas/import",{
+    method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},body:JSON.stringify({action:"extract",materials}),
+  }),{load:async()=>session,invoke:async(_,query)=>{
+    assert.deepEqual(query.input,{name:photo.name});
+    assert.deepEqual(query.imageDataUrls,[photo.image]);
+    return {visualEvidence,topics:[{...point,details:[{kind:"property",body:"不在画面中",quote:"没有这条依据"}]},
+      {...point,id:"p2",title:"惯性",quote:"另一本书上的话"}],links:[]};
+  }});
+  assert.equal((await send([photo,photo])).status,400);
+  assert.equal((await send([photo],configured)).status,409);
+  assert.deepEqual(await (await send([photo])).json(),{visualEvidence,topics:[point],links:[]});
+});
+
+test("整卷与订正可以只发图，文件名不能作为错因依据",async()=>{
+  const {handleExamWork}=require("../lib/exam/work-server.ts");
+  const topics=[{id:"math",title:"配方",subject:"数学",summary:""}];
+  const questions=[{id:"q1",label:"第 1 题",text:"如何配成完全平方？"}];
+  const send=action=>handleExamWork(new Request(origin+"/api/exam-work",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+    body:JSON.stringify({action,topics,questions,answer:"附图 1："+photo.name,materials:[photo],message:"再讲一下"})}),{
+    load:async()=>visualSession,grade:async(_,query)=>{
+      assert.deepEqual(query.imageDataUrls,[photo.image]);
+      assert.doesNotMatch(JSON.stringify(query.input),/data:image/);
+      return {grades:[{questionId:"q1",verdict:"incorrect",feedback:"检查一次项。",issues:[{quote:photo.name,topicId:"math",feedback:"错",reference:"平方"}]}]};
+    }});
+  for(const action of ["grade","repair"])assert.deepEqual((await (await send(action)).json()).grades[0].issues,[]);
+  assert.equal((await send("ask")).status,400);
+});
+
+test("桌面伴读：保留同源限制，只有点评允许发送草稿，整理没有答案字段", async()=>{
+  const input={action:"reading",source:"model",mode:"explain",question:"为什么要缩放？",quote:"QK"};
+  const calls=[];
+  const services={...defaultServices(),invoke:async(_,call)=>{
+    calls.push(call);
+    if(call.name==="whyboard_reading_outline")return {title:"缩放点积注意力",subject:"计算机",concepts:["方差","标准差"]};
+    return {message:"先看标准差。"};
+  }};
+  assert.equal((await post(input,services,{Origin:"https://example.org"})).status,403);
+  assert.equal((await post({...input,draft:"不要发送"},services)).status,400);
+  assert.equal((await post({...input,source:"local"},services)).status,400);
+  const organize={action:"reading",source:"model",mode:"organize",selections:["我的问题：为什么？","原文摘录：QK"]};
+  assert.equal((await post({...organize,history:[]},services)).status,400);
+  assert.equal((await post({...organize,selections:[]},services)).status,400);
+  assert.equal(calls.length,0);
+  for(const mode of ["ask","hint","explain","feedback"]){
+    const payload={...input,mode,...(mode==="feedback"?{draft:"我的推导"}:mode==="ask"?{history:[{role:"user",content:"上一轮"}]}:{})};
+    const response=await post(payload,services);
+    assert.deepEqual(await response.json(),{kind:"answer",message:"先看标准差。"});
+    assert.equal(calls.at(-1).input.draft,payload.draft);
+    assert.deepEqual(calls.at(-1).input.history,payload.history);
+  }
+  const result=await (await post(organize,services)).json();
+  assert.deepEqual(result,{kind:"readingOutline",title:"缩放点积注意力",subject:"计算机",concepts:["方差","标准差"]});
+  assert.deepEqual(calls.at(-1).input,{selections:organize.selections});
+  assert.deepEqual(Object.keys(calls.at(-1).schema.properties),["title","subject","concepts"]);
+});
+
+test("屏幕旁批：只允许选区文字，画线限于实际行号",async()=>{
+  const input={action:"reading",source:"model",mode:"annotate",question:"划出关键的一句",lines:["计算点积。","除以标准差。"]};
+  const calls=[];
+  let lines=[2,2];
+  const services={...defaultServices(),invoke:async(_,query)=>{calls.push(query);return {message:"缩放使方差稳定。",lines,style:"circle"};}};
+  for(const change of [{image:"pixels"},{lines:[]},{lines:[" "]},{lines:Array(121).fill("a")},{lines:["a".repeat(12001)]}]){
+    assert.equal((await post({...input,...change},services)).status,400);
+  }
+  assert.equal(calls.length,0);
+  assert.deepEqual(await (await post(input,services)).json(),{kind:"annotation",style:"circle",lines:[2],message:"缩放使方差稳定。"});
+  const plain={style:"none",lines:[],message:"目的是控制方差。"};
+  const ordinary=await post({...input,question:"为什么要除以标准差？"},{...services,invoke:async()=>plain});
+  assert.deepEqual(await ordinary.json(),{...plain,kind:"annotation"});
+  const screen=await post({...input,screen:true,question:"下面这步为什么？"},{...services,invoke:async(_,q)=>{
+    assert.match(q.instructions,/当前屏幕的本机 OCR/);
+    assert.equal(q.pngDataUrl,undefined);
+    return {...plain,lines:[2]};
+  }});
+  assert.deepEqual(await screen.json(),{...plain,lines:[2],kind:"annotation"});
+  assert.equal((await post({...input,screen:true,cropPng:"iVBORw0KGgo"},services)).status,400);
+  assert.equal((await post({...input,question:"  "},services)).status,400);
+  assert.deepEqual(calls[0].input.lines,[{line:1,text:input.lines[0]},{line:2,text:input.lines[1]}]);
+  lines=[3];
+  assert.equal((await post(input,services)).status,502);
+  const diagram={points:[{x:10,y:20,label:"A"},{x:90,y:80,label:"B"}],edges:[{from:1,to:2,arrow:true}]};
+  const result={message:"从 A 到 B。",style:"underline",lines:[1],steps:["先定位 A。","沿箭头找到 B。"],diagram};
+  const respond=extra=>post(input,{...services,invoke:async()=>({...result,...extra})});
+  assert.deepEqual(await (await respond({})).json(),{...result,kind:"annotation"});
+  assert.equal((await (await respond({ink:"red"})).json()).ink,undefined);
+  assert.equal((await (await respond({ink:"violet"})).json()).ink,"violet");
+  assert.equal((await respond({ink:"#FF1111"})).status,502);
+  for(const invalid of [{steps:Array(5).fill("多余")},{diagram:{...diagram,edges:[{from:1,to:3,arrow:false}]}},{diagram:{...diagram,points:[...diagram.points,{x:-1,y:10,label:"越界"}]}},{diagram:{...diagram,svg:"<script>"}}])assert.equal((await respond(invalid)).status,502);
+});
+
+test("框选公式：附图独立发送，保留单侧极限和积分顺序，拒绝越界、错误排版与纯文本模型",async()=>{
+  const cropPng="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const input={action:"reading",source:"model",mode:"annotate",question:"识别原式",lines:[],cropPng};
+  const box={left:10,top:20,right:900,bottom:950};
+  const latex=String.raw`\lim_{x\to 0^+}\frac{1}{x^2}\int_0^x\frac{t}{\sqrt{1+t^4}}\,dt`;
+  const result={lines:[],regions:[box],latex,message:"请核对右极限。",style:"underline"};
+  const calls=[];
+  const services={...defaultServices(),loadSession:async()=>({...configured,credential:{...configured.credential,model:"gpt-4o"}}),invoke:async(_,q)=>{calls.push(q);return result;}};
+  assert.equal((await post(input)).status,409);
+  assert.equal((await post(input,services,{Origin:"https://example.org"})).status,403);
+  for(const value of ["url",cropPng.slice(0,-4),cropPng+"X",cropPng+"A".repeat(760000)])assert.equal((await post({...input,cropPng:value},services)).status,400);
+  assert.equal(calls.length,0);
+  assert.deepEqual(await (await post(input,services)).json(),{...result,kind:"annotation"});
+  assert.equal(calls[0].pngDataUrl,"data:image/png;base64,"+cropPng);
+  assert.equal(calls[0].imageDetail,"high");
+  const only=await post(input,{...services,invoke:async()=>({...result,message:""})});
+  assert.equal((await only.json()).latex,latex);
+  assert.equal(JSON.stringify(calls[0].input).includes(cropPng),false);
+  assert.match(calls[0].instructions,/单侧符号/);
+  const derivative=String.raw`\begin{aligned}\left[1+\left(\frac{dy}{dx}\right)^2\right]y&=C\\\frac{dy}{dx}&=\sqrt{\frac{C-y}{y}}\end{aligned}`;
+  const math=await post(input,{...services,invoke:async()=>({...result,style:"none",regions:[],latex:derivative})});
+  assert.equal((await math.json()).latex,derivative);
+  for(const formula of [String.raw`\int_0^1\int_{x^2}^x e^{x+y}\,dy\,dx`,String.raw`\lim_{n\to\infty}\sum_{k=1}^n\frac{k}{n^2+k^2}`,String.raw`\begin{pmatrix}1&x^2\\y_i&\sqrt{a+b}\end{pmatrix}`]){
+    const r=await post(input,{...services,invoke:async()=>({...result,latex:formula})});
+    assert.equal((await r.json()).latex,formula);
+  }
+  for(const bad of [{regions:[{...box,left:-1}]},{regions:[{...box,bottom:10}]},{latex:"\\frac{"},{latex:"<script>"},{regions:[box,box,box,box]}]){
+    assert.equal((await post(input,{...services,invoke:async()=>({...result,...bad})})).status,502);
+  }
+  const unclear=await post(input,{...services,invoke:async()=>({...result,regions:[],latex:"",message:"积分上限被截断，请重新框选。"})});
+  assert.equal((await unclear.json()).latex,undefined);
+});
 
 async function isolatedSettings(t) {
   const os = require("node:os");
@@ -956,7 +1139,7 @@ test("同一凭证会话并发与分钟预算均有限制，失败后可重新�
   assert.equal((await post(modelStart, services)).status, 429);
 });
 
-test("图谱导入依据原文提炼知识点，并逐项检查已有节点", async () => {
+test("图谱导入依据原文提炼知识点，并逐项检查筛选出的候选节点", async () => {
   const {handleAtlasImport} = require("../lib/knowledge-atlas/import-server.ts");
   const text = "拉格朗日量由动能减去势能得到。";
   const point = {id:"p1",title:"拉格朗日量",summary:text,quote:text,subject:"物理",mode:"concept"};
@@ -987,7 +1170,53 @@ test("图谱导入依据原文提炼知识点，并逐项检查已有节点", as
   assert.deepEqual((await linked.json()).comparisons,[{id:"atlas-energy",matches:[{id:"p1",relation:"prerequisite"}]}]);
   compared = true;
   assert.equal((await send(compare)).status,502);
-  assert.equal((await send({action:"extract",text:"字".repeat(6001),name:"课程笔记.md"})).status,400);
+  const {atlasImportTextLimit,atlasImportCandidateLimit} = require("../lib/knowledge-atlas/import-protocol.ts");
+  assert.equal((await send({action:"extract",text:"字".repeat(atlasImportTextLimit+1),name:"课程笔记.md"})).status,400);
+  const candidates=Array.from({length:atlasImportCandidateLimit+1},(_,i)=>({...candidate,id:"id"+i}));
+  assert.equal((await send({...compare,candidates})).status,400);
+});
+
+test("图谱导入允许零个知识点，忽略模型的空结果占位，不重试提炼",async()=>{
+  const {handleAtlasImport}=require("../lib/knowledge-atlas/import-server.ts");
+  const text="下周三考试范围包括动量定理，请准时参加。";
+  const placeholder={id:"p1",title:"无知识点",quote:text,summary:text,subject:"物理",mode:"concept"};
+  for (const topics of [[],[placeholder]]) {
+    let calls=0;
+    const request=new Request(origin+"/api/atlas/import",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+      body:JSON.stringify({action:"extract",text,name:"动量定理.md"})});
+    const response=await handleAtlasImport(request,{load:async()=>configured,invoke:async(_auth,call)=>{
+      calls++;
+      assert.match(call.instructions,/直接返回 \{"topics":\[\],"links":\[\]\}/);
+      return {topics,links:[]};
+    }});
+    assert.equal(response.status,200);
+    assert.deepEqual(await response.json(),{topics:[],links:[]});
+    assert.equal(calls,1);
+  }
+});
+
+test("整份文件最多五个有效主题，剔除跨节选引文和越界关联，无需重做提取",async()=>{
+  const {handleAtlasImport}=require("../lib/knowledge-atlas/import-server.ts");
+  const {passageBreak}=require("../lib/knowledge-atlas/import-protocol.ts");
+  const quote="这是一条有原文支持的独立知识点。";
+  const cross="前文"+passageBreak+"后文";
+  const text="📚".repeat(4000)+cross+quote;
+  const request=new Request(origin+"/api/atlas/import",{method:"POST",headers:{Origin:origin,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"extract",text,name:"长讲义.md"})});
+  let calls=0;
+  const response=await handleAtlasImport(request,{load:async()=>configured,invoke:async(_auth,call)=>{
+    calls++;
+    assert.match(call.instructions,/整份文件通常只提炼 1–3 个核心知识点，最多 5 个/);
+    const topics=["无效","力矩","力矩","动量","功","能量","势能","速度"].map((title,i)=>({
+      title,id:"p"+(i+1),mode:"concept",summary:quote,subject:"物理",quote:i===0?cross:quote,
+    }));
+    return {topics,links:[{from:"p3",to:"p4",kind:"related"},{from:"p7",to:"p8",kind:"related"}]};
+  }});
+  assert.equal(response.status,200);
+  assert.equal(calls,1);
+  const data=await response.json();
+  assert.deepEqual(data.topics.map(item=>item.title),["力矩","动量","功","能量","势能"]);
+  assert.deepEqual(data.links,[{from:"p1",to:"p2",kind:"related"}]);
 });
 
 test("图谱导入缺少来源时只重做当前分析，不保留虚构引文或重新调用已成功的步骤",async()=>{
@@ -1180,6 +1409,26 @@ test("课中新增另一种讲解时沿用原题，上下文没有附件，新�
 const gatewayCredential={provider:"custom",protocol:"chat",providerName:"灵眸",baseUrl:"https://api.lmuai.ai",
   model:"gemini-4-hydrogen",apiKey:"mock-gateway-secret"};
 const chatResponse=(content,finish_reason="stop")=>Response.json({choices:[{message:{content},finish_reason}]});
+test("三种协议分别发送 PNG 和 JPEG 图像块，网关拒绝图片时明确提示",async()=>{
+  const images=[photo.image,"data:image/jpeg;base64,/9j/2Q=="];
+  const query={name:"image_probe",instructions:"检查两张图",input:{question:"公式是否相同"},schema:{type:"object"},
+    imageDataUrls:images,imageDetail:"high",maxOutputTokens:1000,timeoutMs:5000};
+  const text='{"ok":true}';
+  for(const protocol of ["chat","responses","messages"]){
+    let body;
+    await requestStructuredModel({...gatewayCredential,protocol},query,async(_,init)=>{
+      body=JSON.parse(init.body);
+      if(protocol==="responses")return Response.json({status:"completed",output_text:text});
+      if(protocol==="messages")return Response.json({stop_reason:"end_turn",content:[{type:"text",text}]});
+      return chatResponse(text);
+    });
+    const [prompt,...pictures]=(body.input ?? body.messages).at(-1).content;
+    assert.deepEqual(JSON.parse(prompt.text),query.input);
+    if(protocol==="messages")assert.deepEqual(pictures,images.map(url=>({type:"image",source:{type:"base64",media_type:url.split(";")[0].slice(5),data:url.split(",")[1]}})));
+    else assert.deepEqual(pictures,images.map(url=>protocol==="chat" ? {type:"image_url",image_url:{url,detail:"high"}} : {type:"input_image",image_url:url,detail:"high"}));
+  }
+  await assert.rejects(requestStructuredModel(gatewayCredential,query,async()=>new Response(null,{status:422})),/带图请求/);
+});
 test("灵眸根地址能读取模型时保留原列表路径，连接测试和上课共用带 /v1 的对话接口",async()=>{
   const {gatewayBaseUrl,readTarget,targetIdentity}=require("../lib/tutor-provider.ts");
   const root=gatewayCredential.baseUrl;

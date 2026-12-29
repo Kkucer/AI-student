@@ -1,13 +1,16 @@
 export const attachmentCount = 4;
 export const attachmentTextLimit = 6000;
+export const studyImageSide = 2400;
+export const studyImageUrlLimit = 2_400_000;
 
 const markdown = ["md", "markdown"] as const;
 const plain = [...markdown, "txt", "tex", "csv", "tsv", "json", "xml"] as const;
 export const convertible = ["pdf", "docx", "pptx", "xlsx", "xls", "html", "htm"] as const;
-const images = ["png", "jpg", "jpeg"] as const;
+const images = ["png", "jpg", "jpeg", "webp"] as const;
 export const attachmentAccept = [...plain, ...convertible, ...images].map(ext => "." + ext).join(",");
 
-export type StudyMaterial = { name: string; text: string };
+// The original file stays in the form. Only resolveStudyMaterials may turn it into a model image.
+export type StudyMaterial = { name: string; text: string; ocrFile?: File; image?: string };
 export type ReadyStudyAttachment = StudyMaterial & { id: string; scope?: string; status: "ready"; notice?: string };
 
 export function studyEvidence(text: string, materials: readonly StudyMaterial[] = []) {

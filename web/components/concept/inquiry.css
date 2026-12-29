@@ -1,11 +1,14 @@
 .wi-inline button,.wi-depth button { appearance:none; padding:0; border:0; background:transparent; cursor:pointer; font:inherit; }
 .wi-inline button:disabled { cursor:default; }
 .wi-host { min-width:0; margin:12px 0 18px; }
+.wi-excerpt { font-size:14px; color:var(--muted); margin-bottom:6px; }
+.wi-excerpt summary { cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.wi-excerpt[open] .markdown-view { max-height:12em; overflow:auto; color:var(--ink); }
 .cx-prose [data-equation-start][aria-expanded=true] { background:var(--scene-subtle); }
 .wi-inline,.wi-depth { color:var(--ink); min-width:0; font-size:15px; line-height:1.75; overflow-wrap:anywhere; }
 .wi-inline {
   padding:8px clamp(12px,2vw,20px) 13px;
-  background:light-dark(rgb(245 242 230 / 72%),rgb(177 219 230 / 8%)); border-radius:15px;
+  background:var(--scene-subtle); border-radius:15px;
 }
 .wi-row,.wi-prompts,.wi-link,.wi-dismiss,.wi-picker,.wi-compose > div:last-child { display:flex; align-items:center; }
 .wi-row { min-height:35px; gap:12px; }

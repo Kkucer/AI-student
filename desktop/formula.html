@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="katex.min.css">
+<script src="katex.min.js"></script>
+<script src="auto-render.min.js"></script>
+<script src="formula.js"></script>
+<style>
+  body { margin:0; background:#fffdf5; color:#183370; font:19px/1.65 'HanziPen SC','STKaiti',system-ui; }
+  @media (prefers-color-scheme:dark) { body { background:#0c1b22; color:#c2e7fa; } }
+  main { padding:6px 4px 8px; overflow-wrap:anywhere; }
+  main:empty { padding:0; }
+  main > * { margin:0; white-space:pre-wrap; }
+  main > * + * { margin-top:10px; }
+  h2 { font:500 16px/1.55 system-ui; }
+  blockquote { font:14px/1.65 system-ui; opacity:.76; border-top:1px solid color-mix(in srgb,currentColor 18%,transparent); padding-top:10px; }
+  ol { padding-left:1.6em; }
+  li + li { margin-top:9px; }
+  li::marker { font:500 14px system-ui; }
+  .katex { font-size:1em; white-space:normal; }
+  .math-ending { display:inline-block; max-width:100%; }
+  .katex-display { margin:8px 0; }
+  .katex-display > .katex { white-space:nowrap; }
+  .original { padding:6px 0; }
+  .original .katex-display { margin:0; }
+  .derivation > div { display:grid; grid-template-columns:39% minmax(0,1fr); align-items:center; gap:16px; padding:12px 0; }
+  .derivation > div + div { border-top:1px solid color-mix(in srgb,currentColor 13%,transparent); }
+  .derivation > div > div { min-width:0; }
+  .derivation p, .derivation .katex-display { margin:0; }
+  .derivation.stacked > div { grid-template-columns:100%; gap:8px; }
+  .diagram { display:block; margin-inline:auto; width:min(100%,400px); font-size:16px; }
+</style>
+<main aria-label="伴读讲解"></main>
+</html>

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <link rel="stylesheet" href="katex.min.css">
+  <link rel="stylesheet" href="panel.css">
+  <script defer src="katex.min.js"></script>
+  <script defer src="auto-render.min.js"></script>
+  <script defer src="reading-link.js"></script>
+  <script defer src="panel.js"></script>
+  <title>Whyboard 伴读</title>
+</head>
+<body>
+  <header>
+    <button id="document" title="切换资料"><span>选择资料</span><svg viewBox="0 0 20 20"><path d="m5 8 5 5 5-5"/></svg></button>
+    <button id="collapse" title="返回顶部提问框 ⌥⇧W"><svg viewBox="0 0 20 20"><path d="M17 14H5V5M1 9l4-4 4 4"/></svg>回到原文</button>
+  </header>
+  <nav></nav>
+  <main></main>
+  <section id="composer">
+    <div class="row tools">
+      <button id="quote" title="将选中文字加入记录"><svg viewBox="0 0 20 20"><path d="M3 8c0-3 2-4 4-4M3 8h5v7H3zm9 0c0-3 2-4 4-4m-4 4h5v7h-5z"/></svg>引用选文</button>
+      <button id="capture" title="框选摘录到记录"><svg viewBox="0 0 20 20"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4"/><rect x="6.5" y="7" width="7" height="6" rx="1"/></svg>框选</button>
+      <button id="paste">手动摘录</button>
+    </div>
+    <div id="excerpt" hidden>
+      <div class="row"><input id="location" aria-label="页码或章节" placeholder="页码或章节（可选）"><button id="clear">移除引用</button></div>
+      <img id="image" alt="框选内容" hidden>
+      <label id="retain" hidden><input type="checkbox" id="keep">保留原图，仅存本机</label>
+      <textarea id="selection" aria-label="原文摘录" rows="2" placeholder="粘贴原文，或校对识别结果"></textarea>
+    </div>
+    <textarea id="draft" aria-label="问题或笔记" rows="3" placeholder="写下问题，或记下自己的理解…"></textarea>
+    <div id="preview" class="math"></div>
+    <div class="row actions">
+      <button id="note">写笔记</button>
+      <button id="ask" title="发送当前问题、引文及最近四轮对话，不发送图片">问 AI</button>
+      <button id="record" class="primary" title="⌘ Enter">记下问题</button>
+    </div>
+  </section>
+  <footer><button id="pair">连接 Whyboard</button><button id="organize">用 Whyboard 整理</button></footer>
+  <div role="status" hidden></div>
+  <dialog><div id="sheet"></div></dialog>
+</body></html>

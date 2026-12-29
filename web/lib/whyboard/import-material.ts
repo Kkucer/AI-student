@@ -3,7 +3,25 @@ import { recognizeMaterialPages, type RecognitionInput } from "../material-recog
 import { locationLabel, materialFileLimit, type MaterialBlock } from "../material-types";
 import { attachmentTextLimit, attachmentTextLimitForName, cleanAttachmentText, fileExtension, importKind } from "./attachments";
 
-export type ImportedStudyMaterial = { text: string; notice?: string };
+export type ImportedStudyMaterial = { text: string; ocrFile?: File; notice?: string };
+
+async function recognizePhoto(file:File,signal:AbortSignal,full:boolean):Promise<ImportedStudyMaterial> {
+  const source:MaterialBlock={id:"image",title:file.name,location:{kind:"page",number:1},text:"",formulas:[]};
+  let text="";
+  await recognizeMaterialPages([{source,input:{kind:"image",file}}],{
+    rasterPdf:true,fullText:full,signal,onPage:()=>{},
+    async onResult(_,record){
+      if ("problem" in record) {
+        // An unavailable service, timeout or failed upload is not an OCR finding.
+        if (!record.noContent) throw new Error(record.problem);
+        return;
+      }
+      text=cleanAttachmentText([record.result.text,...record.result.formulas.map(value=>`$$\n${value}\n$$`)].filter(Boolean).join("\n\n"));
+    },
+  });
+  signal.throwIfAborted();
+  return {...(text && !full ? excerpt(text) : {text}),ocrFile:file};
+}
 
 function excerpt(raw: string, notices: string[] = [], convertedExcerpt = false, limit = attachmentTextLimit): ImportedStudyMaterial {
   const text = cleanAttachmentText(raw);
@@ -27,7 +45,7 @@ async function convertDocument(file: File, signal: AbortSignal, full: boolean) {
   return { text, truncated: result.truncated === true };
 }
 
-async function recognize(file: File, blocks: MaterialBlock[], kind: "image" | "pdf" | "slide",
+async function recognize(file: File, blocks: MaterialBlock[], kind: "pdf" | "slide",
   signal: AbortSignal, onProgress: (label: string) => void, full: boolean) {
   const input: RecognitionInput = { kind, file };
   const chunks: string[] = [];
@@ -36,7 +54,7 @@ async function recognize(file: File, blocks: MaterialBlock[], kind: "image" | "p
   try {
     await recognizeMaterialPages(blocks.map(source => ({ source, input })), {
       rasterPdf: true, fullText: full, signal,
-      onPage: source => onProgress(kind === "image" ? "正在识别图片…" : "正在识别" + locationLabel(source.location) + "…"),
+      onPage: source => onProgress("正在识别" + locationLabel(source.location) + "…"),
       async onResult(id, record) {
         if ("problem" in record) {
           failed++;
@@ -45,7 +63,7 @@ async function recognize(file: File, blocks: MaterialBlock[], kind: "image" | "p
         }
         const source = blocks.find(block => block.id === id)!;
         const text = [record.result.text, ...record.result.formulas.map(formula => "$$\n" + formula + "\n$$")].filter(Boolean).join("\n\n");
-        if (text) chunks.push(kind === "image" ? text : "## " + locationLabel(source.location) + "（OCR）\n\n" + text);
+        if (text) chunks.push("## " + locationLabel(source.location) + "（OCR）\n\n" + text);
       },
     });
   } catch (error) {
@@ -61,10 +79,12 @@ export async function importStudyMaterial(file: File, signal: AbortSignal, onPro
   if (!file.size) throw new Error("文件为空。");
   const extension = fileExtension(file.name);
   const kind = importKind(extension);
-  if (!kind) throw new Error("请选择 PDF、Word、Excel、PPTX、文本或 PNG/JPG 图片。");
+  if (!kind) throw new Error("请选择 PDF、Word、Excel、PPTX、文本或 PNG、JPG、WebP 图片。");
   if (file.size > materialFileLimit && (!full || kind !== "text")) throw new Error("文件超过 16 MB，请拆分后导入。");
-  const finish = (text: string, notices: string[] = [], truncated = false) =>
-    excerpt(text, notices, truncated, full ? Infinity : kind === "text" ? attachmentTextLimitForName(file.name) : attachmentTextLimit);
+  // A successfully read but empty document can be skipped in a full atlas import.
+  const finish = (text: string, notices: string[] = [], truncated = false): ImportedStudyMaterial => full
+    ? { text: cleanAttachmentText(text), ...(notices.length && { notice: notices.join("，") }) }
+    : excerpt(text, notices, truncated, kind === "text" ? attachmentTextLimitForName(file.name) : attachmentTextLimit);
   signal.throwIfAborted();
   if (kind === "text") {
     const bytes = await file.arrayBuffer();
@@ -75,10 +95,8 @@ export async function importStudyMaterial(file: File, signal: AbortSignal, onPro
     return finish(text);
   }
   if (kind === "image") {
-    const image: MaterialBlock = { id: "image", title: file.name, location: { kind: "page", number: 1 }, text: "", formulas: [] };
-    const result = await recognize(file, [image], "image", signal, onProgress, full);
-    if (!result.text && result.problem) throw new Error(result.problem);
-    return finish(result.text);
+    onProgress("正在识别图片…");
+    return recognizePhoto(file,signal,full);
   }
 
   onProgress("正在转换文档…");

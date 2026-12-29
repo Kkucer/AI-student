@@ -1,0 +1,13 @@
+.reading-review {max-width: 760px; margin: 22px 0; padding: 18px 0; border-block: 1px solid var(--scene-edge); overflow-wrap:anywhere; color:var(--scene-text)}
+.reading-review h3 {font-size: 17px; font-weight:600; margin:0 0 12px}
+.reading-review label {display:flex; gap:12px; align-items:baseline; cursor:pointer; padding: 9px 0}
+.reading-review input {accent-color:var(--scene-accent); flex:none}
+.reading-review textarea {width:100%; resize:vertical; padding:12px; background:var(--scene-panel); border:1px solid var(--scene-edge); border-radius:15px; color:inherit; font:inherit}
+.reading-citation, .reading-review blockquote {font-size:14px; color:var(--scene-muted); margin: 10px 0; white-space:pre-wrap}
+.reading-actions {display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:6px}
+.reading-review textarea::placeholder {color:var(--scene-muted); opacity:1}
+.reading-review button {font:inherit; font-size:14px; color:var(--scene-accent); padding:8px 0; border:0; background:transparent}
+.reading-actions button:first-child {background:var(--scene-action); color:var(--scene-action-ink); padding:8px 16px; border-radius:22px}
+.reading-actions button:first-child:disabled {background:var(--scene-panel); color:var(--scene-text)}
+.reading-review button:disabled {color:var(--scene-muted); opacity:.7}
+.reading-review button:enabled:hover {text-decoration:underline; text-underline-offset:4px}

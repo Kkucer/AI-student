@@ -216,11 +216,11 @@ try {
   assert.equal(calls[0].input.mode,"derivation");
   await capture("flow-concept");
   await button("引用本段：从面积看平方").click();
-  await page.getByLabel("追问内容",{exact:true}).fill("长方形的面积呢？");
-  await button("发送追问").click();
-  await page.locator('.cx-turn[data-role="assistant"]').waitFor();
+  await page.getByLabel("关于这段文字的追问",{exact:true}).fill("长方形的面积呢？");
+  await button("发送选段追问").click();
+  await page.locator('.wi-result .markdown-view:not(.wi-question)').waitFor();
   assert.equal(calls.find(({input})=>input.question==="长方形的面积呢？").input.activity.page,"concept");
-  await page.keyboard.press("Escape");
+  await button("收起选段追问").click();
   await hop("公式推导");
   await active("derivation");
   await page.locator("textarea#wd-draft").fill("展开得到 x²+2ax+a²");
@@ -460,11 +460,13 @@ try {
     }
     if(kind==="concept") {
       await button("引用本段：从面积看平方").click();
+      await button("在侧栏继续追问").click();
       await adjust();
       await page.keyboard.press("Escape");
       await page.locator(".wf-editor").waitFor({state:"hidden"});
       assert.equal(await page.locator(".cx-conversation").isVisible(),true);
-      await button("收起追问").click();
+      await button("回到原文下方").click();
+      await button("收起选段追问").click();
       await adjust();
       await button("添加公式推导").click();
       assert.equal(await button("应用调整").isEnabled(),false);

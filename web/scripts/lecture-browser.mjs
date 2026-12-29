@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chooseTheme } from "./choose-theme.mjs";
 import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -144,9 +145,13 @@ try {
   assert.deepEqual(await equations.evaluateAll(els=>els.map(el=>el.dataset.number)),["1","2","3"]);
   assert.equal(quizRequests().length,0);
   await capture("lecture-reading");
-  await button("切换明暗主题").click();
+  await chooseTheme(page,"新年");
+  await page.locator('.ny-snow').waitFor();
+  await capture("lecture-newyear");
+  await capture("lecture-newyear-mobile",390,844);
+  await chooseTheme(page,"青墨");
   await capture("lecture-dark",1180,800);
-  await button("切换明暗主题").click();
+  await chooseTheme(page,"暖纸");
   await capture("lecture-reading-mobile",390,844);
   await page.locator(".wl-prerequisites summary").first().click();
   await page.locator(".wl-prerequisites details[open] .katex").waitFor();
@@ -160,6 +165,7 @@ try {
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   assert.ok(Math.abs(originalY-(await equations.first().boundingBox()).y)<4);
   await equations.nth(1).click({modifiers:["Shift"]});
+  await button("在侧栏继续追问").click();
   await chat.waitFor();
   assert.equal(await page.locator(".wi-inline").count(),0);
   assert.equal(await page.locator(".cx-quote-preview .katex-display").count(),2);
@@ -189,6 +195,7 @@ try {
   await page.locator(".cx-revisions > summary").click();
   await addition.locator(".katex").click();
   const inlineField=page.getByLabel("关于这条公式的追问");
+  await button("回到原式追问").click();
   await inlineField.fill("这里把什么当成常数？");
   await button("在侧栏继续追问").click();
   assert.equal(await chat.inputValue(),"这里把什么当成常数？");
@@ -212,6 +219,7 @@ try {
   await button("收起追问").click();
   // Collapse a multi-screen reply without jumping past the next paragraph.
   await addition.locator(".katex").click();
+  await button("回到原式追问").click();
   await page.locator(".wi-result").evaluate(el=>{el.style.minHeight="180vh";});
   const collapse=page.locator(".wi-footer").getByRole("button",{name:"收起",exact:true});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -319,11 +327,37 @@ try {
   });
   await button("引用选中内容问 AI").click();
   await chat.fill("请把选中的几行连起来。");
-  await button("发送追问").click();
-  await page.locator(".cx-turn[data-role=assistant]").waitFor();
+  await button("回到原文下方").click();
+  const selectedText=page.getByLabel("关于这段文字的追问");
+  assert.equal(await selectedText.inputValue(),"请把选中的几行连起来。");
+  assert.equal(await page.locator('.cx-prose').nth(1).locator('.wi-host').count(),1);
+  await button("发送选段追问").click();
+  await page.locator(".wi-result .katex").first().waitFor();
   const quote=requests.find(r=>r.action==="conceptAsk").quote;
   assert.ok(quote.includes(first) && quote.includes("对应的广义动量"));
   await capture("lecture-concept");
+  await button("收起选段追问").click();
+  await page.reload();
+  await article.waitFor();
+  const selectText=async()=>{
+    await page.locator(".cx-prose").first().evaluate(root=>{
+      const range=document.createRange();range.selectNodeContents(root.querySelector('p').firstChild);
+      const s=getSelection();s.removeAllRanges();s.addRange(range);
+    });
+    await button("引用选中内容问 AI").click();
+  };
+  await selectText();
+  await selectedText.fill("请解释这句话。");
+  await capture("lecture-quoted-text-mobile",390,844);
+  await button("在侧栏继续追问").click();
+  assert.equal(await chat.inputValue(),"请解释这句话。");
+  await chat.fill("");
+  await button("收起追问").click();
+  await equations.first().click();
+  await button("回到原式追问").click();
+  await button("收起公式追问").click();
+  await selectText();
+  await button("在侧栏继续追问").click();
   await button("收起追问").click();
   await link("返回提问").click();
   await button("我给 AI 讲").click();

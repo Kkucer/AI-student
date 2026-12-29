@@ -67,6 +67,16 @@ test("空白图谱没有预置题，学习产生的节点按学科分层", () =>
   assert.equal(connection.kind,"related");
 });
 
+test("全图沿用排版时的主要先修路径，保留跨级和跨学科支线", () => {
+  const atlas=buildAtlas([
+    memory("a","起点",{subject:"数学"}),memory("b","中间步骤",{subject:"数学",parentIds:["a"]}),
+    memory("c","结论",{subject:"数学",parentIds:["a","b"]}),memory("d","应用",{subject:"物理",parentIds:["c"]}),
+  ]);
+  const {edges}=placeAtlas(atlas,{packIsolated:true});
+  assert.deepEqual(edges.filter(edge=>edge.primary).map(edge=>[edge.from,edge.to]),[["a","b"],["b","c"]]);
+  assert.deepEqual(edges.filter(edge=>!edge.primary).map(edge=>[edge.from,edge.to]),[["a","c"],["c","d"]]);
+});
+
 test("已学、薄弱、到期、复习掌握从学习事件映射到同一张图", () => {
   const now = DAY * 100;
   const event = (topicId, kind, at) => ({ topicId, title: getTopic(topicId).title, kind, at, id: `${topicId}-${kind}`, source: "local" });
@@ -167,15 +177,41 @@ test("学习记录形成的多层多分支图布局没有互相覆盖的节点",
   assertLeftToRight(buildAtlas(many));
 });
 
-test("长资料按段分批而不会遗漏后部，导入不会记为已学", () => {
-  const {materialChunks,atlasImportChunkSize} = require("../lib/knowledge-atlas/import-protocol.ts");
-  const prefix = "本节介绍变分法的背景与来源。\n".repeat(1600);
+test("图谱导入在本地跳过空白、纯页码标题和无法提供引文的片段，保留短公式", () => {
+  const {prepareImportText,hasImportContent} = require("../lib/knowledge-atlas/import-selection.ts");
+  const {passageBreak} = require("../lib/knowledge-atlas/import-protocol.ts");
+  for (const text of ["", " \t\n", "---\n...", "## 第 1 页\n## 第 2 页（OCR）", "甲乙"+passageBreak+"丙丁"]) {
+    assert.equal(hasImportContent(prepareImportText(text).text),false,text);
+  }
+  assert.ok(hasImportContent(prepareImportText("## 第 1 页\nF=ma").text));
+});
+
+test("图谱导入先压缩重复正文，保留首尾、公式块和独立引文", () => {
+  const {prepareImportText} = require("../lib/knowledge-atlas/import-selection.ts");
+  const {passageBreak} = require("../lib/knowledge-atlas/import-protocol.ts");
+  const prefix = "本节介绍变分法的背景与来源。\n".repeat(2000);
+  const math = "$$\na = b + c\na = b + c\n$$";
+  const text = prefix + "## 第 2 页\n" + math + "\n末尾的例子用虚位移推导平衡条件。";
+  const prepared = prepareImportText(text);
+  assert.equal(prepared.sampled,false);
+  assert.ok(prepared.text.length < 100);
+  assert.equal(prepared.text.split("本节介绍").length,2);
+  assert.ok(prepared.text.includes(math));
+  for (const piece of prepared.text.split(passageBreak)) assert.ok(text.includes(piece));
+  assert.equal(prepareImportText(math).text,math);
+});
+
+test("长文一次提炼，节选覆盖首尾和中间章节，导入不会记为已学", () => {
+  const {prepareImportText} = require("../lib/knowledge-atlas/import-selection.ts");
+  const {atlasImportTextLimit,passageBreak} = require("../lib/knowledge-atlas/import-protocol.ts");
+  const prefix = "变分法的背景与来源。" + "例子📚".repeat(9000);
   const ending = "末尾的例子用虚位移推导平衡条件。";
-  const chunks = [...materialChunks(prefix + ending)];
-  assert.ok(chunks.length > 3);
-  assert.ok(chunks.every(chunk=>chunk.length <= atlasImportChunkSize));
-  assert.ok(chunks.at(-1).endsWith(ending));
-  for (let i = 1; i < chunks.length; i++) assert.equal(chunks[i].slice(0,180),chunks[i-1].slice(-180));
+  const source = prefix + "\n## 中段的变分原理\n" + "📚条件".repeat(9000) + ending;
+  const {text,sampled} = prepareImportText(source);
+  assert.ok(sampled && text.length <= atlasImportTextLimit);
+  assert.ok(text.startsWith("变分法") && text.includes("中段的变分原理") && text.endsWith(ending));
+  assert.ok(text.isWellFormed());
+  for (const piece of text.split(passageBreak)) assert.ok(source.includes(piece));
   const {normalizeEvent} = require("../lib/learning-agent/state.ts");
   const novel = normalizeEvent({topicId:"atlas-variation",id:"import:variation",title:"虚位移",
     kind:"imported",source:"model",subject:"物理",at:2,summary:"满足约束的假想微小位移。",materialName:"讲义.pdf",evidence:ending});
@@ -185,6 +221,21 @@ test("长资料按段分批而不会遗漏后部，导入不会记为已学", ()
   const node = buildAtlas(memory).nodes[0];
   assert.equal(node.status,"unlearned");
   assert.equal(node.summary,"满足约束的假想微小位移。");
+});
+
+test("大图谱优先保留每个主题的同名、别名和跨学科关联，最多一批候选",()=>{
+  const {importCandidates} = require("../lib/knowledge-atlas/import-selection.ts");
+  const {atlasImportCandidateLimit} = require("../lib/knowledge-atlas/import-protocol.ts");
+  const point = (title,subject="物理",summary="")=>({id:"atlas-"+title,title,subject,summary});
+  const incoming = [point("动量"),point("矢量积","数学"),point("势能","物理","使用导数计算保守力"),point("数列","数学"),point("二叉树","计算机")];
+  const noisy = Array.from({length:500},(_,i)=>point("动量例题"+i));
+  const important = [point("动量"),point("叉积","数学"),point("势能"),point("导数","数学"),point("数列","数学"),point("二叉树","计算机")];
+  const selected = importCandidates(incoming,[...noisy,...important]);
+  assert.ok(selected.length <= atlasImportCandidateLimit);
+  assert.equal(new Set(selected.map(item=>item.id)).size,selected.length);
+  for(const item of important) assert.ok(selected.includes(item),item.title);
+  assert.deepEqual(importCandidates(incoming,[]),[]);
+  assert.deepEqual(importCandidates(incoming,[point("山水画","艺术")]),[]);
 });
 
 test("整理后同义记录共享一条时间线，归入详情的错因有独立状态，撤销恢复原节点",()=>{

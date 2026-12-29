@@ -9,9 +9,13 @@
 .wb-home-hero {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(350px, .95fr);
-  align-items: center;
+  align-items: start;
   gap: clamp(32px, 7vw, 108px);
   padding-bottom: clamp(40px, 9svh, 104px);
+}
+@media (min-width:781px) {
+  .wb-home-copy { padding-top:clamp(22px,4svh,48px); }
+  .wb-home-hero { grid-template-rows:minmax(408px,auto); }
 }
 .wb-home-copy h1 { margin: 0; font-size: clamp(48px, 6.3vw, 82px); line-height: 1.17; font-weight: 570; letter-spacing: -.04em; }
 .wb-home-copy h1 span { color: light-dark(var(--ink), var(--scene-accent)); }
@@ -28,7 +32,7 @@
   height: .27em;
   transform: rotate(-1deg) skewX(-10deg);
   border-radius: .04em .02em .06em .03em;
-  background: linear-gradient(90deg, #ffdd49, #ffe269 75%, #ffe46eab);
+  background: linear-gradient(90deg, var(--scene-action), color-mix(in srgb,var(--scene-action) 68%,transparent));
 }
 .wb-home-lead { margin: 24px 0 0; color: light-dark(var(--muted), #d1ddde); font-size: clamp(17px, 1.45vw, 20px); line-height: 1.8; }
 .wb-home-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 22px; margin-top: 32px; }

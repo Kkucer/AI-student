@@ -106,4 +106,20 @@ export type ChapterSource={id:string;title:string;text:string};
 export type ChapterRequest=StudyContext & {source:"model";action:"chapter";book:string;title:string;lessons:ChapterSource[]};
 export type ChapterOutline={title:string;introduction:string;order:{id:string;lead:string}[];summary:string};
 export type ChapterReply={kind:"chapter";outline:ChapterOutline};
-export type BoardRequest = StartRequest | ResumeRequest | LessonRequest | ListenRequest | ChapterRequest;
+export type ReadingRequest = StudyContext & {source:"model";action:"reading"} & (
+  | {mode:"organize"; selections:string[]}
+  | {mode:"annotate"; question:string; lines:string[]; history?:ChatTurn[]; cropPng?:string; screen?:true}
+  | {mode:"ask"|"hint"|"explain"|"feedback";question:string;quote:string;draft?:string;history?:ChatTurn[]}
+);
+export type ReadingOutline = {kind:"readingOutline";title:string;subject:string;concepts:string[]};
+export type ReadingAnnotation = {
+  kind:"annotation";lines:number[];style:"none"|"underline"|"circle"|"highlight";message:string;
+  ink?:"blue"|"mint"|"violet"|"gold"|"red";
+  regions?:{left:number;top:number;right:number;bottom:number}[];
+  latex?:string;
+  steps?:string[];
+  diagram?:{points:{x:number;y:number;label:string}[];edges:{from:number;to:number;arrow:boolean}[]};
+};
+export type OcrCheckRequest = StudyContext & {action:"inspectOcr";source:"model";pages:string[]};
+export type OcrCheckReply = {kind:"ocrCheck";pages:number[]};
+export type BoardRequest = StartRequest | ResumeRequest | LessonRequest | ListenRequest | ChapterRequest | ReadingRequest | OcrCheckRequest;

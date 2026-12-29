@@ -1,6 +1,6 @@
 .wb-study-sheet {
-  --study-line: light-dark(var(--line), #43636e);
-  --study-paper: light-dark(var(--scene-surface), #142b35);
+  --study-line: var(--line);
+  --study-paper: var(--scene-surface);
   --study-inset: clamp(20px, 2.6vw, 36px);
   --study-space: clamp(18px, 2.4vh, 24px);
   width: min(100%, 908px);
@@ -54,10 +54,10 @@
 .wb-study-sheet .wb-study-feedback {
   margin-top: 20px; padding: 14px 18px; border-radius: 14px;
   background: var(--scene-warning);
-  color: light-dark(var(--scene-gold), #f3e5c9); line-height: 1.75;
+  color: var(--ink); line-height: 1.75;
 }
 .wb-study-sheet .wb-study-feedback[data-passed=true] {
-  background: var(--scene-success); color: light-dark(var(--green), #caf0d8);
+  background: var(--scene-success); color: var(--green);
 }
 .wb-study-sheet .wb-study-feedback > strong { display: flex; align-items: center; gap: 7px; font-weight: 580; margin-bottom: 5px; }
 @media (max-width: 850px) {
