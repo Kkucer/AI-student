@@ -519,7 +519,7 @@ try {
   await page.locator(".bk-toc a").nth(1).click();
   await capture("lecture-chapter");
   await page.emulateMedia({media:"print"});
-  const pdf=await page.pdf({format:"A4",preferCSSPageSize:true,...(shots?{path:resolve(shots,"whyboard-mechanics.pdf")}:{})});
+  const pdf=await page.pdf({format:"A4",preferCSSPageSize:true});
   assert.ok(pdf.length>15000);
   assert.equal(await page.locator(".wb-header:visible").count(),0);
   assert.equal(await page.locator(".bk-control:visible").count(),0);

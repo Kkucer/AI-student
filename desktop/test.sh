@@ -10,4 +10,4 @@ cp panel/* ../web/lib/reading-link.js "$fixture/"
 cp -R ../web/node_modules/katex/dist/{katex.min.js,katex.min.css,fonts,contrib/auto-render.min.js} "$fixture/"
 mkdir -p build/Formula
 cp -R 'build/Whyboard 伴读.app/Contents/Resources/Formula/' build/Formula/
-build/Smoke '../output/pdf/Whyboard 页面与工作流演示.pdf' "$fixture/index.html"
+build/Smoke "$fixture/index.html"

@@ -48,7 +48,30 @@ let persisted=try journal.read()["documents"] as! [Object]
 let trimmed=try LocalStore(directory:journal.directory).entries()
 check(persisted.count==11 && persisted.last?["draft"] as? String=="旧草稿" && (persisted.last?["entries"] as? [Object])?.first?["text"] as? String=="保留笔记","expired excerpts are removed from disk while legacy notes and drafts survive")
 check(trimmed.count==10 && trimmed.first?.question=="问题14" && trimmed.last?.question=="问题5" && trimmed.last?.latex=="x^2","ten newest answers across all sources survive a restart")
-let pdf=PDFDocument(url:URL(fileURLWithPath:args[1]).standardizedFileURL)!
+// Give the in-memory document a stable source identity for PDFKit selection tests.
+final class SampleDocument:PDFDocument {
+    override var documentURL:URL? {root.appendingPathComponent("reading.pdf")}
+}
+func sampleDocument()->PDFDocument {
+    let data=NSMutableData()
+    var box=CGRect(x:0,y:0,width:800,height:540)
+    let context=CGContext(consumer:CGDataConsumer(data:data)!,mediaBox:&box,nil)!
+    for n in 1...2 {
+        context.beginPDFPage(nil)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current=NSGraphicsContext(cgContext:context,flipped:false)
+        NSColor.white.setFill();box.fill()
+        NSColor.black.setFill();CGRect(x:0,y:0,width:800,height:370).fill()
+        ("WHYBOARD   \(n)" as NSString).draw(at:CGPoint(x:50,y:425),withAttributes:[.font:NSFont.systemFont(ofSize:32),.foregroundColor:NSColor.black])
+        let heading:NSString = n==1 ? "二次式的配方" : "二次函数的顶点"
+        heading.draw(at:CGPoint(x:50,y:255),withAttributes:[.font:NSFont.systemFont(ofSize:42),.foregroundColor:NSColor.white])
+        NSGraphicsContext.restoreGraphicsState()
+        context.endPDFPage()
+    }
+    context.closePDF()
+    return SampleDocument(data:data as Data)!
+}
+let pdf=sampleDocument()
 print("PDF pages:",pdf.pageCount,"AX trusted:",AXIsProcessTrusted())
 var text="",number=0
 for index in 0..<pdf.pageCount {
@@ -113,7 +136,7 @@ final class Smoke:NSObject,WKScriptMessageHandlerWithReply,WKNavigationDelegate 
         config.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"reader")
         view=WKWebView(frame:NSRect(x:0,y:0,width:406,height:740),configuration:config)
         view.navigationDelegate=self
-        let url=URL(fileURLWithPath:args[2]).standardizedFileURL
+        let url=URL(fileURLWithPath:args[1]).standardizedFileURL
         view.loadFileURL(url,allowingReadAccessTo:url.deletingLastPathComponent())
     }
     func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage,replyHandler reply:@escaping Reply){
@@ -177,7 +200,7 @@ final class Smoke:NSObject,WKScriptMessageHandlerWithReply,WKNavigationDelegate 
           while(button.disabled)await new Promise(r=>setTimeout(r,10));
         }
         for(let i=0;i<4;i++){
-          window.readerEvent('source',{title:'页面与工作流演示',key:file,url:file,quote:excerpt,loc:locationText});
+          window.readerEvent('source',{title:'阅读测试',key:file,url:file,quote:excerpt,loc:locationText});
           const field=document.querySelector('#draft');field.value=i===3?'我的理解':'问题 '+i;field.dispatchEvent(new Event('input'));
           const button=document.querySelector(i===3?'#note':'#record');button.click();
           while(button.disabled)await new Promise(r=>setTimeout(r,10));
@@ -189,7 +212,7 @@ final class Smoke:NSObject,WKScriptMessageHandlerWithReply,WKNavigationDelegate 
         await window.webkit.messageHandlers.reader.postMessage({action:'load'});
         return !!document.querySelector('.katex');
         """
-        webView.callAsyncJavaScript(script,arguments:["file":URL(fileURLWithPath:args[1]).absoluteString,"excerpt":text,"locationText":"第 \(number) 页","pages":pages,"webBase":webBase],in:nil,in:.page){ result in
+        webView.callAsyncJavaScript(script,arguments:["file":pdf.documentURL!.absoluteString,"excerpt":text,"locationText":"第 \(number) 页","pages":pages,"webBase":webBase],in:nil,in:.page){ result in
             switch result {
             case .failure(let error):fatalError("WKWebView: \((error as NSError).userInfo)")
             case .success(let value):

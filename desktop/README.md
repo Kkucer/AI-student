@@ -85,4 +85,4 @@ PDF 框选优先提取允许复制的文字层。扫描页和其他应用的截�
 
 ## 本地验收
 
-在根目录运行 `bash desktop/test.sh`，使用 `output/pdf/Whyboard 页面与工作流演示.pdf` 做 PDFKit、Vision、WebKit 和磁盘读写测试。再启动本机 Whyboard，在 `web` 中运行 `node scripts/companion-browser.mjs`，用隔离的 Chrome、真实 Swift 回环连接与模拟模型测试配对、整理和复习。测试截图位于 `desktop/build/test/`。`node --test scripts/*.test.mjs` 覆盖同源限制、请求字段和模型输出校验。
+在根目录运行 `bash desktop/test.sh`，测试 PDFKit、Vision、WebKit 和本机记录读写。测试用的两页文档只在内存中生成。再启动本机 Whyboard，在 `web` 中运行 `node scripts/companion-browser.mjs`，用隔离的 Chrome、真实 Swift 回环连接与模拟模型测试配对、整理和复习。测试截图位于 `desktop/build/test/`。`node --test scripts/*.test.mjs` 覆盖同源限制、请求字段和模型输出校验。
