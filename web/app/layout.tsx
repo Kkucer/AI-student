@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#10232c", width: "device-width", initialScale: 1 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="zh-CN" data-type="software" data-motion="" data-radius="soft" suppressHydrationWarning>
+  return <html lang="zh-CN" data-type="software" data-desktop={process.env.NEXT_PUBLIC_WHYBOARD_DESKTOP} data-motion="" data-radius="soft" suppressHydrationWarning>
     <head><script dangerouslySetInnerHTML={{__html: `try{if(localStorage.getItem('whyboard:theme')==='light')document.documentElement.dataset.theme='light'}catch{}`}}/></head>
     <body><SiteFrame field={<FormulaField/>}>{children}</SiteFrame></body>
   </html>;

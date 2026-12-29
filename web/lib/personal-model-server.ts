@@ -13,7 +13,7 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 // The browser holds a random secret. Only its site-bound digest and the
 // authenticated, encrypted provider key are kept on the server.
 export function personalAccess(request: Request, origin: string, local: boolean, account?: string) {
-  const site = local ? [new URL(origin).hostname, process.cwd()] : [origin, account ?? "guest"];
+  const site = local ? [new URL(origin).hostname, process.env.WHYBOARD_DESKTOP_ID || process.cwd()] : [origin, account ?? "guest"];
   const namespace = digest(JSON.stringify(["whyboard-personal-v1", ...site]));
   const secure = origin.startsWith("https:");
   const name = (secure ? "__Secure-" : "") + "whyboard_personal_" + namespace.slice(0, 16);

@@ -89,11 +89,11 @@ function useInlineResponse(inquiry:InlineDiscussion,passage:Passage|null){
   return {ask,busy,stop,turn,turns,result};
 }
 
-export type InlineTarget={node:HTMLElement;passage:Passage;body:string};
+export type InlineTarget={node:HTMLElement;passage:Passage;body:string;draft?:string};
 
 /** The host is a sibling of a Markdown block, never a descendant of KaTeX.
  * Keep the source annotation and the formula's horizontal scroll area intact. */
-export function FormulaInquiry({target,inquiry,close}:{target:InlineTarget;inquiry:InlineDiscussion;close:()=>void}){
+export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:InlineTarget;inquiry:InlineDiscussion;close:()=>void;moveToSidebar:(draft:string)=>void}){
   const {node,passage}=target;
   const [host]=useState(()=>{
     const container=document.createElement("div");
@@ -103,7 +103,8 @@ export function FormulaInquiry({target,inquiry,close}:{target:InlineTarget;inqui
   });
   const {ask,stop,turn,turns,busy,result}=useInlineResponse(inquiry,passage);
   const [showAll,setShowAll]=useState(!turn);
-  const [draft,setDraft]=useState("");
+  const [draft,setDraft]=useState(target.draft ?? "");
+  const returning=target.draft!==undefined;
   const field=useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(()=>{
     const block=node.closest(".markdown-view > *");
@@ -121,6 +122,7 @@ export function FormulaInquiry({target,inquiry,close}:{target:InlineTarget;inqui
     // Do not summon a mobile keyboard when the student just wants a quick prompt.
     if(window.matchMedia("(pointer:fine)").matches)field.current?.focus({preventScroll:true});
     const frame=requestAnimationFrame(()=>{
+      if(returning)node.scrollIntoView({block:"center",behavior:"instant"});
       const bottom=host.getBoundingClientRect().top+Math.min(140,host.offsetHeight);
       const room=node.getBoundingClientRect().top-135;
       const move=Math.min(bottom-innerHeight+20,room);
@@ -132,7 +134,7 @@ export function FormulaInquiry({target,inquiry,close}:{target:InlineTarget;inqui
       node.removeAttribute("aria-expanded");
       host.remove();
     };
-  },[host,node,close]);
+  },[host,node,close,returning]);
   async function send(prompt:string,cached?:string){
     if(busy || !prompt.trim())return;
     setShowAll(false);
@@ -143,10 +145,11 @@ export function FormulaInquiry({target,inquiry,close}:{target:InlineTarget;inqui
   return createPortal(<aside className="wi-inline" aria-label={label+" 原地追问"}>
     <div className="wi-row">
       <span className="wi-label">{label}</span>
+      {!turn && !busy && <span className="wi-range-hint">按住 Shift 点另一条公式可连续引用</span>}
       {!busy && turn && <button type="button" className="wi-link" onClick={()=>setShowAll(!showAll)} aria-expanded={showAll}>换个问法<ChevronDown size={13}/></button>}
       <span className="wi-space"/>
       {busy ? <StopGeneration stop={()=>{stop();setShowAll(true);}}/> :
-        <button type="button" className="wi-link" title="在侧栏继续追问" aria-label="在侧栏继续追问" onClick={()=>{close();inquiry.show(passage);}}>
+        <button type="button" className="wi-link" title="在侧栏继续追问" aria-label="在侧栏继续追问" disabled={inquiry.sidebarBusy} onClick={()=>moveToSidebar(draft)}>
           <PanelRightOpen size={15}/>侧栏追问
         </button>}
       <button type="button" className="wi-dismiss" aria-label={busy ? "停止并收起公式追问" : "收起公式追问"}

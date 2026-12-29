@@ -17,7 +17,7 @@
 .wb-live-tools {
   position:sticky; top:var(--nav-h); z-index:4; display:flex; justify-content:space-between;
   align-items:center; min-height:46px; color:var(--muted); font-size:14px;
-  background:light-dark(#fffcf0f9,#102731f9); border-radius:0 0 15px 15px; padding-inline:15px 4px;
+  background:light-dark(#fffcf0,#102731); box-shadow:inset 0 -1px light-dark(#ede9dc,#29434e); padding-inline:15px 4px;
 }
 .wb-live-tools span,.wb-stop { display:inline-flex; gap:7px; align-items:center; }
 .wb-stop { appearance:none; border:0; cursor:pointer; background:transparent; color:var(--blue); min-height:38px; padding-inline:11px; font-size:14px; border-radius:12px; }

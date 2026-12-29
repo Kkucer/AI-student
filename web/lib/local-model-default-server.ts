@@ -7,7 +7,7 @@ import type { ModelCredential } from "./tutor-provider";
 
 // Share across ports of this checkout, never across unrelated project copies.
 function defaultFile() {
-  const project = createHash("sha256").update(process.cwd()).digest("hex").slice(0, 16);
+  const project = createHash("sha256").update(process.env.WHYBOARD_DESKTOP_ID || process.cwd()).digest("hex").slice(0, 16);
   return join(homedir(), ".whyboard", `model-${project}.json`);
 }
 

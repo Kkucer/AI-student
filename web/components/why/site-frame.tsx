@@ -69,6 +69,7 @@ function Atmosphere({ field, playing }: { field: ReactNode; playing: boolean }) 
 export function SiteFrame({ field, children }: { field: ReactNode; children: ReactNode }) {
   const path = usePathname();
   const current = sectionIndex(path);
+  const learning = path === "/learn";
   const previous = useRef(current);
   const content = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
@@ -94,6 +95,9 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
     };
   }, []);
   useLayoutEffect(() => {
+    // The learning header paints its own background. Let WebKit scroll long
+    // lessons without changing the layout of the entire article on each frame.
+    if (learning) return;
     const main = content.current!;
     const clipAtHeader = () => {
       const scrolled = Math.max(0, window.scrollY);
@@ -103,8 +107,11 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
     };
     clipAtHeader();
     window.addEventListener("scroll", clipAtHeader, { passive: true });
-    return () => window.removeEventListener("scroll", clipAtHeader);
-  }, []);
+    return () => {
+      window.removeEventListener("scroll", clipAtHeader);
+      main.style.removeProperty("--wb-content-clip");
+    };
+  }, [learning]);
 
   useLayoutEffect(() => {
     const from = previous.current;
@@ -140,7 +147,7 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
     };
   }, [canPair, current, reduced]);
 
-  return <div className="wb-world" data-section={current === 0 ? "home" : "inside"}>
+  return <div className="wb-world" data-section={current === 0 ? "home" : "inside"} data-learning={learning || undefined}>
     <Atmosphere field={field} playing={playing}/>
     <Masthead current={current} playing={playing} onToggleMotion={() => setMotionOverride(!playing)}/>
     <main id="main-content" ref={content} tabIndex={-1}>

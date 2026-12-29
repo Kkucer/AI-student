@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { StreamingText } from "@/components/why/streaming";
-import { Square, ArrowUp, CornerDownRight, LoaderCircle, LocateFixed, MessageCircle, Paperclip, X } from "lucide-react";
+import { Square, ArrowUp, CornerDownRight, LoaderCircle, LocateFixed, MessageCircle, PanelRightClose, Paperclip, X } from "lucide-react";
 import type { ConceptPlan } from "@/lib/whyboard/types";
 import { MathPreview } from "@/components/writing/math-preview";
 import { MarkdownView } from "@/components/markdown";
@@ -10,6 +10,7 @@ type Props = {
   plan: Pick<ConceptPlan,"sections"|"source"|"suggestions">; notes: Notebook; busy: boolean; error: string; focusTicket: number; heading?: string;
   citation?:string; contextLabel:string; draft?:string; focus?:string; fileCount?:number;
   preview?:string; onStop?:()=>void;
+  onReturnToFormula?:()=>void;
   answerAction?: (index:number)=>ReactNode;
   onQuestion: (value: string) => void; onClearQuote: () => void; onClose: () => void; onSend: () => void;
 };
@@ -26,7 +27,7 @@ function locateFormula(button:HTMLButtonElement){
   window.scrollBy({top:box.top-desired,behavior:"instant"});
 }
 
-export function ConceptConversation({plan,notes,busy,preview,onStop,error,focusTicket,citation,heading="概念追问",contextLabel,draft,focus,fileCount,answerAction,onQuestion,onClearQuote,onClose,onSend}: Props) {
+export function ConceptConversation({plan,notes,busy,preview,onStop,error,focusTicket,citation,heading="概念追问",contextLabel,draft,focus,fileCount,answerAction,onQuestion,onClearQuote,onReturnToFormula,onClose,onSend}: Props) {
   const field = useRef<HTMLTextAreaElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
@@ -76,6 +77,9 @@ export function ConceptConversation({plan,notes,busy,preview,onStop,error,focusT
   ] : plan.suggestions;
   return <aside className="cx-conversation" id="cx-conversation" aria-labelledby="cx-chat-title">
     <div className="cx-chat-heading"><h2 id="cx-chat-title"><MessageCircle size={20} aria-hidden="true"/>{heading}</h2>
+      {onReturnToFormula && <button type="button" className="cx-quiet cx-return-inline" disabled={busy} onClick={onReturnToFormula}>
+        <PanelRightClose size={15} aria-hidden="true"/>回到原式追问
+      </button>}
       <button type="button" className="cx-icon cx-chat-close" onClick={onClose} aria-label="收起追问"><X size={16} aria-hidden="true"/></button></div>
     <div className="cx-chat-scroll" ref={history}>
       {!busy && (!notes.messages.length || notes.passage) && suggestions.length > 0 && <div className="cx-suggestions"><h3>可以这样问</h3>{suggestions.map((text,i)=><button type="button" key={i} disabled={busy} onClick={()=>{onQuestion(text);field.current?.focus({preventScroll:true});}}><CornerDownRight size={14} aria-hidden="true"/>{text}</button>)}</div>}

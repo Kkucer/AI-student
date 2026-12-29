@@ -1,0 +1,60 @@
+import Foundation
+
+final class Server {
+    let origin = URL(string: "http://127.0.0.1:3188")!
+    private let process = Process()
+    private let input = Pipe()
+    private let output = Pipe()
+    private var buffer = ""
+    private(set) var ready = false
+    private var stopping = false
+
+    func start(onReady: @escaping () -> Void, onError: @escaping (String) -> Void) {
+        let bin = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS")
+        process.executableURL = bin.appendingPathComponent("node")
+        process.currentDirectoryURL = Bundle.main.resourceURL!.appendingPathComponent("server")
+        process.arguments = ["desktop.cjs"]
+        process.environment = [
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(),
+            "HOSTNAME": origin.host!, "PORT": String(origin.port!), "NEXT_TELEMETRY_DISABLED": "1",
+            "WHYBOARD_DESKTOP_ID": Bundle.main.bundleIdentifier!,
+            "WHYBOARD_DESKTOP_VISION": bin.appendingPathComponent("VisionOCR").path
+        ]
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.standardError
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async {
+                guard let self, !self.stopping else { return }
+                if data.isEmpty {
+                    self.ready = false
+                    onError(self.buffer.contains("WHYBOARD_BUSY") ?
+                        "本机端口 3188 正在使用。请关闭原来的 Whyboard 启动窗口或占用该端口的程序，再打开工作台。" :
+                        "本机学习服务已停止。请重新打开 Whyboard。")
+                    return
+                }
+                guard !self.ready else { return }
+                self.buffer += String(decoding: data, as: UTF8.self)
+                if self.buffer.contains("WHYBOARD_LISTENING") {
+                    self.ready = true
+                    onReady()
+                }
+            }
+        }
+        do { try process.run() } catch { stop(); onError(error.localizedDescription); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, !self.ready, !self.stopping else { return }
+            self.stop()
+            onError("启动超时，请重新打开 Whyboard。")
+        }
+    }
+
+    func stop() {
+        stopping = true
+        output.fileHandleForReading.readabilityHandler = nil
+        try? input.fileHandleForWriting.close()
+        if process.isRunning { process.terminate() }
+    }
+}

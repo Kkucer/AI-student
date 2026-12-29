@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { applicationOrigin, authClient, privateResponse } from "@/lib/account-server";
 import { bodyFailure } from "@/lib/bounded-body";
+import { credentialLoopback } from "@/lib/credential-protection-server";
 import { materialFileLimit, materialMaxBlocks, type MaterialOcrEngine } from "@/lib/material-types";
 import { isMaterialRecognitionPng, materialRequestLimit, readMaterialForm } from "@/lib/material-upload-server";
 
@@ -14,9 +15,13 @@ export const maxDuration = 120;
 const run = promisify(execFile);
 let pending = false;
 
-type Processor = { command: string; engine: MaterialOcrEngine; script: string };
+type Processor = { command: string; engine: MaterialOcrEngine; script?: string };
 
 async function processors(request: Request): Promise<Processor[]> {
+  const vision = process.env.WHYBOARD_DESKTOP_VISION;
+  if (vision && process.platform === "darwin" && credentialLoopback(request, applicationOrigin(request), true)) {
+    return [{ command: vision, engine: "vision" }];
+  }
   const localHosts = ["localhost", "127.0.0.1", "[::1]", "::1"];
   const host = new URL(applicationOrigin(request)).hostname;
   const forwarded = request.headers.get("x-forwarded-for")?.split(",").map(value => value.trim()) ?? [];
@@ -81,7 +86,7 @@ export async function POST(request: Request) {
     const processingPage = image ? 1 : page;
     await writeFile(source, Buffer.from(await file.arrayBuffer()), { mode: 0o600 });
     const execute = (selected: Processor, timeout: number) => run(selected.command,
-      [join(process.cwd(), "scripts", selected.script), source, output, String(processingPage), image || form.get("force") === "1" ? "1" : "0"], {
+      [...(selected.script ? [join(process.cwd(), "scripts", selected.script)] : []), source, output, String(processingPage), image || form.get("force") === "1" ? "1" : "0"], {
         maxBuffer: 256 * 1024, timeout, signal: request.signal,
         env: { ...process.env, DO_NOT_TRACK: "1", HF_HUB_DISABLE_TELEMETRY: "1", TOKENIZERS_PARALLELISM: "false", OMP_NUM_THREADS: "4" },
       });

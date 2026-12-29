@@ -9,7 +9,7 @@
   user-select: none;
 }
 .formula-field { overflow: hidden; }
-.formula-light {
+.formula-light, .wb-world[data-learning] .wb-header {
   background:
     radial-gradient(ellipse at 95% 23%, #9a785540 0, transparent 39%),
     radial-gradient(ellipse at 68% 39%, #447b8a74 0, transparent 49%),
@@ -34,7 +34,7 @@
 }
 :root[data-theme="light"] .wb-atmosphere { background: var(--paper); }
 :root[data-theme="light"] .wb-atmosphere::after { background: var(--paper); }
-:root[data-theme="light"] .formula-light {
+:root[data-theme="light"] .formula-light, :root[data-theme="light"] :where(.wb-world[data-learning]) .wb-header {
   background:
     radial-gradient(ellipse 55% 72% at 91% 16%, #ffe77b, transparent 96%),
     radial-gradient(ellipse 56% 56% at 0% 97%, #fff0a1, transparent 94%),
@@ -44,6 +44,16 @@
 :root[data-theme="light"] .formula-glyph { color: #9b7813; }
 :root[data-theme="light"] .formula-shade {
   background: linear-gradient(#fffdf894, transparent 22%, transparent 76%, #fffef756);
+}
+/* Match the scene at the top of the viewport with an opaque, non-scrolling
+   surface. No backdrop sampling or scroll-dependent clipping is needed. */
+:root .wb-world[data-learning] .wb-header { background-size: 100% 100svh; }
+.wb-world[data-learning] .wb-header::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: light-dark(#fffdf57a, #07131b7a);
+}
+:root[data-theme="light"] .wb-world[data-learning] .wb-header::before {
+  background: linear-gradient(#fffdf8c7, #fffdf57a 22%) 0 0 / 100% 100svh;
 }
 :where([data-theme="light"]) .formula-waves { opacity: .42; }
 :root[data-theme="light"] #wb-spectrum stop { stop-color: #e7b621; }

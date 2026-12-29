@@ -10,6 +10,10 @@
 .wi-row,.wi-prompts,.wi-link,.wi-dismiss,.wi-picker,.wi-compose > div:last-child { display:flex; align-items:center; }
 .wi-row { min-height:35px; gap:12px; }
 .wi-row,.wi-prompts { font-size:14px; }
+.wi-range-hint { display:none; }
+@media (hover:hover) and (min-width:1000px) {
+  .wi-range-hint { display:inline; color:var(--muted); font-size:12px; }
+}
 .wi-row button { flex-shrink:0; }
 .wi-inline .wi-link,.wi-depth .wi-link,.wi-inline .wi-dismiss { color:var(--muted); }
 .wi-inline .wb-stop,.wi-depth .wb-stop { color:var(--blue); }

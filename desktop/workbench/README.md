@@ -1,0 +1,27 @@
+# Whyboard · macOS 学习工作台
+
+双击 `Whyboard.app` 进入学习页。⌘1 打开学习页，⌘, 打开设置，⌘[ 和 ⌘] 后退和前进。⌘Q 退出并停止本机服务。桌面版自带 Node.js 和 Vision 文字识别，不包含可选的 Python 文档转换环境。构建目录中同时存在桌面伴读和配对页源码时，菜单中也会提供伴读入口。
+
+## 本机打包和安装
+
+在 Mac 上安装 Xcode 命令行工具，按 `web/README.md` 安装依赖。使用当前架构的独立版 Node.js 24，可以用 `WHYBOARD_NODE` 指定其可执行文件路径。首次打包需要联网读取对应版本的 Node.js 许可证。在项目根目录运行：
+
+```sh
+bash desktop/workbench/build.sh
+desktop/build/Whyboard.app/Contents/MacOS/Whyboard --smoke-test
+bash desktop/workbench/install.sh
+```
+
+本机临时签名的应用生成在 `desktop/build`。安装脚本会校验签名并拒绝覆盖桌面同名应用。若 `web/.env.local` 配置了共享模型，首次安装会将共享密钥和配额另存到 `~/Library/Application Support/Whyboard/shared-model.json`，明文，仅当前用户可读写。不会把此配置复制到应用包。可删除该文件并重启以取消共享配置。
+
+服务仅监听 `127.0.0.1:3188`。学习记录保存在桌面应用的 WebKit 存储里，与普通浏览器分开。「文件 → 在浏览器中打开」可查看原浏览器在同一地址的记录。更新时退出并移走旧应用即可，无需删除用户数据。
+
+## 窗口和阅读测试
+
+在项目根目录运行下面的窗口测试。阅读滚动测试需要先启动桌面版。两者使用临时网页存储，不调用在线模型。
+
+```sh
+xcrun swiftc -swift-version 5 -D WINDOW_TEST desktop/workbench/*.swift desktop/tests/Window.swift -o desktop/build/WindowTest
+desktop/build/WindowTest --smoke-test
+swift desktop/tests/ReadingScroll.swift
+```

@@ -1,11 +1,10 @@
 .wl-lecture[hidden],.wl-paper[hidden] { display:none; }
 .wg-stage.wl-lecture { padding-block-start:0; }
-.wl-lecture .wg-reading { padding-block-start:0; }
+.wg-stage.wl-lecture .wg-reading { padding-block-start:0; }
 .wl-lecture .wl-toolbar {
   position:sticky; top:var(--nav-h); z-index:8; margin-bottom:10px; padding:4px 10px;
-  width:min(100%,908px); background:light-dark(#fffcf0f9,#102731f9);
-  backdrop-filter:blur(18px); -webkit-backdrop-filter:blur(18px);
-  border-radius:0 0 17px 17px;
+  width:min(100%,908px); background:light-dark(#fffcf0,#102731);
+  box-shadow:inset 0 -1px light-dark(#ede9dc,#29434e);
 }
 .wl-lecture [data-chat=true] .wl-toolbar { width:100%; }
 .wl-tools { display:flex; align-items:center; gap:clamp(12px,2vw,26px); }

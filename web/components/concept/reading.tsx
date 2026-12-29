@@ -63,6 +63,16 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
   const origin=useRef<{sectionId:string;start:number;end:number}|null>(null);
   const [inline,setInline]=useState<InlineTarget>();
   const closeInline=useCallback(()=>setInline(undefined),[]);
+  function moveToSidebar(draft:string) {
+    if(!inline || !inquiry || inquiry.sidebarBusy)return;
+    inquiry.show(inline.passage,draft,question=>{
+      // A revision can replace the rendered formula while the chat is open.
+      if(!area.current?.contains(inline.node))return false;
+      setInline({...inline,draft:question});
+      return true;
+    });
+    closeInline();
+  }
   const [warning,setWarning]=useState("");
   // KaTeX builds two parallel trees. Only the outer equation participates in focus and numbering.
   useLayoutEffect(()=>{
@@ -91,7 +101,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
         formula.setAttribute("role","button");
         formula.tabIndex=0;
         formula.setAttribute("aria-label","追问"+label+" "+tex);
-        formula.title="点击追问，按住 Shift 点另一条公式可连续引用";
+        formula.setAttribute("aria-description","点击追问，按住 Shift 点另一条公式可连续引用");
       }
     }
   },[plan.sections]);
@@ -128,11 +138,14 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       setSelection({passage:{sectionId:section.id,quote,at:pieces[0].at},left,top});
     }
     function queue() { cancelAnimationFrame(pending); pending = requestAnimationFrame(position); }
+    function onScroll() {
+      if (window.getSelection()?.isCollapsed === false) queue();
+    }
     function dismiss(e: globalThis.KeyboardEvent) { if (e.key === "Escape") setSelection(null); }
     document.addEventListener("selectionchange",queue);
     document.addEventListener("pointerup",queue);
     document.addEventListener("touchend",queue);
-    window.addEventListener("scroll",queue,true);
+    window.addEventListener("scroll",onScroll,true);
     window.addEventListener("resize",queue);
     document.addEventListener("keydown",dismiss);
     return () => {
@@ -140,7 +153,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       document.removeEventListener("selectionchange",queue);
       document.removeEventListener("pointerup",queue);
       document.removeEventListener("touchend",queue);
-      window.removeEventListener("scroll",queue,true);
+      window.removeEventListener("scroll",onScroll,true);
       window.removeEventListener("resize",queue);
       document.removeEventListener("keydown",dismiss);
     };
@@ -213,7 +226,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       </div>
     </section>)}
     {inquiry && inline && plan.sections.some(section=>section.id===inline.passage.sectionId && section.body===inline.body) &&
-      <FormulaInquiry key={inline.passage.sectionId+"@"+inline.passage.at} target={inline} inquiry={inquiry} close={closeInline}/>}
+      <FormulaInquiry key={inline.passage.sectionId+"@"+inline.passage.at} target={inline} inquiry={inquiry} close={closeInline} moveToSidebar={moveToSidebar}/>}
     {warning && <p role="alert">{warning}</p>}
     {selection && <button type="button" className="cx-selection-action" aria-label="引用选中内容问 AI" style={{left:selection.left,top:selection.top}} onPointerDown={e=>e.preventDefault()} onMouseDown={e=>e.preventDefault()} onClick={()=>attach(selection.passage)}><MessageCircleMore size={15} aria-hidden="true"/>问 AI</button>}
     {footer ?? <div className="cx-reading-end"><button type="button" className="cx-quiet" disabled={read} onClick={onRead}><BookOpenCheck size={17} aria-hidden="true"/>{read ? "已记为读过" : "标记已读"}</button>
