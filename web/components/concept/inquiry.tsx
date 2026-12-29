@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, ChevronDown, LoaderCircle, PanelRightOpen, X } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronUp, LoaderCircle, PanelRightOpen, X } from "lucide-react";
 import { MarkdownView } from "@/components/markdown";
 import { MathPreview } from "@/components/writing/math-preview";
 import { StopGeneration, StreamingText } from "@/components/why/streaming";
@@ -141,6 +141,21 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
     const ok=await ask(prompt,cached);
     if(ok && prompt===draft)setDraft("");
   }
+  function collapseFromEnd(){
+    const bar=node.closest(".wg-reading")?.querySelector(".wl-toolbar");
+    const top=bar?.getBoundingClientRect().bottom ?? 0;
+    const next=host.nextElementSibling;
+    const before=next?.getBoundingClientRect().top ?? host.getBoundingClientRect().bottom;
+    const scrolledPast=node.getBoundingClientRect().top<top;
+    close();
+    node.focus({preventScroll:true});
+    // Keep the paragraph below a long answer steady even without scroll anchoring.
+    if(scrolledPast)requestAnimationFrame(()=>{
+      if(!node.isConnected || host.isConnected)return;
+      const after=next?.isConnected ? next.getBoundingClientRect().top : node.getBoundingClientRect().bottom;
+      window.scrollBy({top:after-Math.min(before,innerHeight-60),behavior:"instant"});
+    });
+  }
   const label=node.dataset.number ? "公式 ("+node.dataset.number+")" : "行内公式";
   return createPortal(<aside className="wi-inline" aria-label={label+" 原地追问"}>
     <div className="wi-row">
@@ -170,6 +185,7 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
         void send(item.question,item.answer);
       }}><MarkdownView source={item.question}/></button>)}
     </details>}
+    <div className="wi-footer">
     {!busy && <form className="wi-compose" onSubmit={event=>{event.preventDefault();void send(draft);}}>
       <MathPreview value={draft}/>
       <div><textarea aria-label="关于这条公式的追问" placeholder={turn?"继续追问…":"也可以直接问这一步…"} rows={1} maxLength={2000}
@@ -181,6 +197,10 @@ export function FormulaInquiry({target,inquiry,close,moveToSidebar}:{target:Inli
         <button type="submit" aria-label="发送公式追问" disabled={!draft.trim()}><ArrowUp size={17}/></button>
       </div>
     </form>}
+    {turn && <button type="button" className="wi-collapse" onClick={collapseFromEnd}>
+      <ChevronUp size={16} aria-hidden="true"/>{busy ? "停止并收起" : "收起"}
+    </button>}
+    </div>
   </aside>,host);
 }
 

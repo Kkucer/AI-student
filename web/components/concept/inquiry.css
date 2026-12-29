@@ -34,6 +34,10 @@
 .wi-history { font-size:13px; color:var(--muted); padding-bottom:7px; }
 .wi-history summary { width:fit-content; cursor:pointer; }
 .wi-history button { display:block; width:100%; text-align:left; padding:6px 0; color:var(--blue); }
+.wi-footer { display:flex; align-items:flex-end; justify-content:flex-end; gap:12px; }
+.wi-footer .wi-compose { flex:1; min-width:0; }
+.wi-inline .wi-collapse { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:3px; min-height:40px; padding-inline:4px; border-radius:8px; color:var(--muted); font-size:14px; }
+.wi-inline .wi-collapse:hover { background:var(--scene-hover); }
 .wi-inline .wi-compose > div:last-child {
   background:light-dark(rgb(255 255 255 / 85%),var(--scene-subtle)); border-radius:12px; padding:4px 6px 4px 12px; gap:10px;
 }
@@ -52,6 +56,8 @@
 .wi-supplement :is(ul,ol) { padding-inline-start:1.5em; }
 .wi-supplement .markdown-view :is(h1,h2,h3,h4) { font-size:1.04em; margin-block:.65em .3em; }
 @media(max-width:640px) {
+  .wi-footer { gap:6px; }
+  .wi-inline .wi-collapse { min-height:44px; padding-inline:2px; font-size:13px; }
   .wi-inline { padding-inline:11px; }
   .wi-row { gap:6px; font-size:13px; }
   .wi-label { font-size:12px; }

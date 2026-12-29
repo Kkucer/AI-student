@@ -9,10 +9,16 @@ let config = WKWebViewConfiguration()
 config.websiteDataStore = .nonPersistent()
 config.userContentController.addUserScript(WKUserScript(source: #"""
     localStorage.setItem('whyboard:theme','light');
-    const plan = {id:'scroll', title:'长讲义滚动测试', question:'长讲义滚动测试', source:'local', subject:'数学',
+    const plan = {id:'scroll', title:'长讲义滚动测试', question:'长讲义滚动测试', source:'model', subject:'数学',
         steps:[], suggestions:[], links:[], answer:Array.from({length:60}, (_,i) =>
         `### 第 ${i+1} 步\n\n配方后得到下式。\n\n$$\n(x+1)^2=x^2+2x+1\n$$`).join('\n\n')};
     localStorage.setItem('whyboard:sessions:v1',JSON.stringify([{plan,sessionId:'scroll',lecture:true,completed:0,total:1,updated:Date.now()}]));
+    const quote='$$\n(x+1)^2=x^2+2x+1\n$$';
+    const passage={sectionId:'answer',quote,at:plan.answer.indexOf(quote,plan.answer.length/2)};
+    localStorage.setItem('whyboard:concept:notes:v1:scroll',JSON.stringify({messages:[
+        {id:'q',role:'user',passage,content:'为什么？'},
+        {id:'a',role:'assistant',content:'展开乘积，合并同类项。\n\n'.repeat(50)}
+    ]}));
 """#, injectionTime: .atDocumentStart, forMainFrameOnly: true))
 
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 740), styleMask: [.titled], backing: .buffered, defer: false)
@@ -44,7 +50,21 @@ final class ScrollCheck: NSObject, WKNavigationDelegate {
                 }
             }
             observer.disconnect();
-            const summary={frames:80,writes,maxGap,failures,tooltip:!!find('[data-equation-start][title]'),
+            const target=find(`[data-equation-start="${passage.at}"]`);
+            target.scrollIntoView({block:'center'});
+            target.click();
+            await frame(); await frame();
+            const collapse=find('.wi-collapse');
+            if(!collapse || collapse.textContent.trim()!=='收起') throw Error('Missing collapse button');
+            collapse.scrollIntoView({block:'center'});
+            await frame();
+            const next=find('.wi-host').nextElementSibling;
+            const before=next.getBoundingClientRect().top;
+            collapse.click();
+            await frame(); await frame();
+            const drift=Math.abs(next.getBoundingClientRect().top-before);
+            if(find('.wi-host') || drift>2) throw Error('Collapse drift: '+drift);
+            const summary={frames:80,writes,maxGap,failures,drift,tooltip:!!find('[data-equation-start][title]'),
                 backdrop:getComputedStyle(bar).backdropFilter || getComputedStyle(bar).webkitBackdropFilter,
                 toolbar:getComputedStyle(bar).backgroundColor,header:getComputedStyle(header).backgroundImage!=='none'};
             return JSON.stringify(summary);

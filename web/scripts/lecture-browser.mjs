@@ -210,6 +210,26 @@ try {
   assert.equal(requests.filter(r=>r.action==="ask").length,asksBeforeSwitch);
   await chat.fill("");
   await button("收起追问").click();
+  // Collapse a multi-screen reply without jumping past the next paragraph.
+  await addition.locator(".katex").click();
+  await page.locator(".wi-result").evaluate(el=>{el.style.minHeight="180vh";});
+  const collapse=page.locator(".wi-footer").getByRole("button",{name:"收起",exact:true});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  await collapse.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+  const nextBlock=await page.locator(".wi-host").evaluateHandle(el=>el.nextElementSibling);
+  const beforeCollapse=await nextBlock.evaluate(el=>el.getBoundingClientRect().top);
+  assert.ok((await page.locator(".wi-inline .wi-row").boundingBox()).y<0);
+  assert.ok(beforeCollapse>0 && beforeCollapse<page.viewportSize().height);
+  await collapse.click();
+  await inlineField.waitFor({state:"detached"});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const afterCollapse=await nextBlock.evaluate(el=>el.getBoundingClientRect().top);
+  assert.ok(Math.abs(afterCollapse-beforeCollapse)<2,JSON.stringify({beforeCollapse,afterCollapse,scroll:await page.evaluate(()=>window.scrollY)}));
+  await nextBlock.dispose();
+  await addition.locator(".katex").click();
+  assert.equal(await page.locator(".wi-question").innerText(),"这里把什么当成常数？");
+  await collapse.click();
+  assert.equal(requests.filter(r=>r.action==="ask").length,asksBeforeSwitch);
   await button("自主推导").click();
   await draft.waitFor();
   const work="固定 $q$ 和 $\\dot q$ 的区别\n\n$$p=\\frac{\\partial L}{\\partial\\dot q}$$";
