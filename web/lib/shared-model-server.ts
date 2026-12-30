@@ -1,6 +1,5 @@
 import "server-only";
-import { Agent, request as httpsRequest } from "node:https";
-import { Readable } from "node:stream";
+import { DesktopConnectionError, desktopFetch } from "./desktop-fetch-server";
 import { applicationOrigin, privateResponse } from "./account-server";
 import { personalAccess } from "./personal-model-server";
 import { readBoundedBody } from "./bounded-body";
@@ -52,30 +51,9 @@ export function sharedSettings(request:Request,scope:string,source:SharedSource|
     ...(source && !configured && {reason:"请重新选择官方模型。"})});
 }
 
-// Keep the system proxy local to official traffic. Never change the global
-// dispatcher or retry a POST on another connection after a transport error.
 function studyFetch(path:string, options:{signal:AbortSignal;method?:"POST";headers?:Record<string,string>;body?:string}) {
   if(path!==catalogPath && !routes.has(path))throw new Error("Unknown study route");
-  const url=publicStudySite+path;
-  const proxy=process.env.WHYBOARD_DESKTOP_ID && process.env.WHYBOARD_STUDY_PROXY;
-  if(!proxy)return fetch(url,{...options,cache:"no-store",redirect:"error",credentials:"omit"});
-  const port=/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})$/.exec(proxy)?.[1];
-  if(!port || Number(port)>65535)
-    throw new Error("Invalid local study proxy");
-  return new Promise<Response>((resolve,reject)=>{
-    const agent=new Agent({proxyEnv:{HTTPS_PROXY:proxy,NODE_ENV:process.env.NODE_ENV}});
-    const req=httpsRequest(url,{agent,method:options.method,signal:options.signal,
-      headers:{...options.headers,"Accept-Encoding":"identity"}},res=>{
-      const status=res.statusCode ?? 0;
-      if(status<200 || status===204 || status===205 || (status>=300 && status<400) || status>599){
-        res.destroy();reject(new Error("Unexpected study response"));return;
-      }
-      resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>,{status,
-        headers:{"Content-Type":res.headers["content-type"] ?? ""}}));
-    });
-    req.on("error",reject);
-    req.end(options.body);
-  });
+  return desktopFetch(publicStudySite+path,process.env.WHYBOARD_STUDY_PROXY,options);
 }
 
 export async function officialCatalog(source:SharedSource,signal:AbortSignal):Promise<Catalog>{
@@ -95,6 +73,8 @@ export async function relayStudy(request:Request,source:SharedSource,input:unkno
     return privateResponse({message:"仅支持指定学习操作。"},403);
   const visitor=cloudVisitor(request,source.local).id;
   if(!visitor)return privateResponse({message:"访客标识已失效，请在设置中重新选择官方模型。"},409);
+  const deadline=AbortSignal.timeout(150000);
+  let received=false;
   try {
     const body=JSON.stringify(input);
     if (Buffer.byteLength(body)>65536) return privateResponse({message:"材料过大，请分段提交。"},413);
@@ -102,15 +82,27 @@ export async function relayStudy(request:Request,source:SharedSource,input:unkno
       method:"POST",
       headers:{"x-whyboard-guest":visitor,Accept:request.headers.get("accept")?.includes(streamType) ? streamType : "application/json",
         "Content-Type":"application/json","x-whyboard-model":model},
-      body,signal:AbortSignal.any([request.signal,AbortSignal.timeout(150000)]),
+      body,signal:AbortSignal.any([request.signal,deadline]),
     });
-    const type=response.headers.get("content-type")?.split(";")[0].trim();
-    if (type!=="application/json" && type!==streamType) {await response.body?.cancel();throw new Error();}
-    return new Response(response.body,{status:response.status,headers:{
+    received=true;
+    const type=response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (type!=="application/json" && type!==streamType) {
+      await response.body?.cancel().catch(()=>{});
+      return privateResponse({message:response.status===524 || response.status===504 ? "官方线路等待模型回复超时（WB-04），请稍后重试。" :
+        "官方线路返回了无法读取的响应（WB-03），请检查网络或稍后重试。"},502);
+    }
+    // The Worker batches and caps its entire response. Match that limit after
+    // decoding, so even a late disconnect gets a safe, actionable local error.
+    const bytes=await readBoundedBody(response,2097152);
+    if(!bytes.length)throw new Error();
+    return new Response(bytes,{status:response.status,headers:{
       "Content-Type":type+"; charset=utf-8","Cache-Control":"private, no-store, no-transform",
       "X-Content-Type-Options":"nosniff","X-Accel-Buffering":"no",
     }});
-  } catch {
-    return privateResponse({message:unavailable},503);
+  } catch(error) {
+    if(deadline.aborted)return privateResponse({message:"等待官方线路回复超时（WB-04），请稍后重试。"},504);
+    if(error instanceof DesktopConnectionError)return privateResponse({message:"未能通过系统代理连接官方线路（WB-01）。请检查代理和网络连接。"},503);
+    return privateResponse({message:received ? "未能完整读取官方线路的回复（WB-05），请检查网络后重试。" :
+      "未收到官方线路的响应（WB-02），请检查网络和系统代理后重试。"},503);
   }
 }

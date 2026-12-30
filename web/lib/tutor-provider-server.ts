@@ -1,10 +1,10 @@
 import "server-only";
 import { apiPaths, gatewayBaseUrl, isModelId, isModelProvider, modelProviders, presetProtocol, type ModelCredential, type ModelProvider } from "./tutor-provider";
-import { readModelStream, StreamFailure } from "./provider-sse";
+import { readModelStream, responseText, StreamFailure } from "./provider-sse";
 import { requestGateway } from "./custom-model-server";
 import { IncompleteModelJson, parseModelJson } from "./model-json";
 import { sendSharedCall, allowedSharedCredential } from "./shared-model-server";
-import { planFailure } from "./chatgpt-server";
+import { planFailure, planFetch } from "./chatgpt-server";
 
 type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
 
@@ -72,8 +72,8 @@ export async function withModelRecovery<R extends TextModelRequest,T>(
 }
 
 type OutputBlock = { type?: string; text?: string };
-type ModelOutput = { status?: string; stop_reason?: string; incomplete_details?: {reason?:string}; output?: { content?: OutputBlock[] }[]; content?: OutputBlock[];
-  choices?: {finish_reason?:string; message?:{content?:string|OutputBlock[];refusal?:string}}[]; output_text?:string };
+type ModelOutput = Parameters<typeof responseText>[0] & { stop_reason?: string; content?: OutputBlock[];
+  choices?: {finish_reason?:string; message?:{content?:string|OutputBlock[];refusal?:string}}[] };
 
 function failureCode(status: number): ProviderErrorCode {
   if (status === 401 || status === 403) return "authentication";
@@ -150,7 +150,7 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
 
   // Compatible gateways do not all implement native structured output. Include the
   // schema in the instruction and keep the same validation after parsing the reply.
-  const system = custom && format ? instructions + "\n只返回符合下方 JSON Schema 的完整 JSON 对象，不要复述 Schema、添加代码围栏或额外说明。用双引号，转义字符串内的换行、引号和公式反斜杠。\n" + JSON.stringify(format.schema) : instructions;
+  const system = (custom || plan) && format ? instructions + "\n只返回符合下方 JSON Schema 的完整 JSON 对象，不要复述 Schema、添加代码围栏或额外说明。用双引号，转义字符串内的换行、引号和公式反斜杠。\n" + JSON.stringify(format.schema) : instructions;
   const body = protocol === "chat" ? {
     model, max_tokens:maxOutputTokens, stream:false,
     messages:[{role:"system",content:system},{role:"user",content:images.length ? [
@@ -174,6 +174,11 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
 
   const timeout=AbortSignal.timeout(timeoutMs);
   const signal=request.signal ? AbortSignal.any([request.signal,timeout]) : timeout;
+  function transportFailure(fallback:"unavailable"|"invalid-output"){
+    const error=new ModelProviderError(provider,signal.aborted ? "timeout" : fallback);
+    if(plan && signal.aborted)error.message=`等待 ChatGPT 回复超过 ${Math.ceil(timeoutMs/1000)} 秒，已停止本次请求。请缩短问题或稍后重试。`;
+    return error;
+  }
   let response: Response;
   let buffered=false;
   const onBuffered=()=>{
@@ -192,7 +197,8 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
         signal.throwIfAborted();
         return sendSharedCall(credential,endpoint,serialized,signal);
       }
-      headers.set("Accept",stream ? "text/event-stream, application/json" : "application/json");
+      headers.set("Accept",plan ? "text/event-stream" : stream ? "text/event-stream, application/json" : "application/json");
+      if(plan && fetcher===fetch)return planFetch(endpoint,{method:"POST",headers,body:serialized,signal});
       if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized,onBuffered);
       return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
     };
@@ -207,9 +213,13 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   } catch (error) {
     if (error instanceof ModelProviderError) throw error;
     request.signal?.throwIfAborted();
-    throw new ModelProviderError(provider, signal.aborted ? "timeout" : "unavailable");
+    const failure=transportFailure("unavailable");
+    if(plan && !signal.aborted)failure.message=error instanceof Error && error.name==="DesktopConnectionError" ?
+      "未能通过系统代理连接 ChatGPT（CG-06）。请检查代理和网络连接。" : "未收到 ChatGPT 的响应（CG-07），请检查网络后重试。";
+    throw failure;
   }
   if (!response.ok) {
+    void response.body?.cancel().catch(()=>{});
     const error=new ModelProviderError(provider, failureCode(response.status), response.status);
     if(plan)error.message=planFailure(response.status);
     if(credential.sharedQuota)error.message=response.status===429 ? "请求过于频繁或额度已用完，请稍后再试。" : "官方基础模型暂时不可用，请稍后重试或在设置里切换接入方式。";
@@ -218,21 +228,36 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     }
     throw error;
   }
-  if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) throw new ModelProviderError(provider,"request");
+  if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) {
+    void response.body?.cancel().catch(()=>{});
+    const failure=new ModelProviderError(provider,"request");
+    if(plan)failure.message="ChatGPT 接口返回了网页（CG-08），请检查网络和系统代理。";
+    throw failure;
+  }
 
   try {
-    if((plan || request.onText) && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
+    if(plan){
+      if(!response.body)throw new StreamFailure("empty");
+      return await readModelStream(response.body,"responses",request.onText ?? (()=>{}),signal,
+        ()=>request.onDelivery?.("reasoning"),kind=>request.onDelivery?.(kind));
+    }
+    if(request.onText && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
       request.onDelivery?.("stream");
       return await readModelStream(response.body,protocol,request.onText ?? (()=>{}),signal,()=>request.onDelivery?.("reasoning"));
     }
     onBuffered();
     const result = await response.json() as ModelOutput | null;
     request.signal?.throwIfAborted();
+    if(protocol==="responses"){
+      const text=result && responseText(result);
+      if(!text?.trim())throw new ModelProviderError(provider,"invalid-output");
+      return text;
+    }
     // Some compatible gateways report provider errors in a successful HTTP envelope.
     if (result?.status==="failed" || (result && typeof result==="object" && "error" in result && result.error)) {
       throw new ModelProviderError(provider,"request");
     }
-    if (result?.choices?.[0]?.finish_reason==="length" || result?.stop_reason==="max_tokens" || (result?.status==="incomplete" && result.incomplete_details?.reason==="max_output_tokens")) {
+    if (result?.choices?.[0]?.finish_reason==="length" || result?.stop_reason==="max_tokens") {
       throw new ModelProviderError(provider,"truncated");
     }
     if (protocol==="chat") {
@@ -246,15 +271,11 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
       if (typeof text!=="string" || !text.trim()) throw new Error();
       return text;
     }
-    const segments = isAnthropic && result?.stop_reason === "end_turn" ? result.content
-      : !isAnthropic && result?.status === "completed" && Array.isArray(result.output)
-        ? result.output.flatMap(item => Array.isArray(item?.content) ? item.content : [])
-        : undefined;
+    const segments = result?.stop_reason === "end_turn" ? result.content : undefined;
     if (segments?.some(block=>block?.type==="refusal") || result?.stop_reason==="refusal" ||
         result?.incomplete_details?.reason==="content_filter") throw new ModelProviderError(provider,"invalid-output",undefined,false);
-    if (custom && protocol==="responses" && result?.status==="completed" && result.output_text?.trim()) return result.output_text;
     if (!Array.isArray(segments)) throw new Error();
-    const output = segments.filter(block => block?.type === (isAnthropic ? "text" : "output_text") && typeof block.text === "string")
+    const output = segments.filter(block => block?.type === "text" && typeof block.text === "string")
       .map(block => block.text).join("");
     if (!output.trim()) throw new Error();
     return output;
@@ -262,12 +283,40 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     if (error instanceof ModelProviderError) throw error;
     request.signal?.throwIfAborted();
     if(error instanceof StreamFailure && !signal.aborted){
-      if(error.reason==="truncated")throw new ModelProviderError(provider,"truncated");
-      if(error.reason==="failed")throw new ModelProviderError(provider,"request");
-      if(error.reason==="interrupted")throw new ModelProviderError(provider,"unavailable");
-      throw new ModelProviderError(provider,"invalid-output",undefined,false);
+      if(error.reason==="usage-limit" || error.reason==="usage-unavailable"){
+        const limited=error.reason==="usage-limit";
+        const failure=new ModelProviderError(provider,limited ? "rate-limit" : "unavailable",limited ? 429 : 503);
+        if(plan)failure.message=limited ? planFailure(429) : "ChatGPT 暂时无法确认订阅用量，请稍后重试。";
+        throw failure;
+      }
+      if(error.reason==="truncated")throw new ModelProviderError(provider,"truncated",undefined,!plan);
+      if(error.reason==="failed"){
+        const failure=new ModelProviderError(provider,"request");
+        if(plan)failure.message="ChatGPT 报告生成失败（CG-09），请稍后重试。";
+        throw failure;
+      }
+      const readErrors={
+        "bad-event":"ChatGPT 的回复流中有无法读取的数据（CG-01），已停止接收。",
+        "bad-json":"ChatGPT 返回的数据不完整（CG-02），请检查网络后重试。",
+        empty:"ChatGPT 没有返回可显示的正文（CG-03），请检查所选模型。",
+        oversized:"ChatGPT 的回复超过接收上限（CG-04），请分段提问。",
+      };
+      if(error.reason in readErrors){
+        const failure=new ModelProviderError(provider,"invalid-output",undefined,false);
+        if(plan)failure.message=readErrors[error.reason as keyof typeof readErrors];
+        throw failure;
+      }
+      const interrupted=error.reason==="interrupted";
+      const failure=new ModelProviderError(provider,interrupted ? "unavailable" : "invalid-output",undefined,false);
+      if(plan)failure.message=interrupted ? "ChatGPT 回复中断，未收到完整答案，请稍后重试。" : "ChatGPT 未能完成这次回答，请调整问题后重试。";
+      throw failure;
     }
-    throw new ModelProviderError(provider, signal.aborted ? "timeout" : "invalid-output");
+    if(plan && !signal.aborted){
+      const failure=new ModelProviderError(provider,"unavailable");
+      failure.message="接收 ChatGPT 回复时连接中断或数据无法读取（CG-05）。请检查网络和系统代理。";
+      throw failure;
+    }
+    throw transportFailure("invalid-output");
   }
 }
 
@@ -283,7 +332,11 @@ export async function requestStructuredModel(credential:ModelCredential,request:
       if ("type" in query.schema && query.schema.type==="object" && (!value || typeof value!=="object" || Array.isArray(value))) throw new SyntaxError();
       return value;
     } catch (error) {
-      throw new ModelProviderError(credential.provider,error instanceof IncompleteModelJson ? "truncated" : "invalid-output");
+      const truncated=error instanceof IncompleteModelJson;
+      const failure=new ModelProviderError(credential.provider,truncated ? "truncated" : "invalid-output",undefined,!credential.chatgpt);
+      if(credential.chatgpt)failure.message=truncated ? "ChatGPT 的回答被截断（CG-10），请尝试分段提问。" :
+        "ChatGPT 已回复，但格式不符合学习页要求（CG-11）。请尝试简化问题，或在模型设置中选择其他模型。";
+      throw failure;
     }
   });
 }

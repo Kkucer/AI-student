@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { protectCredential, recoverCredential } from "./credential-protection-server";
+import { desktopFetch } from "./desktop-fetch-server";
 import { personalAccess, type PersonalAccess } from "./personal-model-server";
 import { isModelId } from "./tutor-provider";
 
@@ -71,20 +72,36 @@ export function describePlan(state:State){
 export const signInAgain="ChatGPT 授权已失效，请到设置中重新登录。";
 const noPermission="请在 ChatGPT 授权页允许 Whyboard 使用订阅额度。";
 const terminal=new Set(["invalid_grant","invalid_refresh_token","token_expired","refresh_token_expired","refresh_token_invalidated","refresh_token_reused"]);
-function form(path:string,params:Record<string,string>){
-  return fetch(`${issuer}/api/accounts/oauth/${path}`,{method:"POST",body:new URLSearchParams(params),
-    redirect:"error",cache:"no-store",signal:AbortSignal.timeout(10_000)});
+export const jwksUrl=issuer+"/.well-known/jwks.json";
+const oauth=issuer+"/api/accounts/oauth/";
+export async function planFetch(url:string,options:Parameters<typeof desktopFetch>[2]){
+  if(url===oauth+"token" || url===oauth+"revoke" || url===jwksUrl)
+    return desktopFetch(url,process.env.WHYBOARD_CHATGPT_AUTH_PROXY,options);
+  if(url===resource+"/models" || url===resource+"/responses")
+    return desktopFetch(url,process.env.WHYBOARD_CHATGPT_API_PROXY,options);
+  throw new Error("Unexpected ChatGPT endpoint");
+}
+function form(path:"token"|"revoke",params:Record<string,string>){
+  return planFetch(oauth+path,{method:"POST",body:new URLSearchParams(params),signal:AbortSignal.timeout(10_000)});
 }
 export async function exchange(client:string,grant:Record<string,string>,account?:Registration):Promise<Tokens>{
-  const result=await form("token",{client_id:client,resource,...grant});
+  const result=await form("token",{client_id:client,resource,...grant}).catch(()=>{
+    throw new PlanError("无法连接 ChatGPT 授权服务，请检查网络和系统代理设置，重启工作台后重试。",503);
+  });
   const data=await result.json().catch(()=>null);
   if(!result.ok){
-    if(account && terminal.has(data?.error?.code ?? data?.error)){
+    // Only translate known errors. OAuth responses can contain credentials or account details.
+    const code=data?.error?.code ?? data?.error;
+    if(account && terminal.has(code)){
       delete account.tokens;
       delete account.model;
       throw new PlanError(signInAgain,401);
     }
-    throw new PlanError(account ? "暂时无法续期 ChatGPT 授权，请稍后重试。" : "ChatGPT 授权未完成，请重新登录。",502);
+    if(code==="unsupported_country_region_territory")throw new PlanError("OpenAI 暂不支持当前网络所在的地区。请在支持的地区使用 ChatGPT 订阅。",403);
+    if(code==="invalid_grant")throw new PlanError("本次 ChatGPT 授权码已过期或失效，请从 Whyboard 重新发起登录。",400);
+    if(result.status===403)throw new PlanError("ChatGPT 拒绝了授权请求（403），请检查网络、账号和工作区权限。",403);
+    if(result.status===429)throw new PlanError("ChatGPT 授权请求过于频繁，请稍后重试。",429);
+    throw new PlanError(`ChatGPT ${account ? "续期" : "授权"}未完成（HTTP ${result.status}），请稍后重试。`,502);
   }
   // Keep only the ID token verified during sign-in as the reauthorization hint.
   const identity=account?.tokens?.identity ?? data?.id_token;
@@ -126,8 +143,8 @@ export function planFailure(status:number){
 }
 export async function catalog(account:Registration){
   const token=await bearer(account);
-  const res=await fetch(resource+"/models",{headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10_000)});
-  if(!res.ok)throw new PlanError(planFailure(res.status),res.status);
+  const res=await planFetch(resource+"/models",{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10_000)});
+  if(!res.ok){await res.body?.cancel();throw new PlanError(planFailure(res.status),res.status);}
   const data=await res.json();
   const models:{id:string;name:string}[]=[];
   if(Array.isArray(data?.models))for(const item of data.models){

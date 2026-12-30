@@ -5,6 +5,9 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Readable } from "node:stream";
+import { EventEmitter } from "node:events";
+import { gzipSync,deflateSync,brotliCompressSync,zstdCompressSync } from "node:zlib";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import ts from "typescript";
 
@@ -17,7 +20,7 @@ require.extensions[".ts"]=(loaded,filename)=>{
 const {POST}=require("../app/api/tutor/settings/chatgpt/route.ts");
 const {loadStudySession,getTutorSettings,saveTutorSettings,testTutorSettings,switchTutorSource}=require("../lib/tutor-credential-server.ts");
 const {requestStructuredModel,requestModelText}=require("../lib/tutor-provider-server.ts");
-const {withPlan,planAccess,permission,issuer,resource}=require("../lib/chatgpt-server.ts");
+const {withPlan,planAccess,permission,issuer,resource,exchange,planFetch,jwksUrl,catalog}=require("../lib/chatgpt-server.ts");
 const origin="http://127.0.0.1:3521";
 const request=(body,cookie="",source=origin)=>new Request(origin+"/api/tutor/settings/chatgpt",{method:"POST",headers:{origin:source,"content-type":"application/json",cookie},body:JSON.stringify(body)});
 
@@ -29,6 +32,96 @@ test("ChatGPT 仅本机同源可用，未授权时拒绝模型列表",async()=>{
   assert.equal((await POST(request({action:"models"}))).status,401);
 });
 
+function desktopProxies(t){
+  for(const [key,value] of Object.entries({WHYBOARD_DESKTOP_ID:"test",WHYBOARD_STUDY_PROXY:"http://127.0.0.1:8000",
+    WHYBOARD_CHATGPT_AUTH_PROXY:"http://127.0.0.1:8001",WHYBOARD_CHATGPT_API_PROXY:"http://127.0.0.1:8002"})){
+    const old=process.env[key];process.env[key]=value;
+    t.after(()=>{if(old===undefined)delete process.env[key];else process.env[key]=old;});
+  }
+}
+
+test("桌面 ChatGPT 按域名使用系统代理，拒绝重定向和陌生地址，失败后不会重发",async t=>{
+  desktopProxies(t);
+  const proxied=[],direct=[];
+  t.mock.method(globalThis,"fetch",async url=>{direct.push(url);throw Error("unexpected fetch");});
+  t.mock.method(require("node:https"),"request",(url,opts,respond)=>{
+    const req=new EventEmitter();
+    req.end=body=>{
+      proxied.push({url,body,headers:opts.headers,proxy:opts.agent.options.proxyEnv.HTTPS_PROXY});
+      if(url.endsWith("/revoke"))return req.emit("error",Error("offline"));
+      const data=url.endsWith("/models") ? {models:[{visibility:"list",slug:"test",display_name:"test"}]} :
+        url.endsWith("/responses") ? {status:"completed",output:[{content:[{type:"output_text",text:"ok"}]}]} : {error:{code:"unsupported_country_region_territory",message:"private-value"}};
+      const stream=Readable.from([Buffer.from(JSON.stringify(data))],{objectMode:false});
+      stream.statusCode=url===jwksUrl ? 302 : url.endsWith("/token") ? 403 : 200;
+      stream.headers={"content-type":"application/json"};respond(stream);
+    };
+    queueMicrotask(()=>req.emit("socket",{setTimeout(){}}));
+    return req;
+  });
+  await assert.rejects(exchange("test",{code:"mock+code&test"}),e=>e.status===403 && /地区/.test(e.message) && !e.message.includes("private-value"));
+  const options={signal:AbortSignal.timeout(2000)};
+  await assert.rejects(planFetch(jwksUrl,options),/Unexpected HTTPS response/);
+  await assert.rejects(planFetch(issuer+"/api/accounts/oauth/revoke",options),/offline/);
+  await assert.rejects(planFetch(resource+"/models?redirect=1",options),/Unexpected ChatGPT endpoint/);
+  const access="fixture-token";
+  assert.deepEqual(await catalog({tokens:{access,expires:Date.now()+300000,scopes:[permission]}}),[{id:"test",name:"test"}]);
+  assert.equal(await requestModelText({provider:"openai",chatgpt:"mock",apiKey:access,model:"test"},
+    {instructions:"test",input:{},timeoutMs:2000,maxOutputTokens:80}),"ok");
+  assert.deepEqual(proxied.map(p=>p.proxy.split(":").at(-1)),["8001","8001","8001","8002","8002"]);
+  assert.deepEqual(direct,[]);
+  assert.match(proxied[0].headers["content-type"],/^application\/x-www-form-urlencoded/);
+  assert.equal(new URLSearchParams(proxied[0].body).get("code"),"mock+code&test");
+  assert.equal(proxied[0].headers.authorization,undefined);
+  assert.equal(proxied[3].headers.authorization,"Bearer "+access);
+  assert.equal(proxied[4].headers.authorization,"Bearer "+access);
+});
+
+test("桌面代理只重建尚未发送 HTTP 请求的连接，发送后中断不重发",async t=>{
+  desktopProxies(t);
+  let attempts=0,sent=0,mode="recover";
+  const reset=()=>Object.assign(Error("private"),{code:"ECONNRESET"});
+  const agents=new Set();
+  t.mock.method(require("node:https"),"request",(_,options,respond)=>{
+    const req=new EventEmitter();agents.add(options.agent);
+    req.end=()=>{
+      sent++;
+      if(mode==="after")return req.emit("error",reset());
+      const body=Readable.from([Buffer.from("{}")],{objectMode:false});
+      body.headers={};body.statusCode=200;respond(body);
+    };
+    queueMicrotask(()=>{
+      if(++attempts===1 || mode==="before")req.emit("error",reset());
+      else req.emit("socket",{setTimeout(ms){assert.equal(ms,0);}});
+    });
+    return req;
+  });
+  const send=()=>planFetch(resource+"/responses",{signal:AbortSignal.timeout(2000),method:"POST",body:"{}"});
+  assert.deepEqual(await (await send()).json(),{});
+  assert.deepEqual([attempts,sent],[2,1]);
+  mode="after";await assert.rejects(send(),{code:"ECONNRESET"});assert.deepEqual([attempts,sent],[3,2]);
+  mode="before";await assert.rejects(send(),{name:"DesktopConnectionError"});assert.deepEqual([attempts,sent],[5,2]);
+  assert.equal(agents.size,1);assert.equal([...agents][0].keepAlive,true);
+});
+
+test("代理按响应编码解压分片数据，拒绝损坏的内容",async t=>{
+  desktopProxies(t);
+  const data=Buffer.from('data: {"type":"response.completed","response":{"output_text":"回答"}}\n\n');
+  let codec,encoded;
+  t.mock.method(require("node:https"),"request",(_,options,respond)=>{
+    const req=new EventEmitter();req.end=()=>{
+      const body=Readable.from([encoded.subarray(0,5),encoded.subarray(5)],{objectMode:false});
+      body.headers={"content-encoding":codec,"content-type":"application/json"};body.statusCode=200;respond(body);
+    };
+    queueMicrotask(()=>req.emit("socket",{setTimeout(){}}));return req;
+  });
+  const send=()=>requestModelText({provider:"openai",chatgpt:"test",apiKey:"only-test",model:"test"},
+    {instructions:"test",input:{},timeoutMs:2000,maxOutputTokens:80});
+  for(const [name,encode] of Object.entries({gzip:gzipSync,br:brotliCompressSync,deflate:deflateSync,zstd:zstdCompressSync})){
+    codec=name;encoded=encode(data);assert.equal(await send(),"回答");
+  }
+  codec="gzip";encoded=Buffer.from("private");await assert.rejects(send(),/CG-05/);
+});
+
 test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",async t=>{
   const oldHome=process.env.HOME,home=mkdtempSync(join(tmpdir(),"whyboard-plan-"));
   process.env.HOME=home;
@@ -37,7 +130,7 @@ test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",asyn
   const {privateKey,publicKey}=await generateKeyPair("RS256");
   const jwk={...await exportJWK(publicKey),kid:"local-fixture",alg:"RS256"};
   const client="oaiapp_mock",token="test-only-"+"z".repeat(2200),apiKey="local-api-fixture";
-  let auth,grant=false,refresh=0,exchanges=0,revocations=0,requests=0,subject="test",badNonce=false,expired=false;
+  let auth,grant=false,refresh=0,exchanges=0,revocations=0,requests=0,subject="test",badNonce=false,expired=false,denied=false;
   globalThis.fetch=async(url,options)=>{
     const path=String(url);
     if(path==="https://whyboard-api.3946156470.workers.dev/api/tutor/settings/official"){
@@ -54,6 +147,7 @@ test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",asyn
         return Response.json({access_token:token+"2",refresh_token:"rotated-mock",expires_in:3600,token_type:"Bearer"});
       }
       exchanges++;
+      if(denied)return Response.json({error:{code:"unsupported_country_region_territory",message:"private-value"}},{status:403});
       assert.equal(body.get("redirect_uri"),auth.get("redirect_uri"));
       assert.equal(createHash("sha256").update(body.get("code_verifier")).digest("base64url"),auth.get("code_challenge"));
       const identity=await new SignJWT({nonce:badNonce?"wrong":auth.get("nonce"),email:"student@example.test"})
@@ -101,6 +195,14 @@ test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",asyn
   const host=auth.get("ext_agent_host_id");assert.match(host,/^urn:uuid:/);
   assert.equal((await callback({state:"wrong"})).status,400);await callback({error:"access_denied"});
   await run("status",attempt,undefined,400);assert.equal(exchanges,0);
+  denied=true;
+  const blocked=await start();
+  const page=await (await callback()).text();
+  assert.match(page,/地区/);assert.doesNotMatch(page,/private-value/);
+  assert.match((await run("status",blocked,undefined,400)).error,/地区/);
+  assert.equal(exchanges,1);assert.equal((await run("list")).accounts.length,0);
+  assert.equal((await session()).credential.apiKey,apiKey);
+  denied=false;
   badNonce=true;const wrong=await start();await callback();await run("status",wrong,undefined,400);badNonce=false;
   assert.equal((await run("list")).accounts.length,0);
   const identity=await start();await callback();const id=(await run("status",identity)).account;

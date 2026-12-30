@@ -6,8 +6,8 @@ node=${WHYBOARD_NODE:-$(command -v node)}
 if otool -L "$node" | grep -qE '(@rpath/|/opt/homebrew/|/usr/local/).*dylib'; then
   node="$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node"
 fi
-if [ ! -x "$node" ] || ! "$node" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)'; then
-  echo '请将 WHYBOARD_NODE 设为官方独立版 Node.js 24 或更高版本的可执行文件路径。' >&2
+if [ ! -x "$node" ] || ! "$node" -e 'const [major,minor]=process.versions.node.split(".").map(Number); process.exit(major>24 || (major===24 && minor>=5) ? 0 : 1)'; then
+  echo '请将 WHYBOARD_NODE 设为官方独立版 Node.js 24.5 或更高版本的可执行文件路径。' >&2
   exit 1
 fi
 export PATH="$(dirname "$node"):$PATH"

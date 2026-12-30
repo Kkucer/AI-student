@@ -1,11 +1,20 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { createRemoteJWKSet, jwtVerify } from "jose";
-import { accountFor, exchange, issuer, permission, PlanError, resource, withPlan } from "./chatgpt-server";
+import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
+import { accountFor, exchange, issuer, jwksUrl, permission, PlanError, planFetch, resource, withPlan } from "./chatgpt-server";
 import type { PersonalAccess } from "./personal-model-server";
 
-const keys=createRemoteJWKSet(new URL(issuer+"/.well-known/jwks.json"));
+const keys=createRemoteJWKSet(new URL(jwksUrl),{timeoutDuration:10_000,
+  [customFetch]:async (_url,{headers,signal})=>{
+    const res=await planFetch(jwksUrl,{headers,signal}).catch(()=>null);
+    if(!res?.ok){
+      await res?.body?.cancel();
+      throw new PlanError("无法获取 ChatGPT 登录验证公钥，请检查网络后重新登录。",503);
+    }
+    return res;
+  },
+});
 const random=()=>randomBytes(32).toString("base64url");
 type Attempt={id:string;close:()=>void;account?:string;error?:string};
 const shared=globalThis as typeof globalThis & {whyboardSignIns?:Map<string,Attempt>};

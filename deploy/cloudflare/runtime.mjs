@@ -9,6 +9,7 @@ export const loadStudySession = async request => sessions.get(request) ?? null;
 export const allowedSharedCredential = credential => contexts.has(credential);
 export function requestGateway() { throw Error("Custom transport disabled"); }
 export function planFailure() { return "Unavailable"; }
+export function planFetch() { throw Error("ChatGPT subscription transport disabled"); }
 
 export function bindSession(request, ctx) {
   const {uid,model,caps}=ctx;

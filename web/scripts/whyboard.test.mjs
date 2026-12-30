@@ -501,6 +501,34 @@ test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流
   assert.equal(sent.length,1);
 });
 
+test("官方线路区分建立连接失败、等待回复失败、非预期网页及正文中断，不自动补发",async t=>{
+  await isolatedSettings(t);
+  const {loadStudySession,switchTutorSource}=require("../lib/tutor-credential-server.ts");
+  const {DesktopConnectionError}=require("../lib/desktop-fetch-server.ts");
+  process.env.WHYBOARD_ENABLE_CLOUD="1";
+  delete process.env.WHYBOARD_SHARED_SITE;
+  let send,calls=0;
+  t.mock.method(globalThis,"fetch",async url=>{
+    if(url.endsWith("/settings/official"))return Response.json({models:["gpt-6.2-sol"],dailyLimits:{"gpt-6.2-sol":20}});
+    calls++;return send();
+  });
+  const select=await switchTutorSource(new Request(origin+"/api/tutor/settings",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({source:"basic",model:"gpt-6.2-sol"})}));
+  const cookie=select.headers.getSetCookie().map(c=>c.split(";")[0]).join("; ");
+  for(const [response,code] of [
+    [()=>{throw new DesktopConnectionError();},"WB-01"],
+    [()=>{throw Error("private");},"WB-02"],
+    [()=>new Response("private",{headers:{"content-type":"text/html"}}),"WB-03"],
+    [()=>new Response("private",{status:524}),"WB-04"],
+    [()=>new Response(new ReadableStream({start(c){c.error(Error("private"));}}),{headers:{"content-type":"application/x-ndjson"}}),"WB-05"],
+  ]){
+    send=response;calls=0;
+    const req=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,cookie}});
+    const actual=await loadStudySession(req,modelStart);
+    const {message}=await actual.json();
+    assert.match(message,new RegExp(code));assert.doesNotMatch(message,/private/);assert.equal(calls,1);
+  }
+});
+
 test("官方模型必须确认，拒绝任意目标和跨站操作，切回个人 API 时保留原连接",async t=>{
   await isolatedSettings(t);
   const api=require("../lib/tutor-credential-server.ts");

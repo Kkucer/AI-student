@@ -12,10 +12,9 @@ final class Server {
     private(set) var ready = false
     private var stopping = false
 
-    // Node doesn't inherit the macOS HTTPS proxy. Respect the system's bypass
-    // rules for this URL and pass only a local proxy address to the study client.
-    private static func studyProxy() -> String? {
-        let site = URL(string: "https://whyboard-api.3946156470.workers.dev")!
+    // Node doesn't inherit the macOS HTTPS proxy. Resolve each origin separately
+    // so the system's exclusions also apply to the desktop service.
+    private static func localProxy(for site: URL) -> String? {
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
               let proxy = (CFNetworkCopyProxiesForURL(site as CFURL, settings).takeRetainedValue() as? [[String:Any]])?.first,
               proxy[kCFProxyTypeKey as String] as? String == kCFProxyTypeHTTPS as String,
@@ -36,7 +35,11 @@ final class Server {
             "WHYBOARD_DESKTOP_ID": Bundle.main.bundleIdentifier!,
             "WHYBOARD_DESKTOP_VISION": bin.appendingPathComponent("VisionOCR").path
         ]
-        if let proxy = Self.studyProxy() { process.environment?["WHYBOARD_STUDY_PROXY"] = proxy }
+        for (key, site) in [("WHYBOARD_STUDY_PROXY", "https://whyboard-api.3946156470.workers.dev"),
+                            ("WHYBOARD_CHATGPT_AUTH_PROXY", "https://auth.openai.com"),
+                            ("WHYBOARD_CHATGPT_API_PROXY", "https://api.openai.com")] {
+            if let proxy = Self.localProxy(for: URL(string: site)!) { process.environment?[key] = proxy }
+        }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.standardError

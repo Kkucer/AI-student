@@ -16,7 +16,7 @@ bash desktop/workbench/install.sh
 
 新 Mac 首次正式打包前运行一次 `bash desktop/sign.sh --setup`，为工作台和伴读保留固定的本机代码签名身份，详见[本机签名说明](../README.md#从源码打包)。未配置时使用临时签名。应用生成在 `desktop/build`。安装脚本会校验签名并拒绝覆盖桌面同名应用。安装脚本不导入共享密钥，桌面应用也不会读取或删除旧版的 `shared-model.json`。
 
-1.1.6 提供 Whyboard 官方连接，需在设置中选中模型并确认。密钥保存在 Cloudflare。服务启动时会检查 macOS 针对该 Worker 的 HTTPS 代理设置，仅支持本机回环代理，使用 Node.js 24.5 及以上的 `proxyEnv`。更改系统代理后请重启工作台。个人 API 和 ChatGPT 的连接方式保持不变。
+1.1.6 提供 Whyboard 官方连接，需在设置中选中模型并确认。密钥保存在 Cloudflare。1.1.7 起，服务启动时会分别检查 macOS 针对官方 Worker、ChatGPT 授权和订阅 API 的 HTTPS 代理设置，仅支持本机回环代理，使用 Node.js 24.5 及以上的 `proxyEnv`。更改系统代理后请重启工作台。ChatGPT 授权仅发送至 OpenAI，个人 API 的连接方式保持不变。
 
 服务仅监听 `127.0.0.1:3188`。学习记录保存在桌面应用的 WebKit 存储里，与普通浏览器分开。「文件 → 在浏览器中打开」可查看原浏览器在同一地址的记录。更新时退出并移走旧应用即可，无需删除用户数据。
 

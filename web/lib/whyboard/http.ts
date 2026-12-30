@@ -65,7 +65,7 @@ export async function handleBoardPost(request: Request, dependencies = services)
       let attempts=0;
       const secrets=[credential.apiKey];
       if(turn.memory && turn.memory.length>=20)secrets.push(turn.memory);
-      return dependencies.board.run(turn,{owner,provider:targetIdentity(credential),model:credential.model},async call=>{
+      return dependencies.board.run(turn,{owner,provider:targetIdentity(credential),model:credential.model,subscription:!!credential.chatgpt},async call=>{
         let onText;
         const lesson=turn.action==="start" && call.name==="whyboard_start";
         if(lesson && attempts++>0)progress?.("retry");

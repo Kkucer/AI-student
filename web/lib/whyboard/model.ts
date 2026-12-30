@@ -23,7 +23,7 @@ import type { ChapterReply, IntegrateReply, ListenReply, AskReply, BoardRequest,
 import { BoardError, hasOnly, isRecord, readable } from "./validation";
 import type { BookReply, OcrCheckReply } from "./types";
 
-type Session = { owner: string; provider: string; model: string };
+type Session = { owner: string; provider: string; model: string; subscription?: boolean };
 const routeInstructions = `根据学生的目标、已有学习记录及材料，直接决定本课需要哪些页面及先后顺序。用 pages 返回按学习顺序排列的字符串数组，选 1 至 5 页，不重复。concept 是阅读概念讲解，derivation 是推导讲解和自主演算，recall 是合上讲解自己复述，nodes 是边读讲解边做关键选择，quiz 是小题自测。初学可以先 concept 再 recall；复习、查漏或要求自测时优先 quiz 或 recall。学生要求“教我推导”“带我一步步证明”或用某个新方法解决多步问题时，优先从 nodes 开始，以 kind=derivation 写出完整解法作为讲解依据，先交代为何用这种方法，再展开细节。明确要求直接看完整推导时先 derivation。只选有用的页面，不询问学生如何编排。kind 选流程中第一个需要的讲解类型（recall 也用 concept），没有讲解页则根据题意决定。不要在原讲解中出题。`;
 type LearningItem = { kind:"concept"; plan:ConceptPlan } | { kind:"derivation"; plan:Plan; joins:string[] };
 type Stored = { session:Session; item:LearningItem; expires:number };
@@ -158,13 +158,18 @@ export class ModelBoard {
     const totalMs=request.action==="start" || request.action==="composeBook" ? 155_000 : request.action!=="prepare" ? 57_000 :
       request.stage==="atlas" ? 64_000 : 105_000;
     const materials="materials" in request ? request.materials : undefined;
-    const call:VerifiedCall=(payload,read)=>withModelRecovery({...withStudyImages(payload,materials),signal},async query=>{
+    const call:VerifiedCall=(payload,read)=>withModelRecovery({...withStudyImages(payload,materials),signal,
+      singleAttempt:payload.singleAttempt || session.subscription},async query=>{
       const raw=await invoke(query);
       signal?.throwIfAborted();
       if (request.memory && request.memory.length>=20 && JSON.stringify(raw)?.includes(JSON.stringify(request.memory).slice(1,-1))) {
         throw new BoardError(502,"模型返回了无法显示的内容，请重新提交。");
       }
-      return read(raw);
+      try {return read(raw);}
+      catch(error){
+        if(session.subscription && modelOutputHint(error))invalidOutput("ChatGPT 的回答未通过学习内容核对（CG-12）");
+        throw error;
+      }
     },totalMs,modelOutputHint);
     try {
       if (request.action==="inspectOcr") return await inspectOcr(request.pages,call);

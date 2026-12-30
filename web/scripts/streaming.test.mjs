@@ -127,6 +127,123 @@ test("只传递推理状态，区分流式接口最后一次返回与收到多�
   assert.equal((await readStudyResponse(new Response(combined,{headers:{"Content-Type":streamType}}))).earlyPreview,false);
 });
 
+test("兼容 ChatGPT 只发送完成文本事件或省略 completed 状态",async()=>{
+  const expected='{"message":"完成"}';
+  for(const frames of [
+    [{type:"response.output_text.done",text:expected},{type:"response.completed",response:{}}],
+    [{type:"response.content_part.done",part:{type:"output_text",text:expected}},{type:"response.completed",response:{}}],
+    [{type:"response.output_item.done",item:{content:[{type:"output_text",text:expected}]}},{type:"response.completed",response:{status:"completed"}}],
+  ]){
+    assert.equal(await readModelStream(bytes(frames.map(sse).join("")),"responses",()=>{},new AbortController().signal),expected);
+  }
+});
+
+const planCredential={...credential,chatgpt:"fixture"};
+const planQuery={name:"check",schema:{type:"object"},instructions:"生成答案",input:{},timeoutMs:3000,maxOutputTokens:800};
+const eventResponse=frames=>new Response(bytes(frames.map(sse).join("")),{headers:{"Content-Type":"text/event-stream"}});
+
+test("订阅按实际正文识别流和 JSON；跳过心跳和非正文事件，兼容拆分字节",async()=>{
+  const text=JSON.stringify(lesson);
+  const frames="\ufeff  : hello\r\n\r\nevent: ping\ndata: ping\n\ndata: keep-alive\n\n"+
+    sse({type:"response.output_item.done",item:{type:"reasoning",content:"private"}})+
+    sse({type:"response.output_text.done",text})+"event: response.completed\ndata: {\"response\":{}}\n\n";
+  for(const [content,type,phase] of [[frames,"application/json","stream"],[frames,"","stream"],
+    [JSON.stringify({status:"completed",output_text:text},null,2),"text/event-stream","batch"]]){
+    const phases=[];
+    const value=await requestStructuredModel(planCredential,{...planQuery,onDelivery:p=>phases.push(p)},async(_,options)=>{
+      assert.equal(options.headers.get("Accept"),"text/event-stream");
+      return new Response(bytes(content),{headers:{"Content-Type":type}});
+    });
+    assert.deepEqual(value,lesson);assert.deepEqual(phases,[phase]);
+  }
+});
+
+test("订阅坏帧、空正文、传输错误、截断和教案校验失败均只发一次且只显示固定提示",async()=>{
+  for(const [send,code] of [
+    [()=>new Response("data: private\n\n"),"CG-01"],
+    [()=>new Response("{private"),"CG-02"],
+    [()=>new Response(null),"CG-03"],
+    [()=>eventResponse([{type:"response.completed",response:{output:[]}}]),"CG-03"],
+    [()=>new Response(new Uint8Array(4*1024*1024+1)),"CG-04"],
+    [()=>new Response(new ReadableStream({start(c){c.error(Error("private"));}})),"CG-05"],
+    [()=>{throw Error("private");},"CG-07"],
+    [()=>new Response("private",{headers:{"Content-Type":"text/html"}}),"CG-08"],
+    [()=>Response.json({output_text:'{"title":"private"'}),"CG-10"],
+    [()=>Response.json({output_text:'{"title":"private"}'}),"CG-12"],
+  ]){
+    let count=0;
+    const result=await readStudyResponse(await handleBoardPost(new Request(origin+"/api/whyboard",{
+      method:"POST",headers:{Origin:origin,"Content-Type":"application/json",Accept:streamType},body:JSON.stringify(start),
+    }),{board:new ModelBoard(),loadSession:async()=>({owner:"test",credential:planCredential}),
+      invoke:(credential,query)=>requestStructuredModel(credential,query,async()=>{count++;return send();})}));
+    assert.equal(result.status,502);assert.match(result.data.message,new RegExp(code));
+    assert.doesNotMatch(JSON.stringify(result),/private/);assert.equal(count,1);
+  }
+});
+
+test("订阅学习请求识别过程说明，分段更新和最终正文只拼接一次",async()=>{
+  const text=JSON.stringify(lesson);
+  const parts=[text.slice(0,36),text.slice(36,63),text.slice(63)];
+  const commentary={phase:"commentary",content:[{type:"output_text",text:'{"message":"过程说明"}'}]};
+  const frames=[{type:"response.output_item.added",output_index:0,item:commentary},
+    {type:"response.output_text.delta",output_index:0,delta:commentary.content[0].text},
+    {type:"response.output_item.done",output_index:0,item:commentary},
+    {type:"response.output_text.delta",output_index:1,content_index:0,delta:parts[0]},
+    {type:"response.output_text.done",output_index:1,content_index:0,text:parts[0]},
+    {type:"response.output_text.done",output_index:1,content_index:1,text:parts[1]},
+    {type:"response.output_item.done",output_index:2,item:{content:[{type:"output_text",text:parts[2]}]}},
+    {type:"response.completed",response:{status:"completed"}}];
+  const deltas=[];
+  assert.equal(await readModelStream(bytes(frames.map(sse).join("")),"responses",part=>deltas.push(part),new AbortController().signal),text);
+  assert.deepEqual(deltas,[parts[0]]);
+  let count=0;
+  const response=await post((config,call)=>requestStructuredModel(planCredential,call,async(_,options)=>{
+    count++;
+    const body=JSON.parse(options.body);
+    assert.ok(body.instructions.includes(JSON.stringify(call.schema)));
+    assert.equal(body.text.format.strict,true);
+    return eventResponse(frames);
+  }));
+  assert.equal((await readStudyResponse(response)).data.plan.answer,lesson.answer);
+  assert.equal(count,1);
+  const completed={output:[commentary,{phase:"final_answer",content:[{type:"output_text",text}]}]};
+  for(const send of [()=>Response.json(completed),()=>eventResponse([{type:"response.completed",response:completed}]),()=>Response.json({output_text:text})]){
+    assert.deepEqual(await requestStructuredModel(planCredential,planQuery,send),lesson);
+  }
+});
+
+test("订阅收到正文后仍要确认完成，额度、拒答、中断和普通文本均不重发或回显原文",async()=>{
+  const done={type:"response.output_text.done",text:'{"message":"private"}'};
+  for(const [frames,pattern] of [
+    [[done],/中断/],
+    [[done,{type:"response.failed",response:{error:{code:"subscription_sharing_usage_limit_exceeded",message:"private"}}}],/用量受限/],
+    [[done,{type:"error",code:"subscription_sharing_usage_unavailable"}],/确认订阅用量/],
+    [[done,{type:"response.completed",response:{output:[{content:[{type:"refusal"}]}]}}],/未能完成/],
+    [[done,{type:"response.completed",response:{incomplete_details:{reason:"content_filter"}}}],/未能完成/],
+    [[{type:"response.completed",response:{output_text:"private"}}],/格式/],
+  ]){
+    let count=0;
+    const result=await readStudyResponse(await post((_,call)=>requestStructuredModel(planCredential,call,async()=>{
+      count++;return eventResponse(frames);
+    })));
+    assert.match(JSON.stringify(result),pattern);
+    assert.doesNotMatch(JSON.stringify(result),/private/);
+    assert.equal(count,1);
+  }
+});
+
+test("订阅流等待超时会取消读取而不重发",{timeout:2000},async()=>{
+  let count=0,cancelled=false;
+  const keepAlive=setTimeout(()=>{},1000);
+  try {
+    await assert.rejects(requestStructuredModel(planCredential,{...planQuery,timeoutMs:30},async()=>{
+      count++;
+      return new Response(new ReadableStream({cancel(){cancelled=true;}}),{headers:{"Content-Type":"text/event-stream"}});
+    }),e=>e.code==="timeout" && /ChatGPT/.test(e.message));
+    assert.equal(count,1);assert.equal(cancelled,true);
+  } finally { clearTimeout(keepAlive); }
+});
+
 test("正文比模型结束信号先到达，三种学习请求仍然只提交各自的最终结构", {timeout:3500},async()=>{
   const board=new ModelBoard();
   for(const kind of ["derivation","concept"]){

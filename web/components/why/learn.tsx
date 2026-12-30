@@ -135,7 +135,7 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
       controller.signal.throwIfAborted();
       const selected = topic && (prompt === initialQuestion || prompt.includes(topic.title)) ? topic : undefined;
       const memory = memoryContext(selected?.id, prompt);
-      timing.sent(guided ? "planning" : showPreview ? "waiting" : "practice");
+      timing.sent(connection.shared ? "batch" : guided ? "planning" : showPreview ? "waiting" : "practice");
       const response = await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",Accept:streamType},signal:controller.signal,
         body:JSON.stringify({action:"start",question:prompt,...options,...(guided && {autoFlow:true}),...(!showPreview && {hidePreview:true}),source:"model",...(memory ? {memory} : {}),
           ...(materials.length ? {materials} : {}), ...(selected && materialReference && {materialReference})})});

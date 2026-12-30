@@ -328,7 +328,7 @@ export async function getOfficialCatalog(request:Request){
   const source=sharedSource(request,credentialLoopback(request,origin,true));
   if(!source)throw new SettingsError(409,"Whyboard 官方线路暂未开放。");
   try {return await officialCatalog(source,request.signal);}
-  catch {throw new SettingsError(503,"官方线路暂不可用，请稍后重试。");}
+  catch {throw new SettingsError(503,"无法获取官方模型列表，请检查网络和系统代理后重试。");}
 }
 
 export async function switchTutorSource(request: Request){
