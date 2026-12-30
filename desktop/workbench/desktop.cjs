@@ -1,8 +1,10 @@
 const { tracingChannel } = require('node:diagnostics_channel');
 
-// This desktop release supports personal API connections and ChatGPT only.
-// Leave older local shared-model settings untouched, including during upgrades.
-process.env.WHYBOARD_DISABLE_OFFICIAL = '1';
+// Cloud access requires an explicitly enabled build and user confirmation.
+// Never run the legacy paid gateway in a desktop process.
+delete process.env.WHYBOARD_SHARED_DEEPSEEK_KEY;
+delete process.env.WHYBOARD_XHY_GPT_KEY;
+delete process.env.WHYBOARD_ENABLE_CLOUD;
 
 // Report only our own successful bind. A different listener must never receive
 // the web view's cookies or get access to its persistent storage.

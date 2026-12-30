@@ -24,6 +24,29 @@ try {
     const shot=async name=>{
       if(shots)await page.screenshot({path:resolve(shots,`${name}-${width}.png`)});
     };
+    async function checkTabs(header){
+      await settle();
+      const title=await page.locator(`${header} h1`).boundingBox();
+      const tabs=await page.locator(`${header} nav`).boundingBox();
+      assert.ok(tabs.y>title.y+title.height && Math.abs(tabs.x-title.x)<1,`${width} ${header}: tabs below title, aligned left`);
+      const {flush,selected,expected}=await page.locator(`${header} nav`).evaluate(nav=>{
+        const box=nav.getBoundingClientRect();
+        let edge=box.left;
+        const flush=[...nav.querySelectorAll('a')].every(link=>{
+          const r=link.getBoundingClientRect(),start=edge;
+          edge=r.right;
+          return Math.abs(r.left-start)<0.5 && r.top===box.top && r.bottom===box.bottom;
+        }) && Math.abs(edge-box.right)<0.5;
+        const probe=document.createElement('span');
+        probe.style.backgroundColor='var(--mode-selected)';
+        document.body.append(probe);
+        const expected=getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return {flush,selected:getComputedStyle(nav.querySelector('[aria-current]')).backgroundColor,expected};
+      });
+      assert.ok(flush,`${width} ${header}: tabs fill the switcher with no inset or gaps`);
+      assert.equal(selected,expected,`${width} ${header}: same highlight as learning modes`);
+    }
     // Sampling each frame catches a one-frame jump even when the final coordinates match.
     async function track(...selectors){
       await settle();
@@ -75,6 +98,18 @@ try {
         });
         await page.locator(".ka-hub").waitFor();
       }
+      await checkTabs(".ka-header");
+      if(populated){
+        await shot("atlas");
+        const actions=await page.locator('.ka-tools button:visible').evaluateAll(buttons=>buttons.map(el=>{
+          const box=el.getBoundingClientRect();
+          const style=getComputedStyle(el);
+          return {top:box.top,round:parseFloat(style.borderRadius)>=box.height/2,border:style.borderColor};
+        }));
+        assert.equal(actions.length,3);
+        assert.ok(actions.every(action=>action.round && action.top===actions[0].top),`${width} 图谱操作按钮圆角、同一行`);
+        assert.ok(actions.every(action=>action.border==='rgba(0, 0, 0, 0)'),`${width} 图谱操作按钮无描边`);
+      }
       await track("#ka-title",".ka-tool-nav",".ka-stage, .rv-columns");
       for(const mode of ["复习","考试","复习","浏览"])await tab(mode);
       await verify("图谱工具");
@@ -105,6 +140,8 @@ try {
     await verify("试题追问");
     await page.goto("/library");
     await page.locator(".bk-heading h1").waitFor();
+    await checkTabs(".bk-heading");
+    await shot("library");
     await track(".bk-heading h1",".bk-heading nav");
     for(const name of ["AI 整理笔记","全部笔记"]) {
       await page.locator(".bk-heading a",{hasText:name}).click();

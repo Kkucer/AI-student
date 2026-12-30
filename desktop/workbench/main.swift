@@ -19,6 +19,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private var testStartup = false
     private var testRefreshed = false
     private var launchingReader = false
+    private var closingForUpdate = false
     private var quitting = false
     private var readerStartup: Bool {
         get { testing ? testStartup : UserDefaults.standard.bool(forKey: "openReaderAtLaunch") }
@@ -82,13 +83,55 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             self.web.evaluateJavaScript("window.dispatchEvent(new Event('whyboard-update'));void 0")
         }
         updates.canInstall = { [weak self] in self?.canUpdate == true }
+        updates.prepareInstall = { [weak self] auto, finish in self?.prepareInstall(automatic:auto,finish:finish) }
         updates.activate = { [weak self] app, finish in self?.refreshServer(app,finish:finish) }
         updates.start { [weak self] app in self?.startService(app) }
         #endif
     }
     private var canUpdate: Bool {
-        !switching && !quitting && !launchingReader && runningReader == nil && !web.isLoading &&
+        !switching && !quitting && !launchingReader && !web.isLoading &&
             web.url?.path == "/settings" && server.ready && main.attachedSheet == nil
+    }
+    private func checkSettings(_ finish:@escaping (Bool)->Void) {
+        web.evaluateJavaScript("location.pathname === '/settings' && !!document.querySelector('.wb-settings-form') && !document.querySelector('.wb-settings-form[data-edited=true],.wb-settings-form fieldset:disabled,.wb-settings-form :focus')") { result,_ in
+            finish(result as? Bool == true && self.canUpdate)
+        }
+    }
+    // Only after verification and confirmation. Never force-quit an unresponsive
+    // helper, or touch the companion running from a different installation.
+    private func prepareInstall(automatic:Bool, finish:@escaping (String?)->Void) {
+        let changed = "请先保存模型设置或完成授权，再安装更新。"
+        let unavailable = "暂时无法确认伴读已退出，更新已保留，请稍后重试。"
+        checkSettings { ready in
+            guard ready else { finish(changed); return }
+            guard let app = self.runningReader else { finish(nil); return }
+            guard self.readers.count == 1 else { finish(unavailable); return }
+            self.closingForUpdate = true
+            let executable = self.readerURL.appendingPathComponent("Contents/MacOS/Reader")
+            func done(_ reason:String?) {
+                self.closingForUpdate = false
+                finish(reason)
+            }
+            func waitForExit(_ remaining:Int) {
+                if app.isTerminated && self.readers.isEmpty {
+                    self.readerPage = nil; self.session = nil
+                    self.checkSettings { safe in done(safe && self.readers.isEmpty ? nil : changed) }
+                } else if remaining == 0 { done(unavailable) }
+                else { DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { waitForExit(remaining-1) } }
+            }
+            DispatchQueue.global(qos:.userInitiated).async {
+                let result = ReaderChannel.requestExit(app,executable:executable,automatic:automatic)
+                DispatchQueue.main.async {
+                    switch result {
+                    case .closing: waitForExit(100)
+                    case .busy: done("伴读正在处理内容，任务完成后即可更新。")
+                    case .draft: done("伴读有未发送的问题或选区，请先处理后再更新。")
+                    case .reading: done("正在使用伴读，空闲后会自动更新。")
+                    default: done(unavailable)
+                    }
+                }
+            }
+        }
     }
     private func startService(_ app:URL) {
         guard !quitting else { return }
@@ -111,8 +154,8 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         })
     }
     private func refreshServer(_ app:URL, finish:@escaping (Bool)->Void) {
-        web.evaluateJavaScript("location.pathname === '/settings' && !document.querySelector('.wb-settings-form[data-edited=true],.wb-settings-form fieldset:disabled,.wb-settings-form :focus')") { result,_ in
-            guard result as? Bool == true, self.canUpdate else { finish(false); return }
+        checkSettings { ready in
+            guard ready, self.runningReader == nil else { finish(false); return }
             self.switching = true
             self.web.isHidden = true; self.main.contentView?.addSubview(self.spinner); self.spinner.startAnimation(nil)
             let original = self.updates.active?.app ?? Bundle.main.bundleURL
@@ -230,10 +273,11 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
     }
     private func launchReader(afterPermission: Bool = false, _ done: @escaping (Bool) -> Void) {
-        guard !launchingReader, !quitting, !switching else { done(false); return }
+        guard !launchingReader, !quitting, !switching, !closingForUpdate else { done(false); return }
         launchingReader = true
         let options = NSWorkspace.OpenConfiguration()
         options.createsNewApplicationInstance = runningReader == nil
+        if testing { options.arguments = ["--smoke-test"] }
         if afterPermission { options.arguments = ["--after-screen-access"] }
         NSWorkspace.shared.openApplication(at: readerURL, configuration: options) { app, error in
             DispatchQueue.main.async {
@@ -252,7 +296,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         if web?.url?.path == "/settings" { web.evaluateJavaScript("window.dispatchEvent(new Event('whyboard-reader-change'));void 0") }
     }
     @objc private func readPDF() {
-        guard !switching else { return }
+        guard !switching, !closingForUpdate else { return }
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.pdf]
         picker.beginSheetModal(for: main) { result in
@@ -465,7 +509,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 };
                 await waitFor(()=>document.querySelectorAll('[role=switch]:enabled').length===4);
                 await waitFor(()=>document.querySelector('.wb-settings-form option[value=chatgpt]'));
-                if (settings.basic || document.querySelector('.wb-settings-form option[value=basic]') || !document.querySelector('.wb-settings-form option[value=api]')) throw Error('Unexpected desktop model choices');
+                if (settings.basic?.site !== 'https://whyboard-api.3946156470.workers.dev' || settings.shared || !document.querySelector('.wb-settings-form option[value=basic]') || !document.querySelector('.wb-settings-form option[value=api]')) throw Error('Unexpected desktop model choices');
                 const [motion,reader,startup,automatic] = document.querySelectorAll('[role=switch]');
                 if (automatic.checked || !(await command('update:status')).current || !document.querySelector('.wb-updates')?.innerText.includes('检查更新')) throw Error('Missing update controls');
                 automatic.click(); await waitFor(()=>automatic.checked);
@@ -514,8 +558,24 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                         if let data = image?.tiffRepresentation, let png = NSBitmapImageRep(data:data)?.representation(using:.png,properties:[:]) {
                             try? png.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("settings-test.png"))
                         }
-                        self.refreshServer(Bundle.main.bundleURL) { ok in
-                            if !ok { self.fail("Hot refresh failed") } else { print("PASS hot service refresh") }
+                        self.launchReader { opened in
+                            guard opened else { self.fail("Reader launch before update failed"); return }
+                            func checkExit(_ retries:Int) {
+                                if self.readerPage == nil && retries > 0 {
+                                    DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { checkExit(retries-1) }; return
+                                }
+                                guard self.runningReader != nil, self.readerPage != nil else { self.fail("Reader was not connected before update"); return }
+                                self.prepareInstall(automatic:false) { reason in
+                                    guard reason == nil, self.runningReader == nil, self.readerPage == nil else {
+                                        self.fail(reason ?? "Reader remained open during update"); return
+                                    }
+                                    print("PASS confirmed update automatically closed the paired reader")
+                                    self.refreshServer(Bundle.main.bundleURL) { ok in
+                                        if !ok { self.fail("Hot refresh failed") } else { print("PASS hot service refresh") }
+                                    }
+                                }
+                            }
+                            checkExit(100)
                         }
                     }
                 } else { NSApp.terminate(nil) }

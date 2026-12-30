@@ -8,6 +8,10 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(Annotation.requestsWriting("别弹窗，直接在屏幕上写") && !Annotation.requestsInk("在原文旁边写下解释") && Annotation.prefersPanel("不要在屏幕上写") && Annotation.prefersPanel("只在对话框解释"),"handwriting, marking and a request to stay in the panel are distinct")
     check(Annotation.requestsWriting("在屏幕上加注释") && !Annotation.requestsWriting("不要加注释"),"recognize explicit screen notes and negation")
     let bar=ReadingBar(monitorMovement:false),display=NSScreen.main!
+    check(!bar.processing && !bar.hasUnsentContent,"idle reader can exit for an update")
+    bar.field.stringValue="未发送"
+    check(bar.hasUnsentContent,"unsent reader text prevents update exit")
+    bar.field.stringValue=""
     let pageBounds=page.bounds(for:.mediaBox)
     let area=CGRect(x:60,y:36,width:960,height:960*pageBounds.height/pageBounds.width)
     let lines=try Source.lines(image.cgImage(forProposedRect:nil,context:nil,hints:nil)!,in:area)
@@ -19,6 +23,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(Annotation(mock.merging(["lines":[1,1]]){_,new in new},scope:scope)==nil,"reject duplicate marks")
     var picked:CGRect?
     bar.choose(on:display){picked=$0}
+    check(bar.hasUnsentContent,"region selection prevents update exit")
     check(!bar.layer.ignoresMouseEvents && !bar.bar.isVisible,"region selection alone intercepts pointer events")
     check(bar.layer.frame==display.frame && bar.canvas.bounds.size==display.frame.size && bar.layer.level == .screenSaver,"selection covers the entire display including the Dock strip")
     for (type,p) in [(NSEvent.EventType.leftMouseDown,CGPoint(x:220,y:180)),(.leftMouseDragged,CGPoint(x:80,y:0)),(.leftMouseUp,CGPoint(x:80,y:0))] {
@@ -571,12 +576,16 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     boundary["steps"]=[String(repeating:"📝",count:898)+"字"]
     check(Annotation(boundary,scope:conservation)==nil,"reject a reply that would break the following turn")
     bar.prepareScope={_,_ in}
-    bar.select(ordinary,on:display);bar.field.stringValue="解释这句话"
+    bar.select(ordinary,on:display);bar.field.stringValue=""
+    check(bar.hasUnsentContent,"an unsent selection blocks an update without a typed question")
+    bar.field.stringValue="解释这句话"
     bar.sendLesson()
+    check(bar.processing,"generation prevents update exit")
     check(bar.generating && lesson?["quote"] as? String=="普通文字" && lesson?["cropPng"]==nil,"background lesson defaults to OCR without the source image")
     reply?(nil,"连接失败，请重试。")
     check(!bar.generating && bar.field.stringValue=="解释这句话" && bar.current?.id==ordinary.id,"failed background lesson retains the question and selection")
     bar.sendLesson();bar.toggleBubble();reply?(["saved":true],nil)
+    check(!bar.processing && !bar.hasUnsentContent && bar.reading,"saved lesson allows confirmed update but keeps automatic update idle")
     let notice=NSApp.windows.first{window in window.isVisible && window.contentView?.subviews.contains(where:{($0 as? NSTextField)?.stringValue.contains("讲解已生成")==true})==true}
     check(notice?.ignoresMouseEvents==true && bar.bubble.isVisible && !bar.bar.isVisible,"a folded reader shows a click-through completion message without expanding")
     bar.setWorkspaceHidden(true)

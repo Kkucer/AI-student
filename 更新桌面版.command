@@ -15,7 +15,7 @@ for bundle in "$app" "$target"; do
 done
 check_closed() {
   if ps -ax -o comm= | grep -Fx -e "$target/Contents/MacOS/Whyboard" -e "$target/Contents/Helpers/Whyboard 伴读.app/Contents/MacOS/Reader" >/dev/null; then
-    echo '请先保存工作，按 ⌘Q 退出 Whyboard，并从菜单栏书本图标退出伴读，再双击更新。' >&2
+    echo '请先保存工作，按 ⌘Q 退出 Whyboard。内置伴读会一起退出，退出完成后再双击更新。' >&2
     exit 1
   fi
 }

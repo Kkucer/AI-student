@@ -9,6 +9,7 @@ final class LocalLink {
     private var listener: NWListener?
     private var peer: NWConnection?
     private var pending = [String:Reply]()
+    var hasPendingRequests: Bool { !pending.isEmpty }
     var changed: (Bool)->Void = { _ in }
 
     func disconnect() {

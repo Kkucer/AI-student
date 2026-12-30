@@ -15,7 +15,7 @@ function Switch({label,hint,checked,disabled,onChange}:{
   </label>;
 }
 
-function Updates({readerClosed}:{readerClosed:boolean}){
+function Updates(){
   const [state,setState]=useState<UpdateState>();
   const [error,setError]=useState(false);
   useEffect(()=>{
@@ -30,19 +30,19 @@ function Updates({readerClosed}:{readerClosed:boolean}){
     return ()=>{active=false;window.removeEventListener("whyboard-update",refresh);};
   },[]);
   useEffect(()=>{
-    if(!state?.autoApply || state.busy || !readerClosed)return;
+    if(!state?.autoApply || state.busy)return;
     let timer:number;
     function reset(){
       clearTimeout(timer);
       timer=window.setTimeout(()=>{
-        if(document.hidden || document.querySelector('.wb-settings-form[data-edited=true],.wb-settings-form :focus'))return;
+        if(document.hidden || document.querySelector('.wb-settings-form[data-edited=true],.wb-settings-form :focus')){reset();return;}
         void desktopPreferences()?.postMessage("update:idle").catch(()=>setError(true));
       },30_000);
     }
     const events=["keydown","pointerdown","wheel","input","visibilitychange","focusout"];
     reset();events.forEach(name=>document.addEventListener(name,reset));
     return ()=>{clearTimeout(timer);events.forEach(name=>document.removeEventListener(name,reset));};
-  },[state?.autoApply,state?.busy,readerClosed]);
+  },[state?.autoApply,state?.busy]);
   async function send(action:string){
     try {await desktopPreferences()!.postMessage(`update:${action}`);setError(false);}
     catch {setError(true);}
@@ -55,7 +55,7 @@ function Updates({readerClosed}:{readerClosed:boolean}){
       </div>
       <button type="button" className="wb-quiet-button" disabled={busy} onClick={()=>void send("check")}><RefreshCw size={15} aria-hidden="true"/>检查更新</button>
     </div>
-    <Switch label="自动热更新" hint="每天检查并下载新版本。关闭伴读后，在设置页空闲 30 秒即可应用网页更新。重启前会先询问你。"
+    <Switch label="自动热更新" hint="每天检查并下载新版本。设置页空闲 30 秒后，自动退出空闲的伴读并应用网页更新。重启前会先询问你。"
       checked={!!state?.automatic} disabled={!state} onChange={()=>void send(state?.automatic ? "off" : "on")}/>
     <div className="wb-update-actions">
       <p role={error || state?.error ? "alert" : "status"}>{error ? "无法读取更新状态，请重新打开设置。" : state?.message || "从 GitHub 私有仓库检查更新，需要本机 Git 和 SSH 访问权限。"}</p>
@@ -99,7 +99,7 @@ function ReaderControls() {
     <Switch label="启动 Whyboard 时自动打开伴读" checked={!!state?.startup} disabled={!state || pending}
       onChange={()=>void update(state?.startup ? "startup:0" : "startup:1")}/>
     {error && <p role="alert">{error}</p>}
-    <Updates readerClosed={state?.running===false}/>
+    <Updates/>
   </>;
 }
 

@@ -115,7 +115,7 @@ export function AtlasReorganizePanel({ count, onApply, open, onToggle }: {
   }
 
   return <div className="ka-reorganize">
-    <button type="button" className="ka-filter" aria-expanded={open} onClick={onToggle}>
+    <button type="button" className="wb-button" aria-expanded={open} onClick={onToggle}>
       <ListRestart size={16} aria-hidden="true"/>重新整理
     </button>
     {open && <section className="ka-import-panel" aria-label="重新整理知识图谱">

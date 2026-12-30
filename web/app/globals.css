@@ -182,7 +182,20 @@ input, textarea { caret-color: var(--blue); }
   ::view-transition-new(wb-chapter) { animation: none; }
 }
 .wb-back:hover { color: var(--blue); }
+.wb-view-tabs {
+  display: flex; max-width: 100%; border-radius: 13px;
+  background: color-mix(in srgb, var(--paper) 76%, transparent);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.wb-view-tabs a {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 42px; padding: 6px 15px; border-radius: inherit;
+  color: var(--ink); font: 520 14px/1.45 var(--face); text-decoration: none;
+}
+.wb-view-tabs a:hover { background: var(--scene-hover); }
+.wb-view-tabs a[aria-current] { background: var(--mode-selected); font-weight: 610; }
 .wb-button, .wb-quiet-button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 47px; padding: 10px 22px; border: 1px solid transparent; border-radius: 24px; background: var(--scene-action); color: var(--scene-action-ink); font-size: 15px; font-weight: 580; text-decoration: none; transition: background .16s, transform .16s var(--ease); }
+:is(.bk-shelf,.ka-tools) .wb-button { min-height: 42px; padding: 8px 17px; gap: 7px; font-size: 14px; }
 .wb-quiet-button { border-color: var(--scene-edge); background: var(--scene-panel); color: var(--ink); }
 .wb-button:hover { background: var(--scene-action-hover); transform: translateY(-1px); }
 .wb-quiet-button:hover { background: var(--scene-hover); transform: translateY(-1px); }

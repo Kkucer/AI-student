@@ -135,7 +135,7 @@ export function AtlasImportPanel({ onFinish, open, onToggle }: { onFinish: (id: 
   }
 
   return <div className="ka-import">
-    <button type="button" className="ka-filter ka-import-toggle" onClick={onToggle} aria-expanded={open} aria-controls="ka-import-panel">
+    <button type="button" className="wb-button ka-import-toggle" onClick={onToggle} aria-expanded={open} aria-controls="ka-import-panel">
       <Upload size={16} aria-hidden="true"/>导入学习资料<ChevronDown size={14} aria-hidden="true"/>
     </button>
     <section id="ka-import-panel" className="ka-import-panel" hidden={!open} aria-label="导入学习资料">

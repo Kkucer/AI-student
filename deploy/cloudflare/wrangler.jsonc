@@ -1,0 +1,22 @@
+{
+  "name": "whyboard-api",
+  "main": "dist/worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat","fetch_redirect_error"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": {
+    "WHYBOARD_ENABLED": "0",
+    "WHYBOARD_SHARED_PER_USER": "40",
+    "WHYBOARD_XHY_GPT_PER_USER": "20",
+    "WHYBOARD_RPM": "5",
+    "WHYBOARD_CONCURRENT": "2",
+    "WHYBOARD_GLOBAL_CONCURRENT": "8"
+  },
+  "ratelimits": [
+    { "name": "EDGE", "namespace_id": "837391", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "durable_objects": { "bindings": [{ "name": "STUDY", "class_name": "Study" }] },
+  "migrations": [{ "tag": "study-v1", "new_sqlite_classes": ["Study"] }]
+}

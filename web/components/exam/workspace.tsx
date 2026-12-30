@@ -217,7 +217,7 @@ export function ExamWorkspace({initialTopic}:{initialTopic?:string}) {
   return <div className="rv-page ex-page ka-page ka-library ex-scope wb-wrap">
     <AtlasHeader view="exam" topic={explorer.choice ? explorer.selected : undefined}>
       <div className="ka-tools ex-navigation">
-        <button className="ka-filter" type="button" onClick={()=>navigate("history")}><History size={16} aria-hidden="true"/>往期考卷</button>
+        <button className="wb-button" type="button" onClick={()=>navigate("history")}><History size={16} aria-hidden="true"/>往期考卷</button>
       </div>
     </AtlasHeader>
     {!explorer.ready ? <AtlasLoading/> : !atlas.nodes.length ? <section className="ka-stage ka-empty">

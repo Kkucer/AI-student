@@ -1,3 +1,4 @@
-// 发布下载版时只填写你部署的 Whyboard 站点地址，例如 https://study.example.org。
-// 留空时不转发到其他站点。密钥只在服务器环境中配置，切勿写入此文件。
-export const publicStudySite = "";
+// Only the standalone desktop build offers the official connection by default.
+// Provider secrets belong exclusively in the Worker.
+export const publicStudySite = "https://whyboard-api.3946156470.workers.dev";
+export const cloudStudy = { enabled: process.env.NEXT_PUBLIC_WHYBOARD_DESKTOP === "1" };

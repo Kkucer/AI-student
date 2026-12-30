@@ -37,7 +37,7 @@ function AtlasTools({count, removed, onRestore, onFinish, onApply}: {
     };
   }, [panel]);
   return <div className="ka-tools" ref={tools}>
-    {removed > 0 && <button type="button" className="ka-filter ka-removed" title={`已删除（${removed}）`} onClick={() => { setPanel(null); onRestore(); }}>
+    {removed > 0 && <button type="button" className="wb-button ka-removed" title={`已删除（${removed}）`} onClick={() => { setPanel(null); onRestore(); }}>
       <RotateCcw size={15}/><span>已删除（{removed}）</span>
     </button>}
     <AtlasImportPanel open={panel === "import"} onToggle={() => setPanel(panel === "import" ? null : "import")} onFinish={onFinish}/>

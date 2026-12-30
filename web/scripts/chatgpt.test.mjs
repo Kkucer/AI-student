@@ -15,7 +15,7 @@ require.extensions[".ts"]=(loaded,filename)=>{
   loaded._compile(ts.transpileModule(readFileSync(filename,"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,filename);
 };
 const {POST}=require("../app/api/tutor/settings/chatgpt/route.ts");
-const {loadStudySession,getTutorSettings,saveTutorSettings,testTutorSettings}=require("../lib/tutor-credential-server.ts");
+const {loadStudySession,getTutorSettings,saveTutorSettings,testTutorSettings,switchTutorSource}=require("../lib/tutor-credential-server.ts");
 const {requestStructuredModel,requestModelText}=require("../lib/tutor-provider-server.ts");
 const {withPlan,planAccess,permission,issuer,resource}=require("../lib/chatgpt-server.ts");
 const origin="http://127.0.0.1:3521";
@@ -40,6 +40,10 @@ test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",asyn
   let auth,grant=false,refresh=0,exchanges=0,revocations=0,requests=0,subject="test",badNonce=false,expired=false;
   globalThis.fetch=async(url,options)=>{
     const path=String(url);
+    if(path==="https://whyboard-api.3946156470.workers.dev/api/tutor/settings/official"){
+      assert.equal(options.headers,undefined);
+      return Response.json({models:["deepseek-flash"],dailyLimits:{"deepseek-flash":40}});
+    }
     if(path===issuer+"/.well-known/jwks.json")return Response.json({keys:[jwk]});
     if(path===issuer+"/api/accounts/oauth/token"){
       const body=options.body;
@@ -110,6 +114,21 @@ test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",asyn
   assert.equal((await run("activate",id,"gpt-6-test")).welcome,true);
   await assert.rejects(testTutorSettings(request({},cookie),()=>assert.fail("不能测试旧 API 连接")),/切回原连接/);
   assert.equal((await run("activate",id,"gpt-6-test")).welcome,false);
+  const {cloudStudy}=require("../whyboard.config.ts");
+  const original=cloudStudy.enabled;
+  cloudStudy.enabled=true;
+  try {
+    const selected=await switchTutorSource(request({source:"basic",model:"deepseek-flash"},cookie));
+    const [preference,visitor]=selected.headers.getSetCookie().map(c=>c.split(";")[0]);
+    const mixed=[cookie,preference,visitor].join("; ");
+    const basic=await (await getTutorSettings(request({},mixed))).json();
+    assert.ok(basic.shared && basic.configured && !basic.chatgpt);
+    const restore=await POST(request({action:"activate",id,model:"gpt-6-test"},mixed));
+    assert.equal(restore.status,200);
+    assert.equal(restore.headers.get("set-cookie").split(";")[0],preference.split("=")[0]+"=");
+    assert.equal((await (await getTutorSettings(request({},cookie+"; "+visitor))).json()).chatgpt,id);
+    assert.equal(requests,0);
+  } finally {cloudStudy.enabled=original;}
   subject="other";const changed=await start(id);await callback();await run("status",changed,undefined,400);
   assert.equal((await settings()).chatgpt,id);assert.doesNotMatch(JSON.stringify(await settings()),/test-only-|refresh-mock/);
   const db=join(home,".whyboard","chatgpt",access.id+".sqlite");

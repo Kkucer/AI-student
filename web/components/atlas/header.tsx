@@ -11,7 +11,7 @@ export function AtlasLoading(){
 export function AtlasHeader({view,topic,children}:{view:keyof typeof tools;topic?:string;children?:ReactNode}){
   return <header className="ka-header">
     <div><h1 id="ka-title">知识图谱</h1>
-      <nav aria-label="图谱工具" className="ka-tool-nav">
+      <nav aria-label="图谱工具" className="ka-tool-nav wb-view-tabs">
         {Object.entries(tools).map(([key,label])=>{
           const params=new URLSearchParams();
           if(key!=="browse")params.set("view",key);

@@ -334,6 +334,13 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     var visible:Bool {bar.isVisible || bubble.isVisible || canvas.pick != nil || busy}
     var screen:NSScreen {NSScreen.screens.first{$0.frame.contains(NSEvent.mouseLocation)} ?? NSScreen.main!}
     var current:ReadingScope? {canvas.scope}
+    private var savedLessonScope:String?
+    var processing:Bool { busy || generating || savingNote || pairing }
+    var hasUnsentContent:Bool {
+        composing || editing || canvas.pick != nil || attaching || !(field.currentEditor()?.string ?? field.stringValue).isEmpty ||
+            (current != nil && canvas.answer == nil && current?.id != savedLessonScope)
+    }
+    var reading:Bool { current != nil || recallIndex != nil || bar.isKeyWindow || permissionIssue }
     init(monitorMovement:Bool=true){
         super.init()
         for window in [bar,bubble,layer] {
@@ -906,6 +913,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         if current != nil && !busy && !editing && !pairing && recallIndex==nil {preview()}
     }
     func clear(){
+        savedLessonScope=nil
         noteID=UUID();savingNote=false;noteTopic="";noteResult=""
         endRecall()
         endReview()
@@ -1070,6 +1078,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
             guard (value as? Object)?["saved"] as? Bool == true else {
                 self.notifyLesson(error ?? "讲解未保存，请重试。");return
             }
+            if self.current?.id == scope.id {self.savedLessonScope=scope.id}
             if !self.composing,self.current?.id==scope.id && self.field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)==prompt {
                 self.field.stringValue="";self.refreshAction();self.statusText(self.status.stringValue)
             }

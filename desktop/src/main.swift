@@ -6,6 +6,7 @@ import ScreenCaptureKit
 final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
     private lazy var inline=ReadingBar()
     private let link=LocalLink()
+    private let updateChannel=ReaderChannel()
     private let store=LocalStore(directory:FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("Whyboard Reader"))
     private var status:NSStatusItem!
     private var keys=[EventHotKeyRef]()
@@ -44,7 +45,15 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         permissionItem=NSMenuItem(title:"屏幕录制权限…",action:#selector(checkCapture),keyEquivalent:"")
         permissionItem.target=self;controls.insertItem(permissionItem,at:3)
         status.menu=controls
-        if workbench != nil {
+        if let workbench {
+            let host=workbench.appendingPathComponent("Contents/MacOS/Whyboard")
+            if !updateChannel.listenForUpdates(host:host,check:{ [weak self] automatic in
+                guard let self else {return .unavailable}
+                if self.inline.processing || self.link.hasPendingRequests {return .busy}
+                if self.inline.hasUnsentContent {return .draft}
+                if automatic && (self.pdfReader != nil || self.inline.reading) {return .reading}
+                return .closing
+            }) {NSLog("Whyboard: update channel unavailable")}
             DistributedNotificationCenter.default().addObserver(self,selector:#selector(applyAppearance),name:WorkspaceAppearance.changed,object:nil,suspensionBehavior:.deliverImmediately)
             DistributedNotificationCenter.default().addObserver(self,selector:#selector(workspaceChanged(_:)),name:ReaderChannel.visibility,object:nil,suspensionBehavior:.deliverImmediately)
             requestVisibility()
@@ -57,6 +66,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
             inline.message("已允许录屏。按回车提问，或按 ⌥⇧S 框选。")
         }
     }
+    func applicationWillTerminate(_ notification:Notification){updateChannel.stop()}
     func menuWillOpen(_ menu:NSMenu){
         let allowed=CGPreflightScreenCaptureAccess()
         permissionItem.title=allowed ? "屏幕录制：已允许" : "屏幕录制：未允许…"
@@ -126,7 +136,9 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         if let front=NSWorkspace.shared.frontmostApplication,front.processIdentifier != getpid(){lastApp=front;readingPDF=false}
     }
     private func configureBar(){
-        do {try store.pruneHistory()}catch{inline.message("无法整理本机历史，请检查记录文件。")}
+        if !CommandLine.arguments.contains("--smoke-test") {
+            do {try store.pruneHistory()}catch{inline.message("无法整理本机历史，请检查记录文件。")}
+        }
         inline.embedded=workbench != nil
         inline.selectRegion={ [weak self] in self?.selectArea() }
         inline.prepareScope={ [weak self] question,purpose in

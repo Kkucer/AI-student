@@ -33,7 +33,7 @@ export function OfficialSettings({saved,busy,activate}:Props){
   const current=!!model && active===model;
   const loading=site && !remote;
   return <div className="wb-plan">
-    <p className="wb-field-note wb-endpoint">无需填写 API Key。{site ? `学习请求和选用的资料会先发到 ${site}。` : ""}</p>
+    <p className="wb-field-note wb-endpoint">免登录，无需填写 API Key。{site ? `启用后，学习内容会经 ${site} 发送给所选模型的服务商。` : ""}</p>
     {error ? <p className="wb-form-feedback error" role="alert">{error} <button className="wb-inline-action" type="button" onClick={()=>{setError("");reload(n=>n+1);}}>重试</button></p> : loading ? <p role="status">正在读取官方模型…</p> : <>
       <div className="wb-official-models" role="radiogroup" aria-label="官方模型">
         {Object.keys(officialModels).map(id=><label key={id}>
@@ -42,7 +42,7 @@ export function OfficialSettings({saved,busy,activate}:Props){
         </label>)}
       </div>
       {!models.length ? <p role="status" className="wb-field-note">此版本暂未开通官方线路。你可以在上方选择其他接入方式。</p> : <>
-      <p className="wb-field-note">各模型单独计次，北京时间零点恢复。一次学习可能调用多次。</p>
+      <p className="wb-field-note">按本机匿名访客标识分模型计次，北京时间零点恢复。每次模型调用都计次，包括重试。</p>
       {saved.shared && !models.includes(saved.model ?? "") && <p role="status">原模型已下线，请重新选择。</p>}
       {current ? <span className="wb-connection-state" data-configured="true" role="status"><i/>正在使用 {officialName(active)}</span> :
         <button type="button" className="wb-button" disabled={busy} onClick={()=>activate(model)}>{busy ? "正在切换…" : `${saved.shared ? "切换到" : "使用"} ${officialName(model)}`}</button>}

@@ -12,7 +12,7 @@ import { isModelId, isModelProvider, readTarget, targetIdentity, type ModelConfi
 import { allowedModelHost } from "./custom-model-server";
 import { readLocalDefault, removeLocalDefault, saveLocalDefault } from "./local-model-default-server";
 import { personalAccess, personalCookie, readPersonal, removePersonal, savePersonal, type PersonalAccess } from "./personal-model-server";
-import { basicInfo, basicPreference, officialCatalog, relayHeader, relayedModel, relayStudy, sharedOwner, sharedSettings, sharedSource } from "./shared-model-server";
+import { basicInfo, basicPreference, officialCatalog, cloudVisitor, relayStudy, sharedSettings, sharedSource } from "./shared-model-server";
 
 type Settings = { scope: Vault["scope"]; configured: boolean; localDefault?: boolean; temporary?: boolean; reason?: string }
   & Partial<ModelConfig>;
@@ -249,24 +249,14 @@ async function personalSession(vault: Vault): Promise<{ owner: string; credentia
 // Only the five validated study routes may use the sponsored model. Never
 // expose it to settings writes, custom endpoint tests or model enumeration.
 export async function loadStudySession(request: Request, input: unknown) {
-  const relay=request.headers.has(relayHeader);
-  if(process.env.WHYBOARD_RELAY_ONLY==="1" && !relay)return privateResponse({message:"请通过 Whyboard 客户端使用官方模型。"},403);
-  const vault = await selectVault(request, true);
-  const model=relay ? relayedModel(request) : basicModel(request,vault);
-  if (model===undefined) return relay ? null : personalSession(vault);
-  const source = sharedSource(request, vault.scope === "local");
-  if (!source) return privateResponse({message:"Whyboard 基础模型暂未开放，请在设置里切换接入方式。"},503);
-  if(!model || (source.kind==="host" && !source.models.includes(model)))return privateResponse({message:"此官方模型已不可用，请到设置中重新选择。"},409);
-  const owner = await sharedOwner(request, vault.scope === "local" ? undefined : vault.owner);
-  if (!owner) return null;
-  if (source.kind === "download") return relayStudy(request, source.site, owner, input,model);
-  const selectedConnection=source.connections.find(c=>c.model===model);
-  if(!selectedConnection)return null;
-  // Existing counters belong to DeepSeek. Scope new models separately without resetting today's usage.
-  const quotaOwner=selectedConnection.provider==="deepseek" ? owner : model+":"+owner;
-  const credential: ModelCredential = { ...selectedConnection,
-    sharedQuota: { owner:quotaOwner, perUser:source.dailyLimits[model] } };
-  return { owner:"basic:"+owner, credential };
+  if(process.env.WHYBOARD_RELAY_ONLY==="1" || ["x-whyboard-visitor","x-whyboard-guest","x-whyboard-model","x-study-uid"].some(h=>request.headers.has(h)))
+    return privateResponse({message:"旧版转发入口已关闭。"},403);
+  const vault=await selectVault(request,true);
+  const model=basicModel(request,vault);
+  if(model===undefined)return personalSession(vault);
+  const source=sharedSource(request,vault.scope==="local");
+  if(!source)return privateResponse({message:"Whyboard 基础模型暂未开放，请在设置里切换接入方式。"},503);
+  return relayStudy(request,source,input,model);
 }
 
 function settings(request:Request, vault: Vault, credential?: ModelCredential | null, storage?: Saved["storage"], reason?: string): Settings {
@@ -338,7 +328,7 @@ export async function getOfficialCatalog(request:Request){
   const source=sharedSource(request,credentialLoopback(request,origin,true));
   if(!source)throw new SettingsError(409,"Whyboard 官方线路暂未开放。");
   try {return await officialCatalog(source,request.signal);}
-  catch {throw new SettingsError(503,"暂时无法获取官方模型列表，请稍后重试。");}
+  catch {throw new SettingsError(503,"官方线路暂不可用，请稍后重试。");}
 }
 
 export async function switchTutorSource(request: Request){
@@ -357,6 +347,10 @@ export async function switchTutorSource(request: Request){
   if(!basic && local && vault.plan.id)await withPlan(vault.plan,state=>{delete state.active;});
   const response=privateResponse({ok:true});
   personalCookie(response,preference,basic ? model : undefined);
+  if(basic){
+    const visitor=cloudVisitor(request,local,true);
+    personalCookie(response,visitor,visitor.token);
+  }
   return response;
 }
 

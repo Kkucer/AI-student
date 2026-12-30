@@ -25,8 +25,6 @@
 .ka-search input::-webkit-search-cancel-button { appearance: none; }
 .ka-search input::placeholder { color: var(--ka-subtle); }
 .ka-search button { background: transparent; color: inherit; border: 0; border-radius: 50%; width: 32px; height: 32px; display: grid; place-items: center; }
-.ka-reorganize { margin-top: 6px; }
-.ka-reorganize > button { width: 100%; padding-inline: 14px; border-color: var(--ka-line); }
 .ka-reorganize-preview li + li { margin-top: 7px; }
 .ka-reorganize-preview ul { max-height: 270px; overflow: auto; padding: 0; list-style: none; }
 .ka-reorganize-preview label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; cursor: pointer; }
@@ -37,9 +35,6 @@
 .ka-detail-study small { color: var(--ka-subtle); font-size: 12px; }
 .ka-detail-study { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 7px; }
 .ka-detail-study a { display: inline-flex; align-items: center; gap: 4px; min-height: 35px; color: var(--ka-accent); }
-.ka-import { margin-top: 8px; }
-.ka-import .ka-import-toggle { width: 100%; justify-content: flex-start; min-height: 43px; padding-inline: 14px; border-color: var(--ka-line); }
-.ka-import-toggle svg:last-child { margin-left: auto; }
 .ka-import-toggle[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .ka-import-panel { margin-top: 8px; padding: 12px; border: 1px solid var(--ka-line); border-radius: 17px; background: var(--ka-panel); backdrop-filter: var(--scene-panel-blur); }
 .ka-import-panel p { margin: 0; color: var(--ka-subtle); font-size: 13px; line-height: 1.6; }
@@ -72,11 +67,6 @@
 .ka-relations.ka-material-sources ul { display: block; padding-left: 18px; list-style: disc; }
 .ka-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; padding-bottom: 13px; }
 .ka-toolbar.ka-subjects { padding-bottom: 18px; }
-.ka-subjects .ka-filter { min-height: 42px; padding-inline: 15px; color: var(--ka-text); font-weight: 560; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
-.ka-subjects .ka-filter[aria-pressed="true"] { background: var(--scene-selected); border-color: var(--ka-accent); }
-.ka-filter { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 7px 11px; background: transparent; border: 1px solid transparent; color: var(--ka-subtle); border-radius: 22px; font-size: 14px; white-space: nowrap; }
-.ka-filter:hover { background: var(--ka-panel); color: var(--ka-text); }
-.ka-filter[aria-pressed="true"] { border-color: var(--ka-edge); background: var(--ka-raised); color: var(--ka-text); }
 .ka-dot { display: inline-block; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--ka-dot); border: 1px solid var(--ka-dot-border); }
 .ka-board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(228px, 21.5%); align-items: stretch; min-width: 0; background: var(--scene-subtle); -webkit-backdrop-filter: var(--scene-panel-blur); backdrop-filter: var(--scene-panel-blur); border: 1px solid var(--ka-line); border-radius: 19px; }
 .ka-plot-column { min-width: 0; display: flex; flex-direction: column; }
@@ -137,7 +127,7 @@
 .ka-empty button { padding: 9px 15px; gap: 8px; font-size: 14px; }
 
 /* Node cards share the board’s frosted surface. */
-.ka-search, .ka-filter:hover, .ka-filter[aria-pressed="true"],
+.ka-search,
 .ka-pan button, .ka-empty button, .ka-topic-meta > span:first-child, .ka-learning,
 .ka-review:hover, .ka-relations button:hover {
   -webkit-backdrop-filter: var(--scene-panel-blur);
@@ -166,7 +156,6 @@
   .ka-search input { font-size: 16px; }
   .ka-toolbar { gap: 3px 2px; padding-bottom: 10px; }
   .ka-toolbar.ka-subjects { padding-bottom: 16px; }
-  .ka-filter { min-height: 40px; gap: 5px; padding-inline: 8px; font-size: 13px; }
   .ka-board { border-radius: 15px; }
   .ka-plot-heading { min-height: 46px; gap: 8px; padding: 9px 12px; font-size: 12px; }
   .ka-edge-legend { gap: 8px; }

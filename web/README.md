@@ -161,25 +161,11 @@ uv pip install --python .venv-docling/bin/python 'docling==2.155.0' onnxruntime
 
 ### 给其他人提供公共模型
 
-以下仅供未来部署参考。macOS 1.1.5 通过 `desktop.cjs` 显式关闭官方模型，即使本机有旧版共享配置也不会启用。后续开放需要在确认服务端及费用策略后移除该开关，重新构建并发布。
+官方模型使用 [Cloudflare Worker](../deploy/README.md)。1.1.6 桌面构建提供官方入口，1.1.5 安装包保持原状。普通网页构建需显式设置 `WHYBOARD_ENABLE_CLOUD=1`。模型供应商密钥只保存在 Worker Secrets 中，旧版共享接口已停用。
 
-用户在「设置 → 模型设置 → 接入方式 → Whyboard 官方 · 基础模型」选择模型并确认后启用。即使只开放一款模型，也需要用户确认。切换保留用户原来的 API 配置和 ChatGPT 授权，失败时不自动切换。只有讲解与追问、复习、图谱导入、出卷和答题等学习请求能使用公共额度。
+开放后，在「设置 → 模型设置 → Whyboard 官方」选择并确认模型，无需登录或填写密钥。每个匿名访客每天可调用 DeepSeek Flash 40 次、GPT-6.2 Sol 20 次，独立计次，北京时间零点恢复。每次外发尝试（含重试）都计次。没有全站每日次数上限，仍限制请求频率和并发。清除站点数据或更换设备会产生新标识，无法严格按自然人限额。
 
-1. 在提供服务的电脑上设置服务端环境变量。本机可写入 Git 已忽略的 `web/.env.local`，部署时使用主机的密钥设置。`WHYBOARD_SHARED_DEEPSEEK_KEY` 沿用原有 DeepSeek Flash 直连配置；`WHYBOARD_XHY_GPT_KEY` 使用独立的 xhyapi GPT 分组密钥，固定请求 `https://xhyapi.com/v1/responses` 的 `gpt-6.2-sol`。两项可单独启用，未配置的模型标为暂未开放。不要使用 `NEXT_PUBLIC_` 前缀，也不要把 `.env.local` 放进分发压缩包。
-
-   ```dotenv
-   WHYBOARD_SHARED_DEEPSEEK_KEY=
-   WHYBOARD_XHY_GPT_KEY=
-   WHYBOARD_SHARED_PER_USER=40
-   WHYBOARD_XHY_GPT_PER_USER=20
-   ```
-
-2. 重启服务。双击 `启动.command` 仅监听本机回环地址。要让别人在线访问，请在带持久化存储的 Node.js 主机上运行正式版本，使用 HTTPS，并将 `APP_ORIGIN` 设置成对外网址。下载版的独立后台可用 [Render 配置](../deploy/render.yaml)，详见[部署说明](../deploy/README.md)。建议使用独立的服务用户，限制上游账单额度。
-3. 网站可用后，在 [whyboard.config.ts](whyboard.config.ts) 中将 `publicStudySite` 改为该站点的 HTTPS 根网址，再分发下载版。这里只填网址。已有下载版可在自己的 `web/.env.local` 设置 `WHYBOARD_SHARED_SITE`，留空可禁用转发。下载版通过该站点转发学习请求，个人连接和浏览器 Cookie 留在本机。网址未设置时，独立下载的副本无法借用发布者的额度。
-
-DeepSeek Flash 沿用 `WHYBOARD_SHARED_PER_USER`，默认每人每天 40 次；GPT-6.2 Sol 使用 `WHYBOARD_XHY_GPT_PER_USER`，默认每人每天 20 次。若旧配置显式设置了 20，需将 DeepSeek 的值改为 40 才会生效。两个模型的个人额度独立，每天北京时间零点重置。全站不设总次数上限，旧配置 `WHYBOARD_SHARED_DAILY` 不再生效。每次发往模型的请求占用一次，含重试，一次学习可能用掉多次。公共模型每次请求体最多 64 KiB，输出最多 8,192 个 token。已登录用户按账号计数，游客和下载版按浏览器计数，清除 Cookie 会重新分配游客身份。实际费用取决于所有用户的 token 用量。
-
-用量按天汇总，存放在服务用户的 `~/.whyboard/shared-usage.sqlite`，只记录日期、匿名标识和次数。同一站点的服务进程应共用一份持久化数据库，以便一致地计算个人额度。
+只有学习、出卷、答题、图谱导入与复习请求会携带访客标识摘要，经固定 Worker 发往所选供应商。原始 Cookie、个人密钥和 ChatGPT 授权不随请求转发。个人连接和订阅独立保留，官方服务不可用时不会自动改用其他连接。
 
 ## 第 9 轮代码诊断和笔记同步
 

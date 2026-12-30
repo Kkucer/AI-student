@@ -36,6 +36,9 @@ try{
   };
   await page.goto("/settings");await type.waitFor();
   assert.equal(await type.inputValue(),"basic");
+  await radio("DeepSeek Flash").waitFor({state:"attached"});
+  assert.match(await page.locator(".wb-plan").innerText(),/免登录/);
+  assert.equal(await page.locator('.wb-plan input[type="password"],.wb-plan input[type="email"]').count(),0);
   assert.equal(await canRefresh(),true);
   assert.doesNotMatch(await page.locator(".wb-plan").innerText(),/DeepSeek 直连|xhyapi\.com|长篇材料建议分段提交|全站上限/);
   assert.ok(await radio("DeepSeek Flash").isChecked());

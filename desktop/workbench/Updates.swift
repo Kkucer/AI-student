@@ -12,6 +12,7 @@ final class Updates {
     private(set) var active: UpdatePackage?
     var changed: () -> Void = {}
     var canInstall: () -> Bool = { false }
+    var prepareInstall: (Bool, @escaping (String?) -> Void) -> Void = { _,finish in finish("工作台尚未就绪。") }
     var activate: (URL, @escaping (Bool) -> Void) -> Void = { _,finish in finish(false) }
     private var current: String { active?.version ?? UpdatePackage.installed }
     var state: [String:Any] {
@@ -95,13 +96,13 @@ final class Updates {
             let idle = name == "idle"
             guard let package = staged, !idle || (automatic && autoApply && package.hot) else { return false }
             guard canInstall() else {
-                if !idle { report("请先保存草稿并关闭桌面伴读，再安装更新。") }
+                if !idle { report("工作台正在切换，请稍后在设置页重试。") }
                 return true
             }
             if idle { install(package,auto:true); return true }
             let alert = NSAlert()
             alert.messageText = "更新到 Whyboard \(package.version)？"
-            alert.informativeText = (package.hot ? "工作台会刷新当前页面。" : "应用会退出并重新打开。") + "请先保存未提交的内容。"
+            alert.informativeText = "安装时会自动退出伴读，关闭伴读中的 PDF。" + (package.hot ? "工作台会刷新当前页面。" : "应用会退出并重新打开。")
             alert.addButton(withTitle:package.hot ? "立即热更新" : "安装并重启"); alert.addButton(withTitle:"取消")
             busy = true; changed()
             alert.beginSheetModal(for:window) { response in
@@ -152,20 +153,26 @@ final class Updates {
             _ = try UpdatePackage.verify(package.app,current:version,expected:package.version)
             return package.hot ? nil : try package.prepareReplacement()
         }) { copy in
-            guard self.canInstall(), !auto || self.automatic else {
+            func deferInstall(_ reason:String) {
                 if let copy { self.worker.async { try? FileManager.default.removeItem(at:copy.deletingLastPathComponent()) } }
-                self.report("更新已就绪。关闭伴读后可在设置中安装。"); return
+                self.report(reason)
             }
-            if let copy { self.restart(copy); return }
-            self.autoApply = false
-            self.activate(package.app) { ok in
-                guard ok else { self.report("更新未生效，仍使用原版本。请保存设置后重试。",error:true); return }
-                self.defaults?.set(package.app.deletingLastPathComponent().lastPathComponent,forKey:"hotUpdate")
-                self.defaults?.removeObject(forKey:"pendingUpdate")
-                let previous = self.active
-                self.active = package; self.staged = nil; self.latest = ""
-                if let previous { self.worker.async { try? FileManager.default.removeItem(at:previous.app.deletingLastPathComponent()) } }
-                self.report("已热更新到 \(package.version)。")
+            let paused = "更新已就绪，可稍后在设置中安装。"
+            guard self.canInstall(), !auto || self.automatic else { deferInstall(paused); return }
+            self.prepareInstall(auto) { reason in
+                if let reason { deferInstall(reason); return }
+                guard self.canInstall(), !auto || self.automatic else { deferInstall(paused); return }
+                if let copy { self.restart(copy); return }
+                self.autoApply = false
+                self.activate(package.app) { ok in
+                    guard ok else { self.report("更新未生效，仍使用原版本。请保存设置后重试。",error:true); return }
+                    self.defaults?.set(package.app.deletingLastPathComponent().lastPathComponent,forKey:"hotUpdate")
+                    self.defaults?.removeObject(forKey:"pendingUpdate")
+                    let previous = self.active
+                    self.active = package; self.staged = nil; self.latest = ""
+                    if let previous { self.worker.async { try? FileManager.default.removeItem(at:previous.app.deletingLastPathComponent()) } }
+                    self.report("已热更新到 \(package.version)。")
+                }
             }
         }
     }

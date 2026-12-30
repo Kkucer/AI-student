@@ -1,16 +1,79 @@
-# Whyboard 下载版的官方模型服务
+# Whyboard 官方学习接口 · Cloudflare Workers
 
-下载版只需要一个公开的 HTTPS 网址。学习请求和用户选用的资料会经过这台服务，再发给所选供应商。服务端负责保存模型密钥、固定模型和检查额度，返回数据不含密钥。选择个人 API 或 ChatGPT 订阅时不使用这台服务。
+目标 Worker 为 `whyboard-api`，配置地址为 `https://whyboard-api.3946156470.workers.dev`。交付配置默认关闭 Worker；1.1.6 桌面构建提供官方入口。线上状态以当前部署版本的变量和绑定为准。直接重新部署交付配置将关闭官方服务。
 
-**开放前确认费用和使用范围。** 下载版按匿名浏览器身份分别计算每天 40 次 DeepSeek Flash 和 20 次 GPT-6.2 Sol。转发标识用于区分会话，无法证明请求来自官方应用或唯一用户。清除身份后可以重新领额度。公开地址可能被其他程序调用，且没有全站总次数上限。建议在供应商处单独设预算、余额和告警，并在公网入口设置限速。需要按人严格计次时，应先接入登录验证。
+## 在哪里看代码
 
-## 托管选择
+打开 [Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages)，确认选中了对应的 Cloudflare 账户，选择 `whyboard-api`：
 
-- **Render**：在授权私有仓库并确认付费后，创建 Blueprint，路径 `deploy/render.yaml`。模板使用新加坡单实例和 1 GB 持久化磁盘，关闭代码自动部署。平台提供 HTTPS 网址并通过 `RENDER_EXTERNAL_URL` 传给服务，无需另购域名。运行费用见 [Render 价格表](https://render.com/pricing)。上线前确认用户资料的处理地区与服务商条款。
-- **已有主机**：在 `web/` 使用 Node.js 24 和项目锁定的 pnpm 版本安装依赖，运行 `node scripts/build-official.mjs`。让 HTTPS 反向代理连接本机服务，关闭响应缓冲，允许至少 180 秒的上游等待时间。设置 `WHYBOARD_BIND=127.0.0.1`、`APP_ORIGIN`（带 https 的根网址，末尾不加斜线）、`WHYBOARD_DATA_DIR`（专用可写持久化目录），运行 `bash scripts/start-official.sh`。默认端口 10000。保持单实例以保留本地计数和会话。
+- **Edit code（编辑代码）**：查看已上传的 Worker 脚本。若只显示 Hello World，当前查看的版本仍是示例。没有此按钮时，请核对项目类型和账户权限。
+- **Deployments（部署）**：核对当前接收流量的版本、发布时间和历史版本。上传版本与切换线上流量是两个操作，详见 [Cloudflare 部署文档](https://developers.cloudflare.com/workers/versions-and-deployments/deployment-management/)。
+- `workers.dev` 地址只返回接口结果。原始源码在 `deploy/cloudflare/worker.mjs`、`policy.mjs`、`ledger.mjs` 和 `runtime.mjs`。上传的是编译后的 `dist/worker.mjs`，编辑器里不会显示完整的 Whyboard 工程。
 
-在主机的密钥管理中分别设置 `WHYBOARD_SHARED_DEEPSEEK_KEY` 和 `WHYBOARD_XHY_GPT_KEY`。已在聊天中出现的密钥应撤销并换新。不要把密钥写入仓库、下载版、命令参数或构建日志。服务使用 `$HOME/.whyboard/shared-usage.sqlite` 保存计数；启动脚本将 HOME 指向数据盘。
+`Cloudflare交付/Whyboard-Cloudflare.zip` 包含上述源码、编译产物、Wrangler 配置、相关客户端改动和测试。**本地打包与 `--dry-run` 均不会上传代码。** ZIP 不是 Pages 静态站点。单独复制脚本也不会创建计数存储和限速绑定。
 
-## 确认和接入
+## 免登录与额度
 
-服务只构建模型目录和学习、考试、图谱导入、复习五个接口，不提供个人设置界面。`GET /api/tutor/settings/official` 可核对公开模型和额度，不请求供应商，也无法验证密钥余额或模型可用性。确认网址由自己控制且目录正确后，将不带路径的 HTTPS 网址写入 `web/whyboard.config.ts` 的 `publicStudySite`，再构建下载版。不要提前填入尚未取得的网址。用户在设置中选择模型并确认启用即可。
+用户在「设置 → 模型设置 → Whyboard 官方」确认所选模型后，本机生成独立随机访客标识，用 HttpOnly、SameSite=Strict Cookie 保存。读取目录无需登录或访客标识。学习请求只把标识的站点相关摘要发给固定 Worker，Worker 再计算摘要用于计数。模型服务商不会收到访客标识。原始 Cookie、个人 API 密钥、ChatGPT 授权及账户令牌均不转发。官方模型无需配置 Supabase；其他账户功能沿用原配置。
+
+切换模型或切回个人连接会保留访客标识。清除站点数据、使用其他浏览器或更换设备可能产生新标识。匿名方式无法确认唯一自然人。个人连接和订阅保持独立；官方调用失败或超限时，客户端不会自动切换到其他连接或离线补发。
+
+| 配置项 | 默认值 | 含义 |
+| --- | ---: | --- |
+| `WHYBOARD_ENABLED` | 0 | 仅字符串 `1` 开放服务 |
+| `WHYBOARD_SHARED_PER_USER` | 40 | 每个访客每天的 DeepSeek Flash 调用次数 |
+| `WHYBOARD_XHY_GPT_PER_USER` | 20 | 每个访客每天的 GPT-6.2 Sol 调用次数 |
+| `WHYBOARD_RPM` | 5 | 同一访客跨模型滚动 60 秒内，学习请求和模型调用各自的上限 |
+| `WHYBOARD_CONCURRENT` | 2 | 同一访客并行学习请求和模型调用各自的上限 |
+| `WHYBOARD_GLOBAL_CONCURRENT` | 8 | 全站同时处理的学习请求和模型调用各自的上限 |
+
+- 北京时间零点恢复两种模型的独立额度。没有全站每日次数上限。每次外发前在 SQLite Durable Object 中预扣对应模型的访客额度，失败与重试也计次。一次操作可能触发多次调用。目录查询不消耗模型额度。
+- `EDGE` 按 IP 每分钟约 60 次限速，地区节点之间不严格同步。所有学习操作进入 `whyboard-global-v1`；更新时保留它的名称和存储。SQLite 存储访客摘要、计数、时间和并发记录。活动教案在内存中，实例回收后可能要从本地记录恢复。避免记录请求头和正文。
+- 缺少绑定、额度配置无效或存储失败时不转发。只配置一个供应商 Secret 时，仅提供对应模型。请求处理期限约 125 秒，异常残留的并发占位 150 秒后失效。请求体和外发模型请求分别限 64 KiB，单次最多 8192 个输出 token。大图和长讲义可能需要先 OCR 或拆分。
+
+**费用风险：** 匿名标识可重置，没有全站每日额度兜底，短期限速无法封顶费用。上线前确认供应商允许共享使用，采用独立项目、可强制执行的金额上限或有限预付余额，并关闭自动充值。模型费用与 Cloudflare 分开结算。请核对 [Workers 平台限制](https://developers.cloudflare.com/workers/platform/limits/) 和 [SQLite Durable Objects 计费](https://developers.cloudflare.com/durable-objects/platform/pricing/)。高流量可能耗尽免费额度。旧 `deploy/render.yaml` 会申请付费资源，请勿用它或旧版 `build-official.mjs`、`start-official.sh` 上线。
+
+## 本地检查
+
+使用 Node.js 24 或更新版本，在不含个人环境文件的干净副本中操作。只检查交付包时，解压后进入 `deploy/cloudflare`，使用预编译的 `dist/worker.mjs`，执行：
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+node --test *.test.mjs
+./node_modules/.bin/wrangler deploy --dry-run --outdir dist/check
+```
+
+从源码重建需要完整的 Whyboard 仓库及 `web` 依赖。交付包只包含相关改动，合并到干净副本后，在仓库根目录执行：
+
+```sh
+cd web
+pnpm install --frozen-lockfile
+node --test scripts/*.test.mjs scripts/learning-replay.mjs
+node node_modules/typescript/bin/tsc --noEmit --incremental false
+node node_modules/next/dist/bin/next build --webpack
+cd ../deploy/cloudflare
+npm ci --ignore-scripts --no-audit --no-fund
+node build.mjs
+node --test *.test.mjs
+./node_modules/.bin/wrangler deploy --dry-run --outdir dist/check
+```
+
+联调脚本使用本地回环端口、Miniflare 和模拟供应商，要求 `web` 下没有 `.env*` 文件。只在隔离目录运行。可加 `WHYBOARD_TEST_BROWSER=1` 在装有 Chrome 的环境中检查界面。
+
+```sh
+test_home="$(mktemp -d)"
+env -i PATH="$PATH" HOME="$test_home" TMPDIR="$test_home" WHYBOARD_ISOLATED_TEST=1 node next-smoke.mjs
+```
+
+## 获准后再部署和开放
+
+1. 核对账户、套餐、Worker 域名和限速命名空间 ID，保存现有部署版本号。先检查 `wrangler.jsonc` 的 `WHYBOARD_ENABLED` 为 `"0"`、`STUDY` 和 `EDGE` 绑定及 `study-v1` 迁移。确认允许替换现有 Worker 后，才在 `deploy/cloudflare` 用已授权的环境执行 `./node_modules/.bin/wrangler deploy`。这一步会更新线上代码，并应用 SQLite Durable Object 迁移。
+2. 在 Deployments 核对版本和绑定。关闭时，不带 Cookie 的 `GET /api/tutor/settings/official` 应返回 503 和官方线路未开放提示。根路径返回 404 属正常情况。仅查看代码无需打开模型开关或设置模型密钥。
+3. 预算和调用授权确认后，按需在 Worker 的 Settings → Variables and Secrets 设置 **Secret** 类型的 `WHYBOARD_SHARED_DEEPSEEK_KEY`、`WHYBOARD_XHY_GPT_KEY`。分别使用专用密钥，禁止写入客户端、普通变量、命令参数、Git、日志或聊天。详见 [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)。需要单独确认 `https://api.deepseek.com/responses` 和第三方 `https://xhyapi.com/v1/responses` 的模型名、接口兼容性及隐私条款。未经确认的渠道保持不配置。
+4. 仅在明确同意开放后，将 Worker 的 `WHYBOARD_ENABLED` 改为 `"1"` 并发布配置。此时即使桌面版入口仍关闭，公网也可访问服务。目录应返回已配置模型及对应限额，无需登录。真实模型请求会产生费用，超限应返回 429。
+5. 网页端使用 HTTPS，在 Next.js 服务环境设置 `WHYBOARD_ENABLE_CLOUD=1`。桌面版使用 `desktop/workbench/build.sh` 打包，由 `NEXT_PUBLIC_WHYBOARD_DESKTOP` 构建标志启用入口。保留固定 `publicStudySite`，清理指向旧地址的 `WHYBOARD_SHARED_SITE`。现有 1.1.5 安装包不会自动获得入口。
+6. 暂停新请求时，将 Worker 的 `WHYBOARD_ENABLED` 改回 `"0"` 并发布配置。配置传播和在途调用需要时间。紧急情况同时在供应商处停用专用密钥。Wrangler 部署时普通变量会按文件覆盖，交付配置默认关闭服务。
+
+## 支持的协议
+
+目录为 GET `/api/tutor/settings/official`。学习请求为 POST `/api/whyboard`、`/api/exam-paper`、`/api/exam-work`、`/api/atlas/import` 和 `/api/learning-review`。服务端复用学习参数校验与提示词组装，固定供应商和模型，不开放通用对话、任意 URL、测试连接或个人设置接口。支持 JSON 及 NDJSON 事件格式。为检查上游错误及敏感信息回显，当前读取完整模型回复后再返回。

@@ -302,7 +302,7 @@ async function isolatedSettings(t) {
   const home = await mkdtemp(join(os.tmpdir(), "whyboard-settings-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   t.mock.method(os, "homedir", () => home);
-  const variables = ["WHYBOARD_SHARED_DEEPSEEK_KEY","WHYBOARD_SHARED_SITE","WHYBOARD_SHARED_PER_USER","WHYBOARD_SHARED_DAILY","WHYBOARD_XHY_GPT_KEY","WHYBOARD_XHY_GPT_PER_USER","WHYBOARD_RELAY_ONLY","WHYBOARD_DISABLE_OFFICIAL","APP_ORIGIN","SUPABASE_URL","SUPABASE_PUBLISHABLE_KEY"];
+  const variables = ["WHYBOARD_DESKTOP_ID","WHYBOARD_STUDY_PROXY","WHYBOARD_ENABLE_CLOUD","WHYBOARD_SHARED_DEEPSEEK_KEY","WHYBOARD_SHARED_SITE","WHYBOARD_SHARED_PER_USER","WHYBOARD_SHARED_DAILY","WHYBOARD_XHY_GPT_KEY","WHYBOARD_XHY_GPT_PER_USER","WHYBOARD_RELAY_ONLY","WHYBOARD_DISABLE_OFFICIAL","APP_ORIGIN","SUPABASE_URL","SUPABASE_PUBLISHABLE_KEY"];
   for (const name of variables) {
     const old = process.env[name];
     delete process.env[name];
@@ -370,7 +370,7 @@ test("个人 API 默认加密保存，隔离本机和 HTTPS 浏览器，换模�
     assert.ok(!db.includes(secret) && !db.includes(cookie.split("=")[1]));
     const own=await api.getTutorSettings(req("GET",cookie));
     assert.equal((await own.json()).model,profile.model);
-    assert.deepEqual((await (await api.getTutorSettings(req("GET"))).json()).basic.models,["deepseek-flash"]);
+    assert.equal((await (await api.getTutorSettings(req("GET"))).json()).basic,undefined);
     if (site===origin) {
       const otherPort=await api.getTutorSettings(req("GET",cookie,undefined,"http://localhost:3190"));
       assert.equal((await otherPort.json()).model,profile.model);
@@ -388,128 +388,21 @@ test("个人 API 默认加密保存，隔离本机和 HTTPS 浏览器，换模�
   }
 });
 
-test("单独开放 DeepSeek 也须先确认，每次外发前检查个人额度，忽略旧版全站限额", async t => {
-  await isolatedSettings(t);
-  const api = require("../lib/tutor-credential-server.ts");
-  const { requestModelText } = require("../lib/tutor-provider-server.ts");
-  const key = "fake-shared-key-test";
-  process.env.WHYBOARD_SHARED_DEEPSEEK_KEY = key;
-  process.env.WHYBOARD_SHARED_PER_USER = "1";
-  process.env.WHYBOARD_SHARED_DAILY = "2";
-  const req = (cookie = "", method = "POST", body, extra = {}) => new Request(origin + "/api/whyboard", {
-    method, headers:{origin,cookie,"content-type":"application/json",...extra}, body:JSON.stringify(body),
-  });
-  const cookie = response => response.headers.get("set-cookie").split(";")[0];
-  const saved = await api.getTutorSettings(req("","GET"));
-  assert.ok(!(await saved.clone().text()).includes(key));
-  assert.equal((await saved.json()).configured,false);
-  assert.equal(await api.loadStudySession(req(),modelStart),null);
-  const personal = await api.saveTutorSettings(req("","PUT",configured.credential));
-  assert.deepEqual((await api.loadStudySession(req(cookie(personal)),modelStart)).credential,configured.credential);
-  const fallback = await api.deleteTutorSettings(req(cookie(personal),"DELETE"));
-  assert.equal((await fallback.json()).configured,false);
-  await assert.rejects(api.saveTutorSettings(req("","PUT",{provider:"deepseek",model:"other"})), {status:400});
-  await assert.rejects(api.testTutorSettings(req(),()=>assert.fail("shared test key leaked")), {status:400});
-  const choice=cookie(await api.switchTutorSource(req("","POST",{source:"basic",model:"deepseek-flash"})));
-  const visitor=async()=>choice+"; "+cookie(await api.getTutorSettings(req(choice,"GET")));
-  const user=await visitor();
-  let sent = 0;
-  const invoke = async (token, text="hello") => {
-    const session = await api.loadStudySession(req(token),modelStart);
-    return requestModelText(session.credential,{instructions:text,input:{},maxOutputTokens:16000,timeoutMs:2000},
-      async (url,options) => {
-        sent++;
-        assert.equal(url,"https://api.deepseek.com/responses");
-        assert.equal(options.headers.get("Authorization"),"Bearer "+key);
-        assert.equal(JSON.parse(options.body).max_output_tokens,8192);
-        assert.equal(JSON.parse(options.body).model,"deepseek-flash");
-        return Response.json({status:"completed",output:[{content:[{type:"output_text",text:"ok"}]}]});
-      });
-  };
-  await assert.rejects(invoke(user,"x".repeat(66000)),{status:413});
-  assert.equal(await invoke(user),"ok");
-  await assert.rejects(invoke(user),{code:"rate-limit"});
-  assert.equal(await invoke(await visitor()),"ok");
-  assert.equal(await invoke(await visitor()),"ok");
-  assert.equal(sent,3);
-});
-
-test("官方模型由用户启用，DeepSeek 每天 40 次、GPT 每天 20 次，切换不重置计数或覆盖个人连接",async t=>{
+test("本机与旧版独立服务不能使用遗留密钥或设备身份启用付费转发",async t=>{
   await isolatedSettings(t);
   const api=require("../lib/tutor-credential-server.ts");
-  const {targetIdentity}=require("../lib/tutor-provider.ts");
   const {requestModelText}=require("../lib/tutor-provider-server.ts");
-  const key="mock-official-secret",url="https://xhyapi.com/v1",direct="mock-direct-secret";
-  const req=(cookie="",body,method="POST",source=origin)=>new Request(origin+"/api/tutor/settings",{method,headers:{origin:source,cookie,"Content-Type":"application/json"},body:JSON.stringify(body)});
-  const cookie=r=>r.headers.get("set-cookie").split(";")[0];
-  const setting=async c=>(await api.getTutorSettings(req(c))).json();
-  const basic={source:"basic",model:"gpt-6.2-sol"};
-  const choose=(c,model)=>api.switchTutorSource(req(c,{source:"basic",model}));
-  await assert.rejects(choose("",basic.model),{status:409});
-  process.env.WHYBOARD_XHY_GPT_KEY=key;
-  assert.deepEqual(await api.getOfficialCatalog(req()),{models:[basic.model],dailyLimits:{[basic.model]:20}});
-  process.env.WHYBOARD_SHARED_DEEPSEEK_KEY=direct;
-  assert.equal((await setting()).configured,false);
-  assert.equal(await api.loadStudySession(req(),modelStart),null);
-  assert.deepEqual(await api.getOfficialCatalog(req()),{models:["deepseek-flash",basic.model],dailyLimits:{"deepseek-flash":40,[basic.model]:20}});
-  await assert.rejects(api.switchTutorSource(req("",basic,"POST","https://other.example.org")),{status:403});
-  await assert.rejects(api.switchTutorSource(req("",{...basic,baseUrl:url})),{status:400});
-  await assert.rejects(choose("","unlisted"),{status:409});
-  const personal=cookie(await api.saveTutorSettings(req("",configured.credential,"PUT")));
-  assert.equal((await setting(personal)).model,configured.credential.model);
-  const chosen=cookie(await choose(personal,basic.model));
-  const first=await api.getTutorSettings(req(personal+"; "+chosen));
-  const guest=cookie(first),data=await first.json();
-  assert.ok(data.shared && data.configured);assert.equal(data.model,basic.model);
-  assert.doesNotMatch(JSON.stringify(data),/mock-direct-secret|mock-official-secret|private-test-token/);
-  const c=[personal,chosen,guest].join("; ");
-  const session=await api.loadStudySession(req(c),modelStart);
-  assert.equal(targetIdentity(session.credential),"whyboard:official");
-  await assert.rejects(api.loadTutorCredentialSession(req(c)),{status:409});
-  await assert.rejects(api.deleteTutorSettings(req(c)),{status:409});
-  await assert.rejects(api.testTutorSettings(req(c),()=>assert.fail()),{status:409});
-  await assert.rejects(listModelIds(session.credential,()=>assert.fail()),{code:"request"});
-  const query={instructions:"Answer",input:{task:"test"},maxOutputTokens:12000,timeoutMs:5000};
-  let sent=0;
-  const send=async(endpoint,options)=>{
-    sent++;const gpt=sent===1 || sent>41;
-    assert.equal(endpoint,gpt ? url+"/responses" : "https://api.deepseek.com/responses");
-    assert.equal(options.headers.get("authorization"),"Bearer "+(gpt ? key : direct));
-    const body=JSON.parse(options.body);assert.equal(body.model,gpt ? basic.model : "deepseek-flash");assert.equal(body.max_output_tokens,8192);
-    return Response.json({status:"completed",output:[{content:[{type:"output_text",text:"ok"}]}]});
-  };
-  await assert.rejects(requestModelText({...session.credential,baseUrl:"https://elsewhere.example.org"},query,send),{code:"request"});
-  assert.equal(await requestModelText(session.credential,query,send),"ok");
-  const second=[personal,cookie(await choose(c,"deepseek-flash")),guest].join("; ");
-  const switched=await api.loadStudySession(req(second),modelStart);
-  assert.equal(switched.credential.model,"deepseek-flash");
-  for(let i=0;i<40;i++)assert.equal(await requestModelText(switched.credential,query,send),"ok");
-  await assert.rejects(requestModelText(switched.credential,query,send),{code:"rate-limit"});
-  const back=await api.loadStudySession(req(c),modelStart);
-  for(let i=1;i<20;i++)assert.equal(await requestModelText(back.credential,query,send),"ok");
-  await assert.rejects(requestModelText(back.credential,query,send),{code:"rate-limit"});assert.equal(sent,60);
-  delete process.env.WHYBOARD_SHARED_DEEPSEEK_KEY;
-  assert.equal((await setting(second)).configured,false);
-  assert.equal((await api.loadStudySession(req(second),modelStart)).status,409);
-  delete process.env.WHYBOARD_XHY_GPT_KEY;
-  assert.equal((await api.loadStudySession(req(c),modelStart)).status,503);
-  const restore=await api.switchTutorSource(req(c,{source:"api"}));
-  assert.match(restore.headers.get("set-cookie"),/Max-Age=0/);
-  assert.deepEqual((await api.loadStudySession(req(personal),modelStart)).credential,configured.credential);
-});
-
-test("官方模型全站超过 200 次仍可用，个人计数分开，北京时间零点恢复",async t=>{
-  await isolatedSettings(t);
-  const {reserveSharedCall}=require("../lib/shared-model-server.ts");
-  const midnight=Date.parse("2026-12-31T00:00:00+08:00");
-  const use=(owner,time)=>reserveSharedCall(owner,1,time);
-  assert.equal(await use("visitor:a",midnight-1),true);
-  assert.equal(await use("visitor:a",midnight-1),false);
-  assert.equal(await use("gpt-6.2-sol:visitor:a",midnight-1),true);
-  for(let i=0;i<200;i++)assert.equal(await use(`visitor:${i}`,midnight-1),true);
-  assert.equal(await use("visitor:a",midnight-1),false);
-  assert.equal(await use("visitor:a",midnight),true);
-  assert.equal(await use("gpt-6.2-sol:visitor:a",midnight),true);
+  process.env.WHYBOARD_SHARED_DEEPSEEK_KEY="mock-legacy-only";
+  process.env.WHYBOARD_XHY_GPT_KEY="mock-legacy-gpt";
+  t.mock.method(globalThis,"fetch",()=>assert.fail("unexpected network request"));
+  for(const mode of ["0","1"]){
+    process.env.WHYBOARD_RELAY_ONLY=mode;
+    const req=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,"x-whyboard-visitor":"a".repeat(43),"x-whyboard-model":"deepseek-flash"}});
+    await assert.rejects(api.getOfficialCatalog(req),{status:409});
+    assert.equal((await api.loadStudySession(req,modelStart)).status,403);
+  }
+  await assert.rejects(requestModelText({provider:"deepseek",model:"deepseek-flash",apiKey:"mock-legacy-only",
+    sharedQuota:{owner:"device",perUser:40}},{instructions:"test",input:{},maxOutputTokens:10,timeoutMs:1000}),{code:"request"});
 });
 
 test("桌面关闭官方模型时不公布、启用或转发任何共享连接",async t=>{
@@ -527,40 +420,42 @@ test("桌面关闭官方模型时不公布、启用或转发任何共享连接",
     await assert.rejects(()=>getOfficialCatalog(request),{status:409});
     await assert.rejects(()=>switchTutorSource(request),{status:409});
     const relay=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,"x-whyboard-visitor":"a".repeat(43),"x-whyboard-model":model}});
-    assert.equal((await loadStudySession(relay,modelStart)).status,503);
+    assert.equal((await loadStudySession(relay,modelStart)).status,403);
   }
   delete process.env.WHYBOARD_SHARED_DEEPSEEK_KEY;
   delete process.env.WHYBOARD_XHY_GPT_KEY;
   await assert.rejects(()=>getOfficialCatalog(new Request(endpoint)),{status:409});
 });
 
-test("独立官方服务只公布模型与额度，不从个人设置或浏览器偏好选择连接",async t=>{
+test("桌面官方线路仅接受本机系统代理，代理异常时不会切换线路",async t=>{
   await isolatedSettings(t);
-  const {getOfficialCatalog,loadStudySession}=require("../lib/tutor-credential-server.ts");
-  const site="https://study.example.org";
-  process.env.APP_ORIGIN=site;
-  process.env.WHYBOARD_RELAY_ONLY="1";
-  process.env.WHYBOARD_SHARED_DEEPSEEK_KEY="fixture-service-direct";
-  process.env.WHYBOARD_XHY_GPT_KEY="fixture-service-gpt";
-  assert.deepEqual(await getOfficialCatalog(new Request(site+"/api/tutor/settings/official")),{
-    models:["deepseek-flash","gpt-6.2-sol"],dailyLimits:{"deepseek-flash":40,"gpt-6.2-sol":20},
+  const {getOfficialCatalog}=require("../lib/tutor-credential-server.ts");
+  const req=new Request(origin+"/api/tutor/settings/official");
+  process.env.WHYBOARD_DESKTOP_ID="test.local";
+  process.env.WHYBOARD_ENABLE_CLOUD="1";
+  delete process.env.WHYBOARD_SHARED_SITE;
+  let direct=0;
+  const proxied=[];
+  t.mock.method(globalThis,"fetch",async()=>{direct++;throw Error()});
+  t.mock.method(require("node:https"),"request",(url,opts)=>{
+    proxied.push([url,opts.agent.options.proxyEnv.HTTPS_PROXY]);
+    throw Error("offline");
   });
-  const session=headers=>loadStudySession(new Request(site+"/api/whyboard",{method:"POST",headers:{origin:site,...headers}}),modelStart);
-  assert.equal((await session({})).status,403);
-  const relay={"x-whyboard-visitor":"a".repeat(43)};
-  assert.equal(await session(relay),null);
-  for(const model of ["deepseek-flash","gpt-6.2-sol"]){
-    const selected=await session({...relay,"x-whyboard-model":model});
-    assert.equal(selected.credential.model,model);
-    assert.equal(selected.credential.sharedQuota.perUser,model==="deepseek-flash"?40:20);
+  for(const proxy of ["http://other.invalid:8080","http://127.0.0.1:99999","http://127.0.0.1:8080/path","http://127.0.0.1:8888"]){
+    process.env.WHYBOARD_STUDY_PROXY=proxy;
+    await assert.rejects(getOfficialCatalog(req),{status:503});
   }
+  assert.equal(direct,0);
+  assert.deepEqual(proxied,[["https://whyboard-api.3946156470.workers.dev/api/tutor/settings/official","http://127.0.0.1:8888"]]);
 });
 
 test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流式响应",async t=>{
   await isolatedSettings(t);
   const {getTutorSettings,loadStudySession,switchTutorSource} = require("../lib/tutor-credential-server.ts");
-  const site="https://study.example.org";
+  const site=require("../whyboard.config.ts").publicStudySite;
+  process.env.WHYBOARD_ENABLE_CLOUD="1";
   process.env.WHYBOARD_SHARED_SITE=site;
+  t.mock.method(require("../lib/account-server.ts"),"authClient",async()=>assert.fail("官方模型无需账户"));
   const endpoint=origin+"/api/tutor/settings";
   const sent=[];
   t.mock.method(globalThis,"fetch",async (url, options)=>{
@@ -574,10 +469,13 @@ test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流
   const before=await (await getTutorSettings(new Request(endpoint))).json();
   assert.equal(before.basic.site,site);assert.equal(before.configured,false);
   const select=await switchTutorSource(new Request(endpoint,{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({source:"basic",model:"gpt-6.2-sol"})}));
-  const preference=select.headers.get("set-cookie").split(";")[0];
-  const settings=await getTutorSettings(new Request(endpoint,{headers:{cookie:preference}}));
-  assert.equal((await settings.json()).sharedSite,site);
-  const cookie=settings.headers.get("set-cookie").split(";")[0]+"; "+preference;
+  const cookies=select.headers.getSetCookie();
+  assert.equal(cookies.length,2);
+  assert.ok(cookies.every(c=>/HttpOnly/i.test(c) && /SameSite=Strict/i.test(c)));
+  const [preference,visitor]=cookies.map(c=>c.split(";")[0]);
+  const cookie=["user=private-local",preference,visitor].join("; ");
+  const settings=await (await getTutorSettings(new Request(endpoint,{headers:{cookie}}))).json();
+  assert.equal(settings.sharedSite,site);assert.equal(settings.configured,true);
   const request=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,cookie,
     "Content-Type":"application/json",Authorization:"Bearer fake-local-only",Accept:"application/x-ndjson"}});
   const response=await loadStudySession(request,modelStart);
@@ -590,9 +488,44 @@ test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流
   assert.ok(!JSON.stringify(headers).includes(cookie.split(";")[0].split("=")[1]));
   assert.equal(headers["x-whyboard-model"],"gpt-6.2-sol");
   assert.ok(!JSON.stringify(headers).includes("fake-local-only"));
-  const relayed = new Request(request.url,{method:"POST",headers:{origin,"x-whyboard-visitor":headers["x-whyboard-visitor"]}});
-  assert.equal(await loadStudySession(relayed,modelStart),null);
+  const relayed = new Request(request.url,{method:"POST",headers:{origin,cookie,"x-whyboard-guest":headers["x-whyboard-guest"]}});
+  assert.equal((await loadStudySession(relayed,modelStart)).status,403);
+  assert.match(headers["x-whyboard-guest"],/^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(headers),/authorization|cookie|x-whyboard-visitor|private-local/i);
+  assert.ok(!JSON.stringify(headers).includes(visitor.split("=")[1]));
+  const missing=new Request(request.url,{method:"POST",headers:{origin,cookie:preference}});
+  assert.equal((await loadStudySession(missing,modelStart)).status,409);
+  assert.equal((await (await getTutorSettings(missing)).json()).configured,false);
+  process.env.WHYBOARD_SHARED_SITE="https://elsewhere.example.org";
+  assert.equal((await loadStudySession(request,modelStart)).status,503);
   assert.equal(sent.length,1);
+});
+
+test("官方模型必须确认，拒绝任意目标和跨站操作，切回个人 API 时保留原连接",async t=>{
+  await isolatedSettings(t);
+  const api=require("../lib/tutor-credential-server.ts");
+  process.env.WHYBOARD_ENABLE_CLOUD="1";
+  delete process.env.WHYBOARD_SHARED_SITE;
+  t.mock.method(globalThis,"fetch",async url=>{
+    assert.equal(url,"https://whyboard-api.3946156470.workers.dev/api/tutor/settings/official");
+    return Response.json({models:["deepseek-flash"],dailyLimits:{"deepseek-flash":40}});
+  });
+  const req=(cookie="",body,method="POST",source=origin)=>new Request(origin+"/api/tutor/settings",{method,
+    headers:{origin:source,cookie,"content-type":"application/json"},body:JSON.stringify(body)});
+  const cookie=r=>r.headers.get("set-cookie").split(";")[0];
+  const choice={source:"basic",model:"deepseek-flash"};
+  const personal=cookie(await api.saveTutorSettings(req("",configured.credential,"PUT")));
+  assert.deepEqual((await api.loadStudySession(req(personal),modelStart)).credential,configured.credential);
+  await assert.rejects(api.switchTutorSource(req(personal,choice,"POST","https://other.invalid")),{status:403});
+  await assert.rejects(api.switchTutorSource(req(personal,{...choice,baseUrl:"https://other.invalid"})),{status:400});
+  await assert.rejects(api.switchTutorSource(req(personal,{...choice,model:"gpt-6.2-sol"})),{status:409});
+  const selected=personal+"; "+cookie(await api.switchTutorSource(req(personal,choice)));
+  await assert.rejects(api.loadTutorCredentialSession(req(selected)),{status:409});
+  await assert.rejects(api.deleteTutorSettings(req(selected)),{status:409});
+  await assert.rejects(api.testTutorSettings(req(selected),()=>assert.fail()),{status:409});
+  assert.equal((await api.loadStudySession(req(selected),modelStart)).status,403);
+  assert.match((await api.switchTutorSource(req(selected,{source:"api"}))).headers.get("set-cookie"),/Max-Age=0/);
+  assert.deepEqual((await api.loadStudySession(req(personal),modelStart)).credential,configured.credential);
 });
 
 test("自由演算只生成连续讲解，换行只摘录有出处的关键结论，恢复后仍能核对全文",async()=>{

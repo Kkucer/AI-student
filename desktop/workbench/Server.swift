@@ -1,4 +1,5 @@
 import Foundation
+import CFNetwork
 
 final class Server {
     // Smoke runs use an isolated port and a non-persistent WebKit store.
@@ -11,6 +12,19 @@ final class Server {
     private(set) var ready = false
     private var stopping = false
 
+    // Node doesn't inherit the macOS HTTPS proxy. Respect the system's bypass
+    // rules for this URL and pass only a local proxy address to the study client.
+    private static func studyProxy() -> String? {
+        let site = URL(string: "https://whyboard-api.3946156470.workers.dev")!
+        guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue(),
+              let proxy = (CFNetworkCopyProxiesForURL(site as CFURL, settings).takeRetainedValue() as? [[String:Any]])?.first,
+              proxy[kCFProxyTypeKey as String] as? String == kCFProxyTypeHTTPS as String,
+              let host = proxy[kCFProxyHostNameKey as String] as? String,
+              ["localhost", "127.0.0.1", "::1"].contains(host),
+              let port = proxy[kCFProxyPortNumberKey as String] as? Int, (1...65535).contains(port) else { return nil }
+        return "http://\(host == "::1" ? "[::1]" : host):\(port)"
+    }
+
     func start(bundle: URL = Bundle.main.bundleURL, onReady: @escaping () -> Void, onError: @escaping (String) -> Void) {
         let bin = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS")
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Whyboard Service.app/Contents/MacOS/node")
@@ -22,6 +36,7 @@ final class Server {
             "WHYBOARD_DESKTOP_ID": Bundle.main.bundleIdentifier!,
             "WHYBOARD_DESKTOP_VISION": bin.appendingPathComponent("VisionOCR").path
         ]
+        if let proxy = Self.studyProxy() { process.environment?["WHYBOARD_STUDY_PROXY"] = proxy }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.standardError

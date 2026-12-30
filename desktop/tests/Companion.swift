@@ -109,8 +109,10 @@ import WebKit
             print("PASS crop crosses the paired WebKit socket, returns the original LaTeX and no synthetic text rows")
             // WebKit pauses the first streamed page's animation frame if another
             // workbench window entirely covers this test window.
+            main.window?.collectionBehavior.insert(.moveToActiveSpace)
             NSApp.activate(ignoringOtherApps:true)
             main.window?.makeKeyAndOrderFront(nil)
+            main.window?.orderFrontRegardless()
             try await wait(main,"document.querySelector('#wb-question-input')?.value==='' && !!document.querySelector('.wf-compact > button:enabled')")
             _=try await main.evaluateJavaScript("""
               window.testErrors=[];

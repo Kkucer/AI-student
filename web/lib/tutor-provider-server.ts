@@ -3,7 +3,7 @@ import { apiPaths, gatewayBaseUrl, isModelId, isModelProvider, modelProviders, p
 import { readModelStream, StreamFailure } from "./provider-sse";
 import { requestGateway } from "./custom-model-server";
 import { IncompleteModelJson, parseModelJson } from "./model-json";
-import { reserveSharedCall, allowedSharedCredential } from "./shared-model-server";
+import { sendSharedCall, allowedSharedCredential } from "./shared-model-server";
 import { planFailure } from "./chatgpt-server";
 
 type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
@@ -189,21 +189,16 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
           error.message = "内容超过官方基础模型单次限制，请分段提交、改用文字或切换接入方式。";
           throw error;
         }
-        const { owner, perUser } = credential.sharedQuota;
-        if (!await reserveSharedCall(owner, perUser)) {
-          const error = new ModelProviderError(provider, "rate-limit", 429);
-          error.message = "这个模型今天的额度已用完，北京时间零点恢复。你可以在设置里选择其他模型。";
-          throw error;
-        }
         signal.throwIfAborted();
+        return sendSharedCall(credential,endpoint,serialized,signal);
       }
       headers.set("Accept",stream ? "text/event-stream, application/json" : "application/json");
       if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized,onBuffered);
       return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
     };
-    response=await send(plan || !!request.onText);
+    response=await send(!credential.sharedQuota && (plan || !!request.onText));
     // Some compatible gateways reject the stream option before generation starts.
-    if(!plan && request.onText && [400,406,415,422,501].includes(response.status)){
+    if(!credential.sharedQuota && !plan && request.onText && [400,406,415,422,501].includes(response.status)){
       await response.body?.cancel().catch(()=>{});
       signal.throwIfAborted();
       onBuffered();
@@ -217,7 +212,7 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   if (!response.ok) {
     const error=new ModelProviderError(provider, failureCode(response.status), response.status);
     if(plan)error.message=planFailure(response.status);
-    if(credential.sharedQuota)error.message="官方基础模型暂时不可用，请稍后重试或在设置里切换接入方式。";
+    if(credential.sharedQuota)error.message=response.status===429 ? "请求过于频繁或额度已用完，请稍后再试。" : "官方基础模型暂时不可用，请稍后重试或在设置里切换接入方式。";
     if (request.imageDataUrls?.length && [400,413,415,422].includes(response.status)) {
       error.message=response.status===413 ? "服务商限制了图片大小，请缩小图片或分次提交。" : "服务商未接受带图请求，请确认模型和接口支持图片，或移除图片后重试。";
     }
