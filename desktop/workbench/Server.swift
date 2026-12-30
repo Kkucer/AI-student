@@ -11,10 +11,10 @@ final class Server {
     private(set) var ready = false
     private var stopping = false
 
-    func start(onReady: @escaping () -> Void, onError: @escaping (String) -> Void) {
+    func start(bundle: URL = Bundle.main.bundleURL, onReady: @escaping () -> Void, onError: @escaping (String) -> Void) {
         let bin = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS")
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Whyboard Service.app/Contents/MacOS/node")
-        process.currentDirectoryURL = Bundle.main.resourceURL!.appendingPathComponent("server")
+        process.currentDirectoryURL = bundle.appendingPathComponent("Contents/Resources/server")
         process.arguments = ["desktop.cjs"]
         process.environment = [
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(),
@@ -53,10 +53,17 @@ final class Server {
         }
     }
 
-    func stop() {
+    func stop(then completion: (() -> Void)? = nil) {
         stopping = true
         output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
+        guard process.isRunning else { completion?(); return }
+        process.terminate()
+        if let completion {
+            DispatchQueue.global().async { [process] in
+                process.waitUntilExit()
+                DispatchQueue.main.async { completion() }
+            }
+        }
     }
 }

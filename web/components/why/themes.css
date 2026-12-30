@@ -96,6 +96,16 @@
 .wb-preference input:checked { background:var(--scene-accent); }
 .wb-preference input:checked::before { transform:translateX(18px); }
 .wb-preference input:disabled { opacity:.55; cursor:wait; }
+.wb-updates { margin-top:16px; border-block:1px solid var(--line); padding:22px 0; }
+.wb-update-head,.wb-update-actions { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
+.wb-update-head { margin-bottom:16px; }
+.wb-update-head h2 { margin:0 0 4px;font-size:20px;font-weight:600; }
+.wb-updates p { margin:0;color:var(--muted);font-size:14px;line-height:1.6; }
+.wb-updates .wb-preference small { max-width:58ch;line-height:1.6; }
+.wb-update-actions p { flex:1 1 265px; }
+.wb-updates [role=alert] { color:var(--ink);font-weight:550; }
+.wb-updates :is(.wb-button,.wb-quiet-button) { min-height:40px;padding:8px 16px;gap:7px;font-size:14px; }
+.wb-updates button:disabled { opacity:.6;cursor:wait; }
 @media (prefers-reduced-motion:no-preference) { .wb-preference input::before { transition:transform .16s var(--ease); } }
 @media (max-width:720px) { .wb-palettes { grid-template-columns:repeat(4,minmax(0,1fr)); } .wb-swatch { height:66px; } }
 @media (max-width:395px) { .wb-palettes { gap:10px 8px; } .wb-swatch i { font-size:20px; } .wb-swatch > span { width:16px; height:16px; right:4px; bottom:4px; } }

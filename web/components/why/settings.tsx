@@ -124,7 +124,8 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
   }
 
   const busy = operation !== null;
-  return <form className="wb-settings-form" onSubmit={e=>{e.preventDefault();void perform("save");}}>
+  const initial=initialFields(saved);
+  return <form className="wb-settings-form" data-edited={!sameTarget(fields,initial) || model!==initial.model || hasDraftKey || deviceDefault || busy} onSubmit={e=>{e.preventDefault();void perform("save");}}>
     <div className="wb-form-head"><h2><KeyRound size={21} strokeWidth={1.6} aria-hidden="true"/>{saved.shared ? "公共模型 · DeepSeek Flash" : saved.localDefault ? "本机默认连接" : "个人 API"}</h2>
       <span className="wb-connection-state" data-configured={unchanged || !!fallback}><i/>{fallback ? "使用中" : unchanged ? (saved.temporary ? "临时使用中" : "已保存") : stored ? "修改未保存" : "未保存"}</span></div>
     {saved.shared && <p className="wb-field-note">{saved.sharedSite ? `学习请求经 ${saved.sharedSite} 转发至 DeepSeek。` : "由本站提供，无需填写密钥。"}

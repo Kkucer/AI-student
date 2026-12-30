@@ -99,6 +99,12 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     hover(lessonButton,true);hover(selectButton,true);hover(lessonButton,false)
     until{hintWindow("框选原文") != nil}
     let tip=hintWindow("框选原文")
+    for palette in ["light","dark","pine","sky","newyear","ember","mint"] {
+        bar.apply(WorkspaceAppearance("appearance:\(palette):0")!)
+        let color=tip?.contentView?.layer?.backgroundColor.flatMap{NSColor(cgColor:$0)?.usingColorSpace(.sRGB)}
+        check((color?.brightnessComponent ?? 0)>0.85,"light hover hint in \(palette)")
+    }
+    bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
     check(tip != nil && hintWindow("发送到 Whyboard")==nil && tip?.isKeyWindow==false && bar.field.currentEditor()===ime && sends==0,"only the latest hovered icon shows help, without stealing focus")
     hover(selectButton,false);check(tip?.isVisible==false,"hover help disappears on exit")
     let longQuestion="这里为什么要先把分子和分母同时除以最高次项？能不能用一个例子说明？"

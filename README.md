@@ -31,7 +31,13 @@ pnpm dev --hostname 127.0.0.1
 
 ### macOS 桌面版
 
+[下载最新版本](https://github.com/Kkucer/AI-student/releases/latest) · [Whyboard 1.1.0 安装包及校验值](https://github.com/Kkucer/AI-student/tree/macos-arm64-1.1.0)
+
+适用于 **Apple Silicon（M 系列）及 macOS 13.5 以上**。登录有仓库访问权限的 GitHub 账号，下载 `.dmg`，打开后将 `Whyboard.app` 拖到「应用程序」。安装包使用固定的本机代码签名，未经 Apple 公证。请核对 `SHA256SUMS` 和下载来源，按 macOS 的提示确认。如果已有旧版，请先保存草稿、退出应用，再替换原位置上的副本。
+
 已有 `Whyboard.app` 时，直接打开应用，按 `⌘B` 启动内置伴读。桌面版自带本机服务，无需同时运行网页启动脚本。
+
+按 `⌘,` 进入「设置 → 软件更新」，可以检查新版本、手动下载安装，或选择本地 DMG。启用「自动热更新」后，兼容的网页更新可直接刷新生效；原生应用的更改需确认重启。在线更新需要 Git 和当前仓库的 SSH 访问权限，详见[桌面更新说明](desktop/README.md#软件更新)。
 
 从源码构建需要 macOS 13.5 或更高版本、Xcode 命令行工具和独立版 Node.js 24。先安装上面的网页依赖，再从**仓库根目录**运行：
 

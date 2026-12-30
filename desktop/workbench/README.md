@@ -18,6 +18,20 @@ bash desktop/workbench/install.sh
 
 服务仅监听 `127.0.0.1:3188`。学习记录保存在桌面应用的 WebKit 存储里，与普通浏览器分开。「文件 → 在浏览器中打开」可查看原浏览器在同一地址的记录。更新时退出并移走旧应用即可，无需删除用户数据。
 
+## 发布到 GitHub
+
+在 Apple Silicon Mac 上更新 `Info.plist` 中的三段式版本号及构建号，使用原签名身份重新构建并运行 `desktop/test-workbench.sh`。确认源码已提交并推送到 `origin/main`。在仓库根目录运行：
+
+```sh
+bash desktop/workbench/package.sh
+xcrun swiftc -swift-version 5 desktop/workbench/UpdatePackage.swift desktop/tests/UpdatesTest.swift -o desktop/build/update-test
+v=$(plutil -extract CFBundleShortVersionString raw desktop/workbench/Info.plist)
+desktop/build/update-test desktop/build/Whyboard.app "$v" "desktop/build/release/Whyboard-$v-arm64.dmg"
+bash desktop/workbench/publish.sh
+```
+
+`publish.sh` 只将 DMG、SHA-256 校验值、源码提交号和发布工作流推到独立的版本分支。GitHub Actions 以源码提交为目标创建 `v版本号` Release，并附上安装包和校验值。确认 Release 后可用 `desktop/build/update-test desktop/build/Whyboard.app "$v" --remote` 测试在线检查、下载、签名验证和临时目录中的替换。发布脚本拒绝覆盖既有版本。
+
 ## 窗口和阅读测试
 
 在项目根目录运行下面的窗口测试。阅读滚动测试需要先启动桌面版。两者使用临时网页存储，不调用在线模型。

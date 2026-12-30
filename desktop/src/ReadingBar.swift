@@ -117,6 +117,7 @@ private final class BarSurface:NSView {
 // System tooltips can stay silent in a nonactivating panel over another app.
 // Share one mouse-transparent hint; never make it key or steal the field editor.
 private final class ButtonHints {
+    var theme:WorkspaceAppearance? {didSet{if panel.isVisible {show()}}}
     private let panel=NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     private let label=NSTextField(labelWithString:"")
     private weak var current:BarButton?
@@ -127,7 +128,7 @@ private final class ButtonHints {
         panel.level = .popUpMenu;panel.hasShadow=true
         let background=NSView();background.wantsLayer=true;background.layer?.cornerRadius=8
         panel.contentView=background;background.addSubview(label)
-        label.font = .systemFont(ofSize:12,weight:.medium);label.alignment = .center
+        label.font = .systemFont(ofSize:12);label.alignment = .center
     }
     func enter(_ button:BarButton){
         dismiss();current=button
@@ -148,7 +149,14 @@ private final class ButtonHints {
         let width=min(bounds.width,ceil(label.intrinsicContentSize.width)+22)
         let y=anchor.minY-34>=bounds.minY ? anchor.minY-34 : anchor.maxY+6
         panel.appearance=window.effectiveAppearance
-        panel.contentView?.layer?.backgroundColor=NSColor(white:0.13,alpha:0.96).cgColor;label.textColor = .white
+        let ink=WorkspaceAppearance.color(theme?.ink ?? "494840")
+        let paper=WorkspaceAppearance.color(theme?.paper ?? "fffdf5")
+        // Dark palettes use a pale tint of the theme's ink for the floating hint.
+        let dark=theme?.dark==true
+        let background=panel.contentView?.layer
+        background?.backgroundColor=(dark ? ink.blended(withFraction:0.72,of:.white) ?? .white : paper).cgColor
+        label.textColor=dark ? paper : ink
+        background?.borderWidth=1;background?.borderColor=label.textColor?.withAlphaComponent(0.2).cgColor
         panel.setFrame(fitted(CGRect(x:round(anchor.midX-width/2),y:y,width:width,height:28),in:bounds),display:true)
         label.frame=CGRect(x:6,y:6,width:width-12,height:16)
         panel.orderFrontRegardless()
@@ -282,6 +290,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     private var theme:WorkspaceAppearance?
     func apply(_ theme:WorkspaceAppearance){
         self.theme=theme
+        hints.theme=theme
         (bar.contentView as? BarSurface)?.paper=WorkspaceAppearance.color(theme.paper)
         caption.layer?.backgroundColor=WorkspaceAppearance.color(theme.paper).cgColor
         caption.textColor=WorkspaceAppearance.color(theme.ink)
@@ -443,7 +452,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         lesson.isHidden=editing || recallIndex != nil || permissionIssue
         lesson.isEnabled = !waiting && !generating
         let ink=theme.map{WorkspaceAppearance.color($0.ink)} ?? NSColor.labelColor
-        let help=current?.wholeScreen==true && canvas.answer != nil ? "用本轮问答和对应原文生成完整讲解，不转发整屏文字。" : current==nil || current?.wholeScreen==true ? "用当前屏幕的文字生成完整讲解，可先框选限定范围。" : "在后台生成完整讲解。留空时讲解选区，勾选附图才发送图片。"
+        let help=current?.wholeScreen==true && canvas.answer != nil ? "讲解本轮问答" : current==nil || current?.wholeScreen==true ? "讲解当前屏幕文字" : "讲解选区"
         let title=generating ? "正在生成讲解…" : confirmingScreen ? "确认发送文字" : "发送到 Whyboard"
         lesson.setAccessibilityLabel(title);lesson.hint=generating ? title : title+" · "+help
         lesson.contentTintColor=ink

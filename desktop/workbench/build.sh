@@ -19,6 +19,10 @@ res="$out/Resources"
 rm -rf "$app"
 mkdir -p "$bin" "$res" "$out/Helpers"
 cp workbench/Info.plist "$out/"
+# Only a change confined to the web payload can be applied without restarting.
+native=$({ shasum -a 256 workbench/*.swift workbench/desktop.cjs workbench/Service.plist src/*.swift Info.plist formula.{html,js} build.sh workbench/build.sh ../web/scripts/recognize_pdf.swift "$node" | cut -d' ' -f1; xcrun swiftc --version; node -p 'require("../web/node_modules/katex/package.json").version'; } | shasum -a 256 | cut -d' ' -f1)
+plutil -insert WhyboardNativeRevision -string "$native" "$out/Info.plist"
+plutil -insert WhyboardArchitecture -string "$(uname -m)" "$out/Info.plist"
 if [ -f build.sh ] && [ -f ../web/app/companion/page.tsx ]; then
   bash build.sh
   cp -R "build/Whyboard 伴读.app" "$out/Helpers/"

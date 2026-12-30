@@ -44,8 +44,12 @@ export function useAppearance() {
   return {palette,paused};
 }
 
+export type UpdateState={current:string;latest:string;checked:number;automatic:boolean;busy:boolean;message:string;ready:boolean;hot:boolean;autoApply:boolean;error:boolean};
 export function desktopPreferences() {
-  type Handler = {postMessage(command:string):Promise<{running:boolean;startup:boolean}>};
+  type Handler = {
+    postMessage(command:"update:status"):Promise<UpdateState>;
+    postMessage(command:string):Promise<{running:boolean;startup:boolean}>;
+  };
   return (window as Window & {webkit?:{messageHandlers?:{whyboardPreferences?:Handler}}}).webkit?.messageHandlers?.whyboardPreferences;
 }
 

@@ -2,7 +2,9 @@ import AppKit
 import WebKit
 
 final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
-    private let server = Server()
+    private var server = Server()
+    private lazy var updates = Updates(testing: testing)
+    private var switching = false
     private var main: NSWindow!
     private var web: WKWebView!
     private let channel = ReaderChannel()
@@ -15,6 +17,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private lazy var store: WKWebsiteDataStore = testing ? .nonPersistent() : .default()
     private var failed = false
     private var testStartup = false
+    private var testRefreshed = false
     private var launchingReader = false
     private var quitting = false
     private var readerStartup: Bool {
@@ -74,7 +77,22 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         checkWindow(main, web)
         #else
         if !testing { NSApp.activate(ignoringOtherApps: true) }
-        server.start(onReady: { [weak self] in
+        updates.changed = { [weak self] in
+            guard let self, self.web.url?.path == "/settings" else { return }
+            self.web.evaluateJavaScript("window.dispatchEvent(new Event('whyboard-update'));void 0")
+        }
+        updates.canInstall = { [weak self] in self?.canUpdate == true }
+        updates.activate = { [weak self] app, finish in self?.refreshServer(app,finish:finish) }
+        updates.start { [weak self] app in self?.startService(app) }
+        #endif
+    }
+    private var canUpdate: Bool {
+        !switching && !quitting && !launchingReader && runningReader == nil && !web.isLoading &&
+            web.url?.path == "/settings" && server.ready && main.attachedSheet == nil
+    }
+    private func startService(_ app:URL) {
+        guard !quitting else { return }
+        server.start(bundle:app,onReady: { [weak self] in
             guard let self else { return }
             self.go(self.pendingPage ?? self.learningURL)
             self.pendingPage = nil
@@ -84,8 +102,45 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             if (self.readerStartup || resumed) && self.runningReader == nil {
                 self.launchReader(afterPermission: resumed) { _ in }
             }
-        }, onError: { [weak self] message in self?.fail(message) })
-        #endif
+        }, onError: { [weak self] message in
+            guard let self else { return }
+            if self.updates.active != nil {
+                self.updates.resetHot()
+                self.server.stop { self.server = Server(); self.startService(Bundle.main.bundleURL) }
+            } else { self.fail(message) }
+        })
+    }
+    private func refreshServer(_ app:URL, finish:@escaping (Bool)->Void) {
+        web.evaluateJavaScript("location.pathname === '/settings' && !document.querySelector('.wb-settings-form[data-edited=true],.wb-settings-form fieldset:disabled,.wb-settings-form :focus')") { result,_ in
+            guard result as? Bool == true, self.canUpdate else { finish(false); return }
+            self.switching = true
+            self.web.isHidden = true; self.main.contentView?.addSubview(self.spinner); self.spinner.startAnimation(nil)
+            let original = self.updates.active?.app ?? Bundle.main.bundleURL
+            func restart(_ root:URL, rollback:Bool) {
+                self.server.stop {
+                    guard !self.quitting else { return }
+                    let next = Server(); self.server = next
+                    var complete = false
+                    func failed(_ text:String) {
+                        if complete || rollback { self.fail(text); return }
+                        complete = true; restart(original,rollback:true)
+                    }
+                    next.start(bundle:root,onReady:{
+                        let url = next.origin.appendingPathComponent("settings")
+                        let request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
+                        URLSession.shared.dataTask(with:request) { _,response,_ in
+                            DispatchQueue.main.async {
+                                guard !complete, !self.quitting else { return }
+                                guard (response as? HTTPURLResponse)?.statusCode == 200 else { failed("无法载入工作台。"); return }
+                                complete = true; self.switching = false; finish(!rollback)
+                                self.web.load(request)
+                            }
+                        }.resume()
+                    },onError:failed)
+                }
+            }
+            restart(app,rollback:false)
+        }
     }
 
     @objc private func visibilityRequested(_ notification:Notification){publishVisibility()}
@@ -175,7 +230,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
     }
     private func launchReader(afterPermission: Bool = false, _ done: @escaping (Bool) -> Void) {
-        guard !launchingReader, !quitting else { done(false); return }
+        guard !launchingReader, !quitting, !switching else { done(false); return }
         launchingReader = true
         let options = NSWorkspace.OpenConfiguration()
         options.createsNewApplicationInstance = runningReader == nil
@@ -197,6 +252,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         if web?.url?.path == "/settings" { web.evaluateJavaScript("window.dispatchEvent(new Event('whyboard-reader-change'));void 0") }
     }
     @objc private func readPDF() {
+        guard !switching else { return }
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.pdf]
         picker.beginSheetModal(for: main) { result in
@@ -242,6 +298,10 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 reply(readerState, nil); return
             }
             guard url.path == "/settings" else { reply(nil, "Settings only"); return }
+            if command.hasPrefix("update:") {
+                guard updates.command(String(command.dropFirst(7)),window:main) else { reply(nil,"Update unavailable"); return }
+                reply(updates.state,nil); return
+            }
             switch command {
             case "status": break
             case "startup:0", "startup:1": readerStartup = command == "startup:1"
@@ -403,17 +463,25 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                     }
                     throw Error('Settings did not update: ' + predicate);
                 };
-                await waitFor(()=>document.querySelectorAll('[role=switch]:enabled').length===3);
-                const [motion,reader,startup] = document.querySelectorAll('[role=switch]');
+                await waitFor(()=>document.querySelectorAll('[role=switch]:enabled').length===4);
+                const [motion,reader,startup,automatic] = document.querySelectorAll('[role=switch]');
+                if (automatic.checked || !(await command('update:status')).current || !document.querySelector('.wb-updates')?.innerText.includes('检查更新')) throw Error('Missing update controls');
+                automatic.click(); await waitFor(()=>automatic.checked);
+                if (!(await command('update:status')).automatic) throw Error('Automatic updates unavailable');
+                automatic.click(); await waitFor(()=>!automatic.checked);
                 if (document.querySelectorAll('[name=theme]').length !== 7) throw Error('Missing themes');
                 document.querySelector('[value=newyear]').click();
-                motion.click();
+                if (!motion.checked) motion.click();
                 await waitFor(()=>document.querySelector('.wb-newyear'));
                 if (document.documentElement.dataset.palette !== 'newyear' || document.documentElement.dataset.motion !== 'paused') throw Error('Appearance controls');
                 startup.click();
                 await waitFor(()=>startup.checked && !startup.disabled);
                 if (!(await command('status')).startup) throw Error('Startup preference');
                 if (await command('appearance:invalid:1').then(()=>true,()=>false)) throw Error('Unknown palette accepted');
+                if (!refreshed) {
+                    document.querySelector('.wb-updates').scrollIntoView({block:'center'});
+                    return 'PASS update controls and isolated preferences';
+                }
                 if (!(await command('status')).running) {
                     reader.click();
                     await waitFor(()=>reader.checked && !reader.disabled);
@@ -432,13 +500,23 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             }
             if (localStorage.getItem('test') !== 'ok') throw Error('Storage unavailable');
             return document.title + ' (configured: ' + settings.configured + ')';
-            """, arguments: [:], in: nil, in: .page) { result in
+            """, arguments: ["refreshed":testRefreshed], in: nil, in: .page) { result in
             switch result {
             case .failure(let error): self.fail("\(path): \(error)")
             case .success(let title):
                 print(path, title)
                 if index + 1 < routes.count { self.go(self.server.origin.appendingPathComponent(routes[index + 1])) }
-                else { NSApp.terminate(nil) }
+                else if !self.testRefreshed {
+                    self.testRefreshed = true; self.testStartup = false
+                    view.takeSnapshot(with:nil) { image,_ in
+                        if let data = image?.tiffRepresentation, let png = NSBitmapImageRep(data:data)?.representation(using:.png,properties:[:]) {
+                            try? png.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("settings-test.png"))
+                        }
+                        self.refreshServer(Bundle.main.bundleURL) { ok in
+                            if !ok { self.fail("Hot refresh failed") } else { print("PASS hot service refresh") }
+                        }
+                    }
+                } else { NSApp.terminate(nil) }
             }
         }
     }
@@ -477,7 +555,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         return .terminateLater
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { main.makeKeyAndOrderFront(nil); return true }
-    func applicationWillTerminate(_ notification: Notification) { channel.stop(); server.stop() }
+    func applicationWillTerminate(_ notification: Notification) { updates.quit(); channel.stop(); server.stop() }
 }
 
 let app = NSApplication.shared

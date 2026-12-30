@@ -1,9 +1,9 @@
 "use client";
 
-import { ArrowUp, Check } from "lucide-react";
+import { ArrowUp, Check, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useHydrated } from "./library";
-import { changeAppearance, desktopPreferences, useAppearance, useReducedMotion } from "./appearance";
+import { changeAppearance, desktopPreferences, useAppearance, useReducedMotion, type UpdateState } from "./appearance";
 import { motionKey, themeKey, themes } from "./themes";
 
 function Switch({label,hint,checked,disabled,onChange}:{
@@ -13,6 +13,57 @@ function Switch({label,hint,checked,disabled,onChange}:{
     <span>{label}{hint && <small>{hint}</small>}</span>
     <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={onChange}/>
   </label>;
+}
+
+function Updates({readerClosed}:{readerClosed:boolean}){
+  const [state,setState]=useState<UpdateState>();
+  const [error,setError]=useState(false);
+  useEffect(()=>{
+    let active=true,request=0;
+    function refresh(){
+      const id=++request;
+      void desktopPreferences()?.postMessage("update:status").then(value=>{
+        if(active && id===request){setState(value);setError(false);}
+      }).catch(()=>{if(active && id===request)setError(true);});
+    }
+    refresh();window.addEventListener("whyboard-update",refresh);
+    return ()=>{active=false;window.removeEventListener("whyboard-update",refresh);};
+  },[]);
+  useEffect(()=>{
+    if(!state?.autoApply || state.busy || !readerClosed)return;
+    let timer:number;
+    function reset(){
+      clearTimeout(timer);
+      timer=window.setTimeout(()=>{
+        if(document.hidden || document.querySelector('.wb-settings-form[data-edited=true],.wb-settings-form :focus'))return;
+        void desktopPreferences()?.postMessage("update:idle").catch(()=>setError(true));
+      },30_000);
+    }
+    const events=["keydown","pointerdown","wheel","input","visibilitychange","focusout"];
+    reset();events.forEach(name=>document.addEventListener(name,reset));
+    return ()=>{clearTimeout(timer);events.forEach(name=>document.removeEventListener(name,reset));};
+  },[state?.autoApply,state?.busy,readerClosed]);
+  async function send(action:string){
+    try {await desktopPreferences()!.postMessage(`update:${action}`);setError(false);}
+    catch {setError(true);}
+  }
+  const busy=!state || state.busy;
+  return <section className="wb-updates" aria-labelledby="updates" aria-busy={!!state?.busy}>
+    <div className="wb-update-head">
+      <div><h2 id="updates">软件更新</h2>
+        <p>Whyboard {state?.current}{!!state?.checked && <> · 上次检查 {new Date(state.checked*1000).toLocaleString("zh-CN",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</>}</p>
+      </div>
+      <button type="button" className="wb-quiet-button" disabled={busy} onClick={()=>void send("check")}><RefreshCw size={15} aria-hidden="true"/>检查更新</button>
+    </div>
+    <Switch label="自动热更新" hint="每天检查并下载新版本。关闭伴读后，在设置页空闲 30 秒即可应用网页更新。重启前会先询问你。"
+      checked={!!state?.automatic} disabled={!state} onChange={()=>void send(state?.automatic ? "off" : "on")}/>
+    <div className="wb-update-actions">
+      <p role={error || state?.error ? "alert" : "status"}>{error ? "无法读取更新状态，请重新打开设置。" : state?.message || "从 GitHub 私有仓库检查更新，需要本机 Git 和 SSH 访问权限。"}</p>
+      {state?.latest && <button className="wb-button" type="button" disabled={busy} onClick={()=>void send(state.ready ? "install" : "download")}>
+        {state.ready ? state.hot ? "立即热更新" : "安装并重启" : `下载 ${state.latest}`}</button>}
+      <button className="wb-inline-action" type="button" disabled={busy} onClick={()=>void send("local")}>选择本地安装包…</button>
+    </div>
+  </section>;
 }
 
 function ReaderControls() {
@@ -48,6 +99,7 @@ function ReaderControls() {
     <Switch label="启动 Whyboard 时自动打开伴读" checked={!!state?.startup} disabled={!state || pending}
       onChange={()=>void update(state?.startup ? "startup:0" : "startup:1")}/>
     {error && <p role="alert">{error}</p>}
+    <Updates readerClosed={state?.running===false}/>
   </>;
 }
 
