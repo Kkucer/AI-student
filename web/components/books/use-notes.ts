@@ -6,6 +6,7 @@ import { readSessions, useSessions } from "@/components/why/library";
 import { readLearningMemory, useLearningMemory } from "@/lib/learning-agent/memory";
 import { clipText, useCompanion } from "@/lib/companion";
 import { noteCatalog, noteId, type Source } from "./store";
+import { personalChange, personalNotes } from "./personal";
 
 export function useNotes(){
   const sessions=useSessions();
@@ -16,9 +17,10 @@ export function useNotes(){
   useEffect(()=>{
     function changed(){refresh(v=>v+1);}
     window.addEventListener("storage",changed);
-    return ()=>window.removeEventListener("storage",changed);
+    window.addEventListener(personalChange,changed);
+    return ()=>{window.removeEventListener("storage",changed);window.removeEventListener(personalChange,changed);};
   },[]);
-  return useMemo(()=>({version,...withReading(noteCatalog([...sessions,...concepts],memory),reading)}),[concepts,sessions,memory,version,reading]);
+  return useMemo(()=>({version,...personalNotes(withReading(noteCatalog([...sessions,...concepts],memory),reading))}),[concepts,sessions,memory,version,reading]);
 }
 
 function withReading({rows,byId}:ReturnType<typeof noteCatalog>,reading:ReturnType<typeof useCompanion>){

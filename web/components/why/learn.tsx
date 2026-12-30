@@ -5,7 +5,7 @@ import { InlineMath } from "@/components/inline-math";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUp, BookOpenText, History, LoaderCircle, NotebookText, Plus } from "lucide-react";
+import { ArrowRight, ArrowUp, WandSparkles, History, LoaderCircle, NotebookText, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { TeachMini } from "@/components/teach/mini";
@@ -258,8 +258,8 @@ function LearningHistory({sessions,concepts,drafts,openScript}:StudyRows & {draf
   return <section className="wb-learning-history" aria-label="学习记录">
     <div className="wb-history-heading">
       <h2>学习记录</h2>
-      <Link href="/library"><NotebookText size={16} aria-hidden="true"/>主题笔记</Link>
-      <Link href="/library?view=books"><BookOpenText size={16} aria-hidden="true"/>个人教材</Link>
+      <Link href="/library"><NotebookText size={16} aria-hidden="true"/>全部笔记</Link>
+      <Link href="/library?view=organize"><WandSparkles size={16} aria-hidden="true"/>AI 整理笔记</Link>
     </div>
     <ul>{rows.map(row=>{
       if("prompts" in row)return <li key={"script:"+row.id}><button type="button" onClick={()=>openScript(row.id)}>

@@ -1,45 +1,67 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpenText, Search } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowLeft, ArrowRight, Clock3, ListTree, Search } from "lucide-react";
+import { useLearningMemory } from "@/lib/learning-agent/memory";
+import { useAtlasAdjustments } from "@/lib/knowledge-atlas/adjustment-store";
 import { InlineMath } from "@/components/inline-math";
-import { NoteBody } from "./reader";
-import { noteHref } from "./store";
+import { NoteReader } from "./note-editor";
+import { noteHref, type Source } from "./store";
+import { bySubject } from "./order";
 import { useNotes } from "./use-notes";
-import { NoteQuestions } from "../reading-review";
+
+const preference="whyboard:note-order:v1";
+function NoteIndex({rows,missing}:{rows:Source[];missing:boolean}){
+  const [query,setQuery]=useState("");
+  const [grouped,setGrouped]=useState(()=>{try{return localStorage.getItem(preference)==="subject";}catch{return false;}});
+  const memory=useLearningMemory();
+  const {settings}=useAtlasAdjustments();
+  const groups=useMemo(()=>grouped?bySubject(rows,memory,settings):[{subject:"",items:rows.map(row=>({row,depth:Infinity,parents:""}))}],[grouped,rows,memory,settings]);
+  const search=query.trim().toLowerCase();
+  const matches=groups.map(({subject,items})=>({subject,items:items.filter(({row})=>(subject+row.subject+row.title).toLowerCase().includes(search))})).filter(g=>g.items.length);
+  function sort(value:boolean){
+    setGrouped(value);
+    try{localStorage.setItem(preference,value?"subject":"recent");}catch{ /* Keep the selection for this view. */ }
+  }
+  return <section className="bk-editor bk-index" aria-label="全部笔记">
+    {missing && <p role="status">找不到这份笔记，请从本机的笔记中选择。</p>}
+    <div className="bk-bar">
+      <div className="bn-sort" role="group" aria-label="笔记排序">
+        <button className="bk-link" aria-pressed={!grouped} onClick={()=>sort(false)}><Clock3 size={15}/>最近更新</button>
+        <button className="bk-link" aria-pressed={grouped} onClick={()=>sort(true)}><ListTree size={16}/>学科与前后置</button>
+      </div>
+      <label className="bk-search"><Search size={16}/><input type="search" aria-label="搜索笔记" placeholder={`搜索 ${rows.length} 篇笔记`} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+    </div>
+    {!matches.length && <p role="status">{rows.length ? "没有匹配的笔记" : <>学习一个主题或导入资料后，笔记会自动出现在这里。<Link className="bk-link" href="/learn">开始学习<ArrowRight size={15}/></Link></>}</p>}
+    {matches.map(({subject,items})=><div key={subject} className="bn-group">
+      {grouped && <h2>{subject}<small>{items.length}</small></h2>}
+      {items.map(({row,depth,parents})=><Link className="bk-note-row" key={row.id} href={noteHref(row.id)}>
+        <span>{grouped?Number.isFinite(depth)?`第 ${depth+1} 层`:"未关联":row.subject}</span>
+        <strong><InlineMath text={row.title}/></strong>
+        {parents && <small className="bn-parents" title={parents}>先修：{parents}</small>}
+        {!grouped && !!row.updated && <time>{new Date(row.updated).toLocaleDateString("zh-CN")}</time>}
+        <ArrowRight size={16}/>
+      </Link>)}
+    </div>)}
+  </section>;
+}
 
 export function Notes({id}:{id?:string}){
-  const {rows,byId}=useNotes();
-  const [query,setQuery]=useState("");
+  const {rows,byId,personal,originals}=useNotes();
   const source=id ? byId.get(id) : undefined;
-  const matches=rows.filter(row=>(row.subject+row.title).toLowerCase().includes(query.trim().toLowerCase()));
   return <>
     {id && <div className="bk-bar bk-control">
       <Link className="bk-link" href="/library"><ArrowLeft size={16}/>全部笔记</Link>
-      <Link className="bk-link" href="/library?view=books"><BookOpenText size={16}/>个人教材</Link>
     </div>}
-    {source ? <article className="bk-document bk-single">
-      <h1><InlineMath text={source.title}/></h1>
-      <NoteBody source={source} includeWork/>
-      <NoteQuestions note={source}/>
-      <div className="bk-row bk-control">
+    {source ? <NoteReader source={source} original={originals.get(source.id)} personal={personal.get(source.id)}>
+      {(source.href || source.topicId || source.sections.some(section=>section.id.startsWith("clip:"))) && <div className="bk-row bk-control">
         {source.href && <Link className="bk-link" href={source.href}>继续学习<ArrowRight size={15}/></Link>}
         {!source.href && source.topicId && <Link className="bk-link" href={`/learn?topic=${encodeURIComponent(source.topicId)}`}>学习这个知识点<ArrowRight size={15}/></Link>}
         {!source.href && !source.topicId && source.sections.some(section=>section.id.startsWith("clip:")) &&
           <Link className="bk-link" href={`/learn?topic=${encodeURIComponent(source.id.slice(5))}`}>学习这个知识点<ArrowRight size={15}/></Link>}
         {source.topicId && !source.topicId.startsWith("pending-") && <Link className="bk-link" href={`/map?view=review&topic=${encodeURIComponent(source.topicId)}`}>复习这个知识点<ArrowRight size={15}/></Link>}
-      </div>
-    </article> : <section className="bk-editor bk-index" aria-label="主题笔记">
-      {id && <p role="status">找不到这份笔记，请从本机的笔记中选择。</p>}
-      <div className="bk-bar">
-        <h2>全部笔记 <small>{rows.length}</small></h2>
-        <label className="bk-search"><Search size={16}/><input type="search" aria-label="搜索笔记" placeholder="按学科或主题查找" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      </div>
-      {!matches.length && <p role="status">{rows.length ? "没有匹配的笔记" : <>学习一个主题或导入资料后，笔记会自动出现在这里。<Link className="bk-link" href="/learn">开始学习<ArrowRight size={15}/></Link></>}</p>}
-      {matches.map(item=><Link className="bk-note-row" key={item.id} href={noteHref(item.id)}>
-        <span>{item.subject}</span><strong><InlineMath text={item.title}/></strong><ArrowRight size={16}/>
-      </Link>)}
-    </section>}
+      </div>}
+    </NoteReader> : <NoteIndex rows={rows} missing={!!id}/>}
   </>;
 }

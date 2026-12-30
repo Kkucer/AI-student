@@ -123,9 +123,9 @@ export function parseBoardRequest(input: unknown): BoardRequest {
       return {id:item.id,title:item.title,text:item.text};
     });
     if(input.action==="composeBook"){
-      if(!hasOnly(input,["action","source","divide","focus","lessons"]) || typeof divide!=="boolean" ||
+      if(!hasOnly(input,["action","source","divide","focus","lessons","target"]) || (input.target!==undefined && input.target!=="markdown") || typeof divide!=="boolean" ||
         !(focus==="" || readable(focus,500)))return invalid();
-      return {action:"composeBook",source,divide,focus,lessons:materials};
+      return {action:"composeBook",source,divide,focus,lessons:materials,...(input.target==="markdown" && {target:"markdown" as const})};
     }
     if(!hasOnly(input,["action","source","book","title","lessons"]) || !readable(book,140) || !readable(title,140))return invalid();
     return {action:"chapter",source,book,title,lessons:materials};

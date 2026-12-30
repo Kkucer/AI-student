@@ -21,6 +21,29 @@ const {companionAction}=require("../lib/companion.ts");
 const {readLearningMemory,recordLearning}=require("../lib/learning-agent/memory.ts");
 const {recentNotes}=require("../components/books/use-notes.ts");
 const {noteCatalog}=require("../components/books/store.ts");
+const {bySubject}=require("../components/books/order.ts");
+const {emptyAdjustments}=require("../lib/knowledge-atlas/adjustments.ts");
+
+test("按先修深度排列已有笔记，保留本机关系调整、同层时间顺序和未关联笔记",()=>{
+  const memory=["C","B","A"].map((id,i)=>({topicId:id,title:id,subject:"数学",parentIds:i===2?[]:[i===0?"B":"A"],lastAt:1,status:"learned"}));
+  const rows=["C","B","A","md:1","md:2"].map((id,i)=>({id,title:id,topicId:i<3?id:undefined,updated:5-i,subject:"数学"}));
+  rows.push({id:"md:3",title:"叉积的几何意义",subject:"整理笔记"},{id:"md:4",title:"向量",subject:"数学"});
+  const order=(settings)=>bySubject(rows,memory,settings)[0].items.map(i=>i.row.id);
+  assert.deepEqual(order(emptyAdjustments),["A","md:4","B","md:3","C","md:1","md:2"]);
+  assert.deepEqual(order({removed:[],relations:[{from:"C",to:"B",kind:"prerequisite"}]}),["C","A","md:4","B","md:3","md:1","md:2"]);
+  assert.deepEqual(order({removed:[{id:"B",title:"B",subject:"数学",namesakes:[]}],relations:[]}),["C","A","md:4","md:3","B","md:1","md:2"]);
+  const other=bySubject([{...rows[0],subject:"物理"}],memory,emptyAdjustments)[0];
+  assert.equal(other.subject,"物理");assert.equal(other.items[0].parents,"");
+  assert.equal(rows[0].id,"C");
+});
+
+test("两份独立整理稿按核心概念关联，不引入不存在的先修笔记或跨学科同名条目",()=>{
+  const note=(id,name,prerequisites,subject="计算机")=>({id,title:"课内整理 "+id,topic:{name,prerequisites},subject});
+  const rows=[note("md:2","最小生成树",["割","未学主题"]),note("md:1","割",[]),note("md:3","割",[],"数学")];
+  const groups=bySubject(rows,[],emptyAdjustments);
+  assert.deepEqual(groups.map(g=>g.subject),["数学","计算机"]);
+  assert.deepEqual(groups[1].items.map(i=>[i.row.id,i.depth,i.parents]),[["md:1",0,""],["md:2",1,"割"]]);
+});
 const storeKey="whyboard:companion:v1";
 const read=()=>JSON.parse(storage.getItem(storeKey));
 const call=(payload,signal=new AbortController().signal)=>companionAction(payload,signal);

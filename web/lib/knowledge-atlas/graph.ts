@@ -133,10 +133,8 @@ export interface PlacedAtlas {
   height: number;
 }
 
-/** Longest prerequisite depth fixes every edge's direction. Primary subtrees reserve disjoint leaf rows. */
-export function placeAtlas(atlas: Atlas, { packIsolated = false } = {}): PlacedAtlas {
-  const { nodes, edges } = atlas;
-  const byId = new Map(nodes.map(node => [node.id, node]));
+/** Topological order and longest prerequisite depth, shared by the map and notebook. */
+export function prerequisiteOrder({nodes,edges}:Atlas) {
   const outgoing = new Map(nodes.map(node => [node.id, [] as string[]]));
   const remaining = new Map(nodes.map(node => [node.id, node.parentIds.length]));
   const rank = new Map(nodes.map(node => [node.id, 0]));
@@ -151,6 +149,13 @@ export function placeAtlas(atlas: Atlas, { packIsolated = false } = {}): PlacedA
       if (left === 0) ordered.push(to);
     }
   }
+  return {ordered,rank};
+}
+
+export function placeAtlas(atlas: Atlas, { packIsolated = false } = {}): PlacedAtlas {
+  const { nodes, edges } = atlas;
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const {ordered,rank}=prerequisiteOrder(atlas);
   const tree = new Map(nodes.map(node => [node.id, [] as string[]]));
   const primaryParent = new Map<string, string>();
   const rootOf = new Map<string, string>();

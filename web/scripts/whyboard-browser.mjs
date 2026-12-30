@@ -121,10 +121,10 @@ try {
     if(width===390) await capture("mobile");
   }
   await page.setViewportSize({width:1440,height:900});
-  await viaMenu("笔记与教材");
+  await viaMenu("笔记");
   await page.getByLabel("搜索笔记").waitFor();
   const activeNav=page.locator('.wb-section-nav a[aria-current=page]');
-  assert.equal(await activeNav.innerText(),"笔记与教材");
+  assert.equal(await activeNav.innerText(),"笔记");
   assert.equal(await activeNav.evaluate(el=>getComputedStyle(el).outlineStyle),"none");
   await page.keyboard.press("Tab");
   assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),"/map");
@@ -139,8 +139,8 @@ try {
   await page.keyboard.press("Tab");
   assert.ok(await noteSearch.evaluate(el=>el===document.activeElement));
   assert.notEqual(await searchOutline(),"none");
-  await page.getByRole("link",{name:"个人教材",exact:true}).click();
-  await button("生成整理稿").waitFor();
+  await page.getByRole("link",{name:"AI 整理笔记",exact:true}).click();
+  await button("生成笔记").waitFor();
   assert.equal(await page.locator('.bk-heading [aria-current=page]').evaluate(el=>getComputedStyle(el).outlineStyle),"none");
   await viaMenu("学习");
   await page.getByRole("heading",{name:"今天想学什么？"}).waitFor();
@@ -481,6 +481,7 @@ try {
     localStorage.setItem("whyboard:writing-mode:v1","source");
     localStorage.setItem("whyboard:teach:v1:fixture","{}");
     localStorage.setItem("whyboard:books:v1","[]");
+    localStorage.setItem("whyboard:markdown:v1:md:test",JSON.stringify({id:"md:test",remarks:[{text:"批注"}]}));
     localStorage.setItem("whyboard:reader-ready:v1",JSON.stringify({id:crypto.randomUUID(),concept:true,title:"伴读讲解"}));
     sessionStorage.setItem("whyboard:question-draft:v1","测试草稿");
     sessionStorage.setItem("whyboard:answer-draft:v1:mock:main-0","测试作答草稿");

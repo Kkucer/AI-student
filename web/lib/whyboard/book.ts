@@ -1,9 +1,16 @@
-import type { BookReply } from "./types";
+import type { BookReply, NoteTopic } from "./types";
 import { hasOnly, isRecord, readable } from "./validation";
+
+export function isNoteTopic(value:unknown):value is NoteTopic{
+  return isRecord(value) && hasOnly(value,["name","prerequisites"]) && readable(value.name,80) && Array.isArray(value.prerequisites) &&
+    value.prerequisites.length<=6 && value.prerequisites.every(name=>readable(name,80));
+}
 
 // A single source can inform several chapters. Every selected source must be accounted for.
 export function isBookDraft(value:unknown,divide:boolean,ids:string[]):value is BookReply {
-  if(!isRecord(value) || value.kind!=="book" || !hasOnly(value,["kind","title","parts"]) || !readable(value.title,140) ||
+  if(!isRecord(value) || value.kind!=="book" || !hasOnly(value,["kind","title","parts","subject","topic"]) || !readable(value.title,140) ||
+    (value.topic!==undefined && !isNoteTopic(value.topic)) ||
+    (value.subject!==undefined && !readable(value.subject,60)) ||
     !Array.isArray(value.parts) || (divide ? value.parts.length<2 || value.parts.length>8 : value.parts.length!==1))return false;
   const used=new Set<string>(),titles=new Set<string>(),bodies=new Set<string>();
   for(const part of value.parts){

@@ -298,6 +298,23 @@ function descendants(element: Element, name: string) {
   return Array.from(element.getElementsByTagNameNS("*", name));
 }
 
+/** Text-only import for the notebook, including when no desktop converter is installed. */
+export async function wordParagraphs(file:File,signal:AbortSignal){
+  const {unzipSync}=await import("fflate");
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  signal.throwIfAborted();
+  let size=0;
+  const path="word/document.xml";
+  const parts=unzipSync(bytes,{filter:entry=>{
+    if(entry.name!==path)return false;
+    size+=entry.originalSize;
+    if(size>maxArchiveXmlBytes)throw new Error("讲义过大，请拆分后导入。");
+    return true;
+  }});
+  const root=xml(parts[path],"Word 正文");
+  return descendants(root,"p").map(p=>descendants(p,"t").map(t=>t.textContent).join("").trim()).filter(Boolean).join("\n\n");
+}
+
 function attr(element: Element | undefined, name: string) {
   return element?.getAttribute(name) ?? "";
 }

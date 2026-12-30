@@ -106,8 +106,9 @@ export type ChapterSource={id:string;title:string;text:string};
 export type ChapterRequest=StudyContext & {source:"model";action:"chapter";book:string;title:string;lessons:ChapterSource[]};
 export type ChapterOutline={title:string;introduction:string;order:{id:string;lead:string}[];summary:string};
 export type ChapterReply={kind:"chapter";outline:ChapterOutline};
-export type BookRequest=StudyContext & {source:"model";action:"composeBook";divide:boolean;focus:string;lessons:ChapterSource[]};
-export type BookReply={kind:"book";title:string;parts:{title:string;body:string;ids:string[]}[]};
+export type BookRequest=StudyContext & {source:"model";action:"composeBook";divide:boolean;focus:string;lessons:ChapterSource[];target?:"markdown"};
+export type NoteTopic={name:string;prerequisites:string[]};
+export type BookReply={kind:"book";title:string;subject?:string;topic?:NoteTopic;parts:{title:string;body:string;ids:string[]}[]};
 export type ReadingRequest = StudyContext & {source:"model";action:"reading"} & (
   | {mode:"organize"; selections:string[]}
   | {mode:"annotate"; question:string; lines:string[]; history?:ChatTurn[]; cropPng?:string; screen?:true; topics?:string[]}

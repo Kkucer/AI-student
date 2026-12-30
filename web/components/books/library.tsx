@@ -1,22 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, NotebookText } from "lucide-react";
+import { NotebookText, WandSparkles } from "lucide-react";
 import { useHydrated } from "@/components/why/library";
 import { Notes } from "./notes";
-import { Books } from "./shelf";
+import { OrganizeNotes } from "./compose";
 import "./shelf.css";
+import "./personal.css";
 
-export function Library({books,note}:{books:boolean;note?:string}){
+export function Library({note,organize}:{note?:string;organize:boolean}){
   const ready=useHydrated();
   return <section className="wb-wrap bk-shelf">
-    {(books || !note) && <header className="bk-heading bk-control">
-      <h1>笔记与教材</h1>
-      <nav aria-label="笔记与教材">
-        <Link href="/library" aria-current={!books ? "page" : undefined}><NotebookText size={16}/>主题笔记</Link>
-        <Link href="/library?view=books" aria-current={books ? "page" : undefined}><BookOpen size={16}/>个人教材</Link>
+    {(organize || !note) && <header className="bk-heading bk-control">
+      <h1>我的笔记</h1>
+      <nav aria-label="我的笔记">
+        <Link href="/library" aria-current={!organize?"page":undefined}><NotebookText size={16}/>全部笔记</Link>
+        <Link href="/library?view=organize" aria-current={organize?"page":undefined}><WandSparkles size={16}/>AI 整理笔记</Link>
       </nav>
     </header>}
-    {!ready ? <p role="status">正在读取本机记录…</p> : books ? <Books/> : <Notes key={note} id={note}/>}
+    {!ready ? <p role="status">正在读取本机记录…</p> : organize ? <OrganizeNotes/> : <Notes key={note} id={note}/>}
   </section>;
 }

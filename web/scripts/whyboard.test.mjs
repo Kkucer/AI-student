@@ -2044,6 +2044,14 @@ test("笔记整理只发送选材和重点，按选择生成连贯正文或可�
   for(const [divide,parts] of [[false,[article]],[true,chapters]]){
     assert.deepEqual(await (await send(divide,parts)).json(),{kind:"book",title,parts});
   }
+  const topic={name:"最小生成树",prerequisites:["割"]};
+  const markdown=await post({...request,target:"markdown"},{...defaultServices(),invoke:async(_,q)=>{
+    assert.deepEqual(q.input,{lessons,divide:false,focus:request.focus});
+    assert.match(q.instructions,/个人猜想/);
+    return {title,subject:"算法",topic,parts:[article]};
+  }});
+  assert.deepEqual(await markdown.json(),{kind:"book",title,subject:"计算机",topic,parts:[article]});
+  assert.equal((await post({...request,target:"unsupported"})).status,400);
   for(const parts of [[],chapters,[{...article,body:"# 第一章\n只有标题"}],[{...article,body:""}],
     [{...article,ids:["a"]}],[{...article,ids:["a","a","b"]}],[{...article,ids:["a","b","c"]}]]){
     assert.equal((await send(false,parts)).status,502);

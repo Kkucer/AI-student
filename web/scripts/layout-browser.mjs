@@ -106,11 +106,11 @@ try {
     await page.goto("/library");
     await page.locator(".bk-heading h1").waitFor();
     await track(".bk-heading h1",".bk-heading nav");
-    for(const name of ["个人教材","主题笔记"]) {
+    for(const name of ["AI 整理笔记","全部笔记"]) {
       await page.locator(".bk-heading a",{hasText:name}).click();
       await page.locator(".bk-heading a[aria-current]",{hasText:name}).waitFor();
     }
-    await verify("笔记与教材");
+    await verify("我的笔记");
     await page.goto("/learn");
     await page.locator('.wb-status-dot[data-active="true"]').waitFor();
     const input=page.locator("#wb-question-input");

@@ -14,7 +14,7 @@ function text(value: string | string[] | undefined) { return typeof value === "s
 
 export default async function LearnPage({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
-  if(query.books==="1")redirect("/library?view=books");
+  if(query.books==="1")redirect("/library?view=organize");
   const note=text(query.note);
   if(note)redirect("/library?note="+encodeURIComponent(note));
   if(query.notes==="1")redirect("/library");

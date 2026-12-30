@@ -62,7 +62,7 @@ export function HomeDashboard() {
 
     <nav className="wb-home-shortcuts" aria-label="其他学习工具">
       <Link href="/map"><Network size={17} aria-hidden="true"/><span><strong>知识图谱</strong><small>查看知识点之间的联系</small></span><ArrowUpRight size={16} aria-hidden="true"/></Link>
-      <Link href="/library"><BookOpen size={17} aria-hidden="true"/><span><strong>笔记与教材</strong><small>按知识点阅读笔记，整理个人教材</small></span><ArrowUpRight size={16} aria-hidden="true"/></Link>
+      <Link href="/library"><BookOpen size={17} aria-hidden="true"/><span><strong>笔记</strong><small>按学科阅读，或用 AI 整理课堂材料</small></span><ArrowUpRight size={16} aria-hidden="true"/></Link>
     </nav>
   </div>;
 }

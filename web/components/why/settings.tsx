@@ -194,7 +194,7 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
 }
 
 const learningKeys = new Set(["whyboard:books:v1", "whyboard:atlas-reorganizations:v1", "whyboard:sessions:v1", "whyboard:concept:sessions:v1", "whyboard:exam-plan:v1", "whyboard:reader-ready:v1"]);
-const learningPrefixes = ["whyboard:teach:v1:", "whyboard:desk:v1:", "whyboard:desk:v2:", "whyboard:concept:notes:v1:", "whyboard:memory:v1:event:", "whyboard:exam-paper:v1:"];
+const learningPrefixes = ["whyboard:markdown:v1:", "whyboard:teach:v1:", "whyboard:desk:v1:", "whyboard:desk:v2:", "whyboard:concept:notes:v1:", "whyboard:memory:v1:event:", "whyboard:exam-paper:v1:"];
 
 function LearningReset() {
   const [confirm,setConfirm]=useState(false);
@@ -210,7 +210,7 @@ function LearningReset() {
   }
   return <section aria-label="学习数据" className="wb-learning-reset">
     {confirm ? <>
-      <p>清空当前浏览器的学习记录、讲稿、个人教材、图谱、复习进度和往期考卷后无法恢复。模型连接会保留。</p>
+      <p>清空当前浏览器的学习记录、笔记与批注、讲稿、图谱、复习进度和往期考卷后无法恢复。模型连接会保留。</p>
       <div className="wb-form-actions">
         <button type="button" className="wb-quiet-button" onClick={()=>{setConfirm(false);setError(false);}}>取消</button>
         <button type="button" className="wb-quiet-button" onClick={clear}>确认清空学习数据</button>
