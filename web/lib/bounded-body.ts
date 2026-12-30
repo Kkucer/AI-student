@@ -6,6 +6,39 @@ export class BodyReadError extends Error {
   }
 }
 
+/** Keep the byte limit and concurrency reservation until EOF, cancellation or deadline. */
+export function boundedStream(body:ReadableStream<Uint8Array>,limit:number,signal:AbortSignal,release:()=>void){
+  const reader=body.getReader();
+  let size=0,closed=false;
+  function finish(){
+    if(closed)return;
+    closed=true;
+    signal.removeEventListener("abort",abort);
+    void reader.cancel().catch(()=>{});
+    release();
+  }
+  let sink:ReadableStreamDefaultController<Uint8Array>;
+  function abort(){sink.error(new BodyReadError(408));finish();}
+  return new ReadableStream<Uint8Array>({
+    start(controller){
+      sink=controller;
+      if(signal.aborted)abort();
+      else signal.addEventListener("abort",abort,{once:true});
+    },
+    async pull(controller){
+      try {
+        const part=await reader.read();
+        if(closed)return;
+        if(part.done){controller.close();finish();return;}
+        size+=part.value.byteLength;
+        if(size>limit)throw new BodyReadError(413);
+        controller.enqueue(part.value);
+      }catch(error){controller.error(error);finish();}
+    },
+    cancel:finish,
+  });
+}
+
 export async function readBoundedBody(source: Request | Response, limit: number, timeoutMs = source instanceof Request ? 15_000 : undefined) {
   if (Number(source.headers.get("content-length")) > limit) {
     void source.body?.cancel().catch(() => {});

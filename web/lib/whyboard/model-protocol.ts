@@ -17,7 +17,11 @@ const pair = object({title:string,body:string});
 const draftSchema = object({title:string,hint:string,result:string,conclusion:string});
 // Structured-output providers typically emit properties in schema order.
 const lessonKind=select("derivation","concept");
-const lessonFields={title:string,answer:string,sections:array(pair),subject:select(...subjectChoices),prerequisites:array(pair),suggestions:array(string),links:array(string)};
+const bodyFields={title:string,answer:string,sections:array(pair)};
+export const supportFields={subject:select(...subjectChoices),prerequisites:array(pair),suggestions:array(string),links:array(string)};
+const lessonFields={...bodyFields,...supportFields};
+export const lectureSchema=object({message:string,kind:lessonKind,...bodyFields});
+export const routedLectureSchema=object({pages:array(select(...pageKinds)),kind:lessonKind,message:string,...bodyFields});
 export const startSchema = object({message:string,kind:lessonKind,...lessonFields});
 export const findingsSchema=object({conclusions:array(string),complete:{type:"boolean"}});
 export const reviewProofSchema=object({...findingsSchema.properties,feedback:string,hasMistake:{type:"boolean"},prerequisiteMistakes:prerequisiteMistakeSchema});
@@ -112,16 +116,22 @@ export function parseDrafts(value:unknown,min:number,max:number):Omit<Step,"id">
   if (new Set(result.map(step=>step.result)).size!==result.length) return invalidOutput("模型重复给出了同一个推导步骤");
   return result;
 }
-export function parseStart(value:unknown,question:string,mode:StudyMode,withConcept=false):StartReply {
+export function readLessonSupport(raw:Record<string,unknown>){
+  return {subject:standardSubject(outputText(raw.subject,60)),prerequisiteNotes:fields(raw.prerequisites,0,6,600),
+    suggestions:list(raw.suggestions,1,4,180),links:list(raw.links,1,6,60)};
+}
+export function parseStart(value:unknown,question:string,mode:StudyMode,withConcept=false,lectureOnly=false):StartReply {
   if (!isRecord(value) || !hasOnly(value,[...Object.keys(startSchema.properties),"steps"])) return invalidOutput();
   // Some JSON adapters omit empty fields belonging to the other mode.
-  const raw:Record<string,unknown>={...value,prerequisites:value.prerequisites ?? [],
+  const raw:Record<string,unknown>={...value,prerequisites:lectureOnly ? [] : value.prerequisites ?? [],
     ...(value.kind==="concept" && {steps:value.steps ?? [],answer:value.answer ?? ""}),
     ...(value.kind==="derivation" && {steps:value.steps ?? [],message:value.message ?? "",sections:value.sections ?? []})};
   if (!Array.isArray(raw.steps) || !Array.isArray(raw.sections) || !Array.isArray(raw.prerequisites)) return invalidOutput();
   if (mode!=="auto" && raw.kind!==mode) return invalidOutput("模型返回的学习类型与所选模式不一致");
   const overview=typeof raw.message==="string" && raw.message.trim() && raw.message.length<=460 ? outputMarkdown(raw.message,460) : undefined;
-  const common={question,...(overview && {overview}),title:outputText(raw.title,80),subject:standardSubject(outputText(raw.subject,60)),source:"model" as const,suggestions:list(raw.suggestions,1,4,180),links:list(raw.links,1,6,60)};
+  const common={question,...(overview && {overview}),title:outputText(raw.title,80),source:"model" as const,
+    ...(lectureOnly ? {subject:standardSubject("其他"),suggestions:[],links:[]} :
+      {subject:standardSubject(outputText(raw.subject,60)),suggestions:list(raw.suggestions,1,4,180),links:list(raw.links,1,6,60)})};
   if (raw.kind==="concept" && !raw.steps.length && raw.answer==="") {
     const prerequisiteNotes=fields(raw.prerequisites,0,6,600);
     return {kind:"concept",message:outputMarkdown(raw.message,2000),plan:{...common,id:`concept-model-${randomUUID()}`,prerequisites:prerequisiteNotes.map(note=>note.title),prerequisiteNotes,sections:fields(raw.sections,2,7,2200).map((section,i)=>({...section,id:`s${i+1}`}))}};

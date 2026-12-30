@@ -41,13 +41,13 @@ test("abandoned leases expire, consumed calls stay charged",t=>{
   assert.equal(ledger.admit("call","a","demo",rule,150000),null);
   assert.ok(ledger.admit("call","b","demo",rule,150000));
 });
-test("40 and 20 calls are independent for each visitor, even past 200 total calls",t=>{
+test("80 and 40 calls are independent for each visitor, even past 400 total calls",t=>{
   const {db,ledger}=setup(t);
-  const rule={...caps,dailyLimits:{"deepseek-flash":40,"gpt-6.2-sol":20}};
+  const rule={...caps,dailyLimits:{"deepseek-flash":80,"gpt-6.2-sol":40}};
   const midnight=Date.parse("2026-12-31T00:00:00+08:00");
   db.exec(`INSERT INTO daily VALUES(${Math.floor((midnight-1+28800000)/86400000)},'*',100)`);
   for(const visitor of ["a","b","c","d"]) {
-    let time=midnight-4000000;
+    let time=midnight-8000000;
     for(const [model,limit] of Object.entries(rule.dailyLimits)) {
       for(let i=0;i<limit;i++) {
         const lease=ledger.admit("call",visitor,model,rule,time+=61000);

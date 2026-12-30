@@ -43,8 +43,8 @@ try{
   assert.doesNotMatch(await page.locator(".wb-plan").innerText(),/DeepSeek 直连|xhyapi\.com|长篇材料建议分段提交|全站上限/);
   assert.ok(await radio("DeepSeek Flash").isChecked());
   assert.ok(await radio("GPT-6.2 Sol").isEnabled());
-  assert.match(await radio("DeepSeek Flash").locator("..").innerText(),/每天 40 次/);
-  assert.match(await radio("GPT-6.2 Sol").locator("..").innerText(),/每天 20 次/);
+  assert.match(await radio("DeepSeek Flash").locator("..").innerText(),/每天 80 次/);
+  assert.match(await radio("GPT-6.2 Sol").locator("..").innerText(),/每天 40 次/);
   await learn.goto("/learn");await learn.getByText("选择模型",{exact:true}).waitFor();
   await learn.getByLabel("学习问题",{exact:true}).fill("保留这道题");
   await type.selectOption("api");await page.getByLabel("供应商名称").fill("未保存的供应商");

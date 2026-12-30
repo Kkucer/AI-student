@@ -150,7 +150,7 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
 
   // Compatible gateways do not all implement native structured output. Include the
   // schema in the instruction and keep the same validation after parsing the reply.
-  const system = (custom || plan) && format ? instructions + "\n只返回符合下方 JSON Schema 的完整 JSON 对象，不要复述 Schema、添加代码围栏或额外说明。用双引号，转义字符串内的换行、引号和公式反斜杠。\n" + JSON.stringify(format.schema) : instructions;
+  const system = (custom || plan) && format ? instructions + "\n只返回符合此 Schema 的 JSON 对象，不加围栏或说明。转义换行、引号和公式反斜杠。\n" + JSON.stringify(format.schema) : instructions;
   const body = protocol === "chat" ? {
     model, max_tokens:maxOutputTokens, stream:false,
     messages:[{role:"system",content:system},{role:"user",content:images.length ? [
@@ -202,7 +202,8 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
       if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized,onBuffered);
       return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
     };
-    response=await send(!credential.sharedQuota && (plan || !!request.onText));
+    const canStream=!credential.sharedQuota || (format && ["whyboard_start","whyboard_ask","whyboard_concept_ask"].includes(format.name));
+    response=await send(plan || (!!canStream && !!request.onText));
     // Some compatible gateways reject the stream option before generation starts.
     if(!credential.sharedQuota && !plan && request.onText && [400,406,415,422,501].includes(response.status)){
       await response.body?.cancel().catch(()=>{});
@@ -239,11 +240,11 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     if(plan){
       if(!response.body)throw new StreamFailure("empty");
       return await readModelStream(response.body,"responses",request.onText ?? (()=>{}),signal,
-        ()=>request.onDelivery?.("reasoning"),kind=>request.onDelivery?.(kind));
+        ()=>request.onDelivery?.("reasoning"),kind=>request.onDelivery?.(kind),true);
     }
     if(request.onText && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
       request.onDelivery?.("stream");
-      return await readModelStream(response.body,protocol,request.onText ?? (()=>{}),signal,()=>request.onDelivery?.("reasoning"));
+      return await readModelStream(response.body,protocol,request.onText ?? (()=>{}),signal,()=>request.onDelivery?.("reasoning"),undefined,!credential.sharedQuota);
     }
     onBuffered();
     const result = await response.json() as ModelOutput | null;
@@ -316,6 +317,10 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
       failure.message="接收 ChatGPT 回复时连接中断或数据无法读取（CG-05）。请检查网络和系统代理。";
       throw failure;
     }
+    // A socket closing mid-stream is a transport failure. Replaying as a
+    // format correction could charge twice for the same generation.
+    if(credential.sharedQuota || response.headers.get("content-type")?.toLowerCase().includes("text/event-stream"))
+      throw transportFailure("unavailable");
     throw transportFailure("invalid-output");
   }
 }

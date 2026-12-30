@@ -46,13 +46,20 @@ const buttons=["这一步怎么得到的？","为什么要做这个变换？","�
 let gate=Promise.withResolvers();
 let cancelled=0;
 let hold=true;
+let supportCalls=0;
 const services={
   board:new ModelBoard(),loadSession:async()=>({owner:"test",credential:{model:"test-only",provider:"openai",apiKey:"test-only-unused-key"}}),
   invoke:async(_,call)=>{
-    if(call.name==="whyboard_atlas_compare")return {connections:[]};
+    if(call.name==="whyboard_support"){
+      supportCalls++;
+      assert.equal(call.input.current.content,proof.answer);
+      const {subject,prerequisites,suggestions,links}=proof;
+      return {subject,prerequisites,suggestions,links,connections:[]};
+    }
     const lesson=call.name==="whyboard_start";
     assert.equal(typeof call.onText,"function");
-    const result=lesson ? proof : {message:"在固定端点下，先对 $L$ 取一阶变分，再对速度项分部积分。"};
+    if(lesson)assert.deepEqual(call.schema.required,["message","kind","title","answer","sections"]);
+    const result=lesson ? {message:proof.message,kind:proof.kind,title:proof.title,answer,sections:[]} : {message:"在固定端点下，先对 $L$ 取一阶变分，再对速度项分部积分。"};
     const raw=JSON.stringify(result);
     const at=lesson ? raw.indexOf("等式左侧") : raw.indexOf("再对");
     assert.ok(at>0);
@@ -70,7 +77,7 @@ const services={
 const api=createServer(async(req,res)=>{
   try{
     res.setHeader("Access-Control-Allow-Origin",base.origin);
-    res.setHeader("Access-Control-Allow-Headers","Accept, Content-Type");
+    res.setHeader("Access-Control-Allow-Headers","Accept, Content-Type, X-Whyboard-Lesson");
     if(req.method==="OPTIONS"){res.writeHead(204);res.end();return;}
     assert.equal(req.url,"/api/whyboard");
     const parts=[];
@@ -81,7 +88,7 @@ const api=createServer(async(req,res)=>{
     if(input.action==="prepare" && input.stage==="atlas")await atlasReady.promise;
     const abort=new AbortController();
     res.on("close",()=>{if(!res.writableEnded)abort.abort();});
-    const response=await handleBoardPost(new Request(base.origin+req.url,{method:"POST",headers:{Origin:base.origin,"Content-Type":"application/json",accept:req.headers.accept},body,signal:abort.signal}),services);
+    const response=await handleBoardPost(new Request(base.origin+req.url,{method:"POST",headers:{Origin:base.origin,"Content-Type":"application/json",accept:req.headers.accept,"x-whyboard-lesson":req.headers["x-whyboard-lesson"]??""},body,signal:abort.signal}),services);
     res.writeHead(response.status,Object.fromEntries(response.headers));
     for await(const chunk of response.body)res.write(chunk);
     res.end();
@@ -168,19 +175,27 @@ try{
   }),false,"加载讲义期间应保留预览");
   const status=page.locator("#wb-page-status .wg-atlas-status");
   await status.waitFor();
+  const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("whyboard:sessions:v1"))[0].plan);
+  assert.equal((await saved()).answer,answer);
+  assert.deepEqual((await saved()).suggestions,[]);
+  assert.equal(supportCalls,0);
   const heading=page.locator(".wg-reader-heading h1");
   const beforeAtlas=await heading.boundingBox();
   if(!desktop){
     await page.setViewportSize({width:320,height:650});
     assert.ok(await status.evaluate(el=>{
       const box=el.getBoundingClientRect();
-      return box.left>document.querySelector(".wb-header-back").getBoundingClientRect().right &&
-        box.right<innerWidth;
+      const back=document.querySelector(".wb-header-back") ?? document.querySelector(".wb-brand");
+      const other=back.getBoundingClientRect();
+      return (box.left>=other.right || box.top>=other.bottom) && box.right<=innerWidth;
     }),"图谱进度应与返回按钮分开");
     await page.setViewportSize({width:1366,height:858});
   }
   atlasReady.resolve();
   await status.waitFor({state:"detached"});
+  assert.equal(supportCalls,1);
+  assert.deepEqual((await saved()).suggestions,proof.suggestions);
+  assert.equal((await saved()).subject,"物理");
   assert.deepEqual(await heading.boundingBox(),beforeAtlas,"后台图谱整理完成时讲义标题应保持原位");
   for(const [selector,initial] of [[".wg-body",previewPaper],[".wg-reader-heading h1",previewTitle]]) {
     const box=await page.locator(selector).boundingBox();

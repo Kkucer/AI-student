@@ -8,8 +8,8 @@
   "observability": { "enabled": false },
   "vars": {
     "WHYBOARD_ENABLED": "0",
-    "WHYBOARD_SHARED_PER_USER": "40",
-    "WHYBOARD_XHY_GPT_PER_USER": "20",
+    "WHYBOARD_SHARED_PER_USER": "80",
+    "WHYBOARD_XHY_GPT_PER_USER": "40",
     "WHYBOARD_RPM": "5",
     "WHYBOARD_CONCURRENT": "2",
     "WHYBOARD_GLOBAL_CONCURRENT": "8"

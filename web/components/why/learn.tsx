@@ -30,6 +30,7 @@ import { isPlan } from "@/components/derivation/state";
 import { modelProviders } from "@/lib/tutor-provider";
 import { officialName, useConnection } from "./connection";
 import { readStudyResponse, streamType, type Preview } from "@/lib/whyboard/stream";
+import { isLessonSupport } from "@/lib/whyboard/lesson-support";
 import { StopGeneration, StreamingLecture, rememberPreview } from "./streaming";
 import { generationLabels, trackGeneration, type GenerationStage } from "./generation";
 import { LessonAccess, useLessonRequest } from "./lesson-request";
@@ -135,8 +136,8 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
       controller.signal.throwIfAborted();
       const selected = topic && (prompt === initialQuestion || prompt.includes(topic.title)) ? topic : undefined;
       const memory = memoryContext(selected?.id, prompt);
-      timing.sent(connection.shared ? "batch" : guided ? "planning" : showPreview ? "waiting" : "practice");
-      const response = await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",Accept:streamType},signal:controller.signal,
+      timing.sent(guided ? "planning" : showPreview ? "waiting" : "practice");
+      const response = await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",Accept:streamType,"X-Whyboard-Lesson":"split"},signal:controller.signal,
         body:JSON.stringify({action:"start",question:prompt,...options,...(guided && {autoFlow:true}),...(!showPreview && {hidePreview:true}),source:"model",...(memory ? {memory} : {}),
           ...(materials.length ? {materials} : {}), ...(selected && materialReference && {materialReference})})});
       const {data:payload,status,earlyPreview}=await readStudyResponse(response,value=>{
@@ -335,21 +336,23 @@ function AtlasPreparation({sessionId,plan}:{sessionId:string;plan:Plan|ConceptPl
     }
     writeAtlasJobValue(errorKey,null);
     writeAtlasJobValue(activeKey,String(Date.now()));
-    const atlasTopics=atlasContext();
+    const topics=atlasContext();
+    const atlasTopics=currentAtlas.topicId.startsWith("pending-reader-") ? topics.map(topic=>({...topic,summary:""})) : topics;
     const requestedTarget=currentAtlas.mergedIds.find(id=>atlasTopics.some(topic=>topic.id===id));
-    const memory=memoryContext(requestedTarget,plan.question);
     void request({action:"prepare",stage:"atlas",source:"model",planId:plan.id,atlasTopics,
-      ...(requestedTarget && {atlasTarget:requestedTarget}), ...(requestedTarget && currentAtlas.studyFocus && {studyFocus:currentAtlas.studyFocus}),
-      ...(memory && {memory})},new AbortController().signal,{background:attempt===0,timeoutMs:70_000}).then(data=>{
+      ...(requestedTarget && {atlasTarget:requestedTarget}), ...(requestedTarget && currentAtlas.studyFocus && {studyFocus:currentAtlas.studyFocus})},
+      new AbortController().signal,{background:attempt===0,timeoutMs:70_000}).then(data=>{
       if(data.kind!=="prepared"||data.stage!=="atlas"||data.planId!==plan.id||typeof data.subject!=="string") throw new Error("图谱关联结果不完整。");
       const atlas=readAtlasPlacement(data.atlas);
       if(!atlas) throw new Error("图谱关联结果不完整。");
       const updatedAtlas={...atlas,mergedIds:[...new Set([...atlas.mergedIds,...(currentAtlas.topicId.startsWith("pending-") ? [currentAtlas.topicId] : [])])],
         ...(currentAtlas.studyFocus && {studyFocus:currentAtlas.studyFocus})};
+      const support=isLessonSupport(data.support) ? data.support : undefined;
+      if(!plan.suggestions.length && !support)throw new Error("辅助内容不完整，讲解已保留。");
       const updatedPlan={...plan,subject:data.subject,atlas:updatedAtlas};
       const placement={id:plan.id,subject:data.subject,atlas:updatedAtlas};
-      if("steps" in plan) savePreparedPlan(sessionId,placement);
-      else savePreparedConceptPlan(sessionId,placement);
+      if("steps" in plan) savePreparedPlan(sessionId,placement,support);
+      else savePreparedConceptPlan(sessionId,placement,support);
       const base=lessonBase(updatedPlan,sessionId);
       recordLearning({...base,kind:"opened",id:`atlas-start:${sessionId}`,source:updatedPlan.source,atlas:updatedAtlas,
         studyFocus:updatedAtlas.studyFocus,question:updatedPlan.question,subject:updatedPlan.subject});
@@ -369,8 +372,8 @@ function AtlasPreparation({sessionId,plan}:{sessionId:string;plan:Plan|ConceptPl
   // space on the back row so completion doesn't move the entire lesson.
   const slot=typeof document!=="undefined" && document.getElementById("wb-page-status");
   const notice=<p className="wg-atlas-status" role="status" aria-live="polite" title={message || undefined}>
-    {status==="loading" ? <><LoaderCircle size={14} className="wb-spin" aria-hidden="true"/>正在整理图谱</> :
-      <><span className="wb-visually-hidden">{message || "图谱关系还没整理好。"}</span><button type="button" className="wb-inline-action" onClick={()=>{writeAtlasJobValue(atlasErrorKey(sessionId),null);setMessage("");setStatus("loading");setAttempt(value=>value+1);}}>重试图谱整理</button></>}
+    {status==="loading" ? <><LoaderCircle size={14} className="wb-spin" aria-hidden="true"/>{plan.suggestions.length ? "正在整理图谱" : "正在整理学习要点"}</> :
+      <><span className="wb-visually-hidden">{message || "图谱关系还没整理好。"}</span><button type="button" className="wb-inline-action" onClick={()=>{writeAtlasJobValue(atlasErrorKey(sessionId),null);setMessage("");setStatus("loading");setAttempt(value=>value+1);}}>{plan.suggestions.length ? "重试图谱整理" : "重试辅助整理"}</button></>}
   </p>;
   return slot ? createPortal(notice,slot) : notice;
 }

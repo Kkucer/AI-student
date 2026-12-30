@@ -2,7 +2,8 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 import { isRevision, type Revision } from "@/lib/whyboard/lecture";
-import type { ConceptPlan } from "@/lib/whyboard/types";
+import type { ConceptPlan, LessonSupport } from "@/lib/whyboard/types";
+import { supportPatch } from "@/lib/whyboard/lesson-support";
 import type { Progress } from "@/lib/whyboard/progress";
 import type { FlowChange, FlowSession } from "@/lib/whyboard/flow";
 
@@ -122,10 +123,12 @@ export function createConceptSession(plan: ConceptPlan, flow?:FlowSession, lectu
   store(sessionKey,[{sessionId,plan,flow,lecture,updated:Date.now()}, ...sessions()]);
   return sessionId;
 }
-export function savePreparedConceptPlan(sessionId: string, plan: Pick<ConceptPlan,"id"|"guide"> & Partial<Pick<ConceptPlan,"subject"|"atlas">>) {
+export function savePreparedConceptPlan(sessionId: string, plan: Pick<ConceptPlan,"id"|"guide"> & Partial<Pick<ConceptPlan,"subject"|"atlas">>,support?:LessonSupport) {
   const rows = sessions();
   const session = rows.find(row => row.sessionId === sessionId);
-  if (session && session.plan.id === plan.id) store(sessionKey,[{...session,noteUpdated:session.noteUpdated??session.updated,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (!session || session.plan.id!==plan.id) return;
+  const patch=support && supportPatch(session.plan,plan.subject??session.plan.subject,support);
+  store(sessionKey,[{...session,noteUpdated:session.noteUpdated??session.updated,plan:{...session.plan,...plan,...patch},updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function saveConceptFlow(sessionId:string,change:FlowChange) {
   const rows=sessions();

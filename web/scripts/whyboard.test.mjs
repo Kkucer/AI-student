@@ -464,7 +464,7 @@ test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流
       return Response.json({models:["gpt-6.2-sol"],dailyLimits:{"gpt-6.2-sol":20}});
     }
     sent.push({url,options});
-    return new Response("line\n",{headers:{"Content-Type":"application/x-ndjson","Set-Cookie":"forbidden=1"}});
+    return new Response('{"type":"result","value":{}}\n',{headers:{"Content-Type":"application/x-ndjson","Set-Cookie":"forbidden=1"}});
   });
   const before=await (await getTutorSettings(new Request(endpoint))).json();
   assert.equal(before.basic.site,site);assert.equal(before.configured,false);
@@ -479,7 +479,7 @@ test("下载版只转发学习请求，隔离 Cookie 和个人密钥并保留流
   const request=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,cookie,
     "Content-Type":"application/json",Authorization:"Bearer fake-local-only",Accept:"application/x-ndjson"}});
   const response=await loadStudySession(request,modelStart);
-  assert.equal(await response.text(),"line\n");
+  assert.equal(await response.text(),'{"type":"result","value":{}}\n');
   assert.equal(response.headers.get("set-cookie"),null);
   assert.equal(sent[0].url,site+"/api/whyboard");
   const {headers,body,redirect}=sent[0].options;
@@ -527,6 +527,63 @@ test("官方线路区分建立连接失败、等待回复失败、非预期网�
     const {message}=await actual.json();
     assert.match(message,new RegExp(code));assert.doesNotMatch(message,/private/);assert.equal(calls,1);
   }
+});
+
+test("官方桌面转发先交付跨字节的正文，后续中断保留 WB-05 且不补发",{timeout:4000},async t=>{
+  await isolatedSettings(t);
+  const {loadStudySession,switchTutorSource}=require("../lib/tutor-credential-server.ts");
+  const {readStudyResponse,streamType}=require("../lib/whyboard/stream.ts");
+  process.env.WHYBOARD_ENABLE_CLOUD="1";
+  delete process.env.WHYBOARD_SHARED_SITE;
+  let calls=0;
+  const gate=Promise.withResolvers();
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    if(url.endsWith("/settings/official"))return Response.json({models:["gpt-6.2-sol"],dailyLimits:{"gpt-6.2-sol":40}});
+    calls++;
+    assert.equal(options.headers["x-whyboard-lesson"],"split");
+    return new Response(new ReadableStream({async start(c){
+      const bytes=new TextEncoder().encode('{"type":"preview","value":{"title":"","body":"先读正文"}}\n{"type":"res');
+      for(const byte of bytes)c.enqueue(Uint8Array.of(byte));
+      await gate.promise;
+      c.error(Error("private"));
+    }}),{headers:{"content-type":streamType}});
+  });
+  const selected=await switchTutorSource(new Request(origin+"/api/tutor/settings",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({source:"basic",model:"gpt-6.2-sol"})}));
+  const cookie=selected.headers.getSetCookie().map(c=>c.split(";")[0]).join("; ");
+  const req=new Request(origin+"/api/whyboard",{method:"POST",headers:{origin,cookie,accept:streamType,"x-whyboard-lesson":"split"}});
+  const result=await readStudyResponse(await loadStudySession(req,modelStart),value=>{assert.equal(value.body,"先读正文");gate.resolve();});
+  assert.equal(result.status,503);assert.match(result.data.message,/WB-05/);assert.doesNotMatch(result.data.message,/private/);assert.equal(calls,1);
+});
+
+test("正文独立保存，辅助失败不重做正文，恢复后仅整理已核对的文本与候选节点",async()=>{
+  const {lessonSnapshot}=require("../lib/whyboard/resume.ts");
+  const {readStudyResponse,streamType}=require("../lib/whyboard/stream.ts");
+  const services=defaultServices(),calls=[];
+  const {kind,title,message,sections,answer,subject,links,suggestions}=modelConcept();
+  services.invoke=async(_,query)=>{
+    calls.push(query.name);
+    if(query.name==="whyboard_start"){
+      assert.deepEqual(query.schema.required,["message","kind","title","answer","sections"]);
+      return {kind,title,message,sections,answer};
+    }
+    assert.equal(query.name,"whyboard_support");
+    assert.equal(query.singleAttempt,true);
+    assert.match(query.input.current.content,/重合的实根/);
+    assert.doesNotMatch(JSON.stringify(query.input),/原始资料/);
+    return {subject,links,suggestions,prerequisites:[{title:"实根",body:"实数范围的解。"}],connections:[{id:calls.length===2?"wrong":"root",relation:"prerequisite"}]};
+  };
+  const response=await post({...modelStart,materials:[{name:"原始资料.md",text:"原始资料"}]},services,{accept:streamType,"x-whyboard-lesson":"split"});
+  const {data:{plan}}=await readStudyResponse(response);
+  assert.deepEqual(plan.suggestions,[]);assert.equal(plan.sections.length,2);
+  assert.deepEqual(calls,["whyboard_start"]);
+  const prepare=planId=>post({source:"model",action:"prepare",stage:"atlas",planId,atlasTopics:[{id:"root",title:"实根",subject:"数学",summary:""}]},services);
+  assert.equal((await prepare(plan.id)).status,502);
+  const {planId}=await (await post({action:"resume",source:"model",target:"openai",model:"mock-math",lesson:lessonSnapshot(plan)},services)).json();
+  const data=await (await prepare(planId)).json();
+  assert.deepEqual(data.support.suggestions,suggestions);assert.deepEqual(data.atlas.parentIds,["root"]);
+  assert.equal(data.support.prerequisiteNotes[0].title,"实根");assert.equal(data.subject,subject);
+  assert.deepEqual(await (await prepare(planId)).json(),data,"丢失的辅助回复可直接取回");
+  assert.deepEqual(calls,["whyboard_start","whyboard_support","whyboard_support"]);
 });
 
 test("官方模型必须确认，拒绝任意目标和跨站操作，切回个人 API 时保留原连接",async t=>{

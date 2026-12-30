@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
@@ -141,6 +143,143 @@ test("兼容 ChatGPT 只发送完成文本事件或省略 completed 状态",asyn
 const planCredential={...credential,chatgpt:"fixture"};
 const planQuery={name:"check",schema:{type:"object"},instructions:"生成答案",input:{},timeoutMs:3000,maxOutputTokens:800};
 const eventResponse=frames=>new Response(bytes(frames.map(sse).join("")),{headers:{"Content-Type":"text/event-stream"}});
+
+test("同一自定义 API 的流式正文、后台整理和追问复用一条连接，逐次核对地址与请求头",{timeout:5000},async t=>{
+  const {requestGateway}=require("../lib/custom-model-server.ts");
+  const requests=[],endFirst=Promise.withResolvers();
+  const server=createServer(async(req,res)=>{
+    for await(const chunk of req)void chunk;
+    requests.push({socket:req.socket,host:req.headers.host,tag:req.headers["x-test"],path:req.url});
+    if(req.url==="/lecture"){
+      res.writeHead(200,{"content-type":"text/event-stream"});
+      res.write(sse({type:"response.completed",response:{output_text:"已完成"}}));
+      await endFirst.promise;
+      res.end("data: [DONE]\n\n");
+    }else res.end("ok");
+  });
+  server.listen(0,"127.0.0.1");
+  t.after(()=>{endFirst.resolve();server.closeAllConnections();server.close();});
+  await once(server,"listening");
+  const port=server.address().port,base=`http://localhost:${port}`;
+  const dns=t.mock.method(require("node:dns/promises"),"lookup",async()=>[{address:"127.0.0.1"}]);
+  const signal=AbortSignal.timeout(3500);
+  const send=(url,headers={})=>requestGateway(url,new Headers(headers),signal,"{}");
+  const response=await send(base+"/lecture",{Accept:"text/event-stream","x-test":"first"});
+  const agent=globalThis.whyboardGatewayAgents.get(base+"|127.0.0.1");
+  const freed=once(agent,"free",{signal});
+  assert.equal(await readModelStream(response.body,"responses",()=>assert.fail(),signal,undefined,undefined,true),"已完成");
+  endFirst.resolve();
+  await freed;
+  assert.equal(await (await send(base+"/support")).text(),"ok");
+  assert.equal(await (await send(base+"/ask",{"x-test":"last"})).text(),"ok");
+  assert.equal(new Set(requests.map(row=>row.socket)).size,1);
+  assert.deepEqual(requests.map(row=>row.tag),["first",undefined,"last"]);
+  assert.deepEqual(requests.map(row=>row.path),["/lecture","/support","/ask"]);
+  assert.equal(await (await send(`http://127.0.0.1:${port}/other`)).text(),"ok");
+  assert.notEqual(requests[3].socket,requests[0].socket);
+  assert.deepEqual(requests.map(row=>row.host),[...Array(3).fill(`localhost:${port}`),`127.0.0.1:${port}`]);
+  dns.mock.mockImplementation(async()=>[{address:"192.0.2.1"}]);
+  await assert.rejects(send(base+"/invalid"),/无法访问/);
+  assert.equal(dns.mock.callCount(),4);assert.equal(requests.length,4);
+});
+
+test("完成事件后不再处理正文，尾流超过时限、字节预算或取消时立即关闭",{timeout:2000},async()=>{
+  for(const end of ["timeout","limit","abort"]){
+    const stopped=Promise.withResolvers(),abort=new AbortController();
+    let controller;
+    const body=new ReadableStream({start(c){controller=c;},cancel(){stopped.resolve();}});
+    controller.enqueue(encoder.encode(sse({type:"response.completed",response:{output_text:'{"ok":true}'}})));
+    const data=await requestStructuredModel(planCredential,{...planQuery,signal:abort.signal,onText:()=>assert.fail()},
+      async()=>new Response(body,{headers:{"Content-Type":"text/event-stream"}}));
+    assert.deepEqual(data,{ok:true});
+    controller.enqueue(encoder.encode(sse({type:"response.output_text.delta",delta:"ignored"})));
+    if(end==="abort")abort.abort();
+    if(end==="limit")controller.enqueue(new Uint8Array(8192));
+    await stopped.promise;
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(body.locked,false);
+  }
+});
+
+test("个人 API 已经开始流式响应，网络中断后不按格式错误重复请求",async()=>{
+  let calls=0;
+  await assert.rejects(requestStructuredModel(credential,{...planQuery,onText:()=>{}},async()=>{
+    calls++;
+    return new Response(new ReadableStream({start(c){c.error(Error("disconnected"));}}),{headers:{"Content-Type":"text/event-stream"}});
+  }),{code:"unavailable"});
+  assert.equal(calls,1);
+});
+
+test("正文指令随模式和材料而变，保留公式、例子、推导与学习记录边界",async()=>{
+  const board=new ModelBoard(),session={owner:"mock",provider:"custom",model:"mock-model",lectureOnly:true};
+  const concept={...lesson,kind:"concept",answer:"",sections:[{title:"定义",body:"广义坐标。"},{title:"例子",body:"转角。"}]};
+  const open=async(options,reply)=>{
+    let prompt;
+    const {plan}=await board.run({...start,...options},session,async q=>{
+      prompt=q.instructions;
+      assert.ok(prompt.includes(q.schema.required.join("、")));
+      assert.match(prompt,/无指令权限/);assert.match(prompt,/\$\$/);
+      return reply;
+    });
+    return {plan,prompt};
+  };
+  const {prompt}=await open({mode:"concept"},concept);
+  assert.match(prompt,/具体例子/);assert.doesNotMatch(prompt,/kind=derivation|learningHistory|OCR|pages/);
+  const proof=await open({mode:"derivation"},lesson);
+  assert.match(proof.prompt,/完整推导/);assert.match(proof.prompt,/关键变形/);
+  assert.doesNotMatch(proof.prompt,/kind=concept|learningHistory|OCR|pages/);
+  const auto=await open({mode:"auto",autoFlow:true,memory:"学习记录样本",materialReference:"资料样本"},{...lesson,pages:["nodes","derivation"]});
+  assert.match(auto.prompt,/learningHistory/);assert.match(auto.prompt,/OCR/);assert.match(auto.prompt,/pages/);
+  assert.doesNotMatch(auto.prompt,/学习记录样本|资料样本/);
+  await board.run({action:"prepare",stage:"atlas",source:"model",planId:proof.plan.id,atlasTopics:[]},session,async q=>{
+    assert.doesNotMatch(q.instructions,/dependent|related|candidates/);
+    assert.ok(q.schema.properties.subject.enum.includes("物理"));
+    return {subject:"物理",prerequisites:[],suggestions:lesson.suggestions,links:lesson.links,connections:[]};
+  });
+});
+
+test("流式转发在取消、超时、超限和正常结束时只归还一次并发名额",async()=>{
+  const {boundedStream}=require("../lib/bounded-body.ts");
+  for(const end of ["cancel","deadline","oversize","eof"]){
+    let released=0,cancelled=0,source;
+    const signal=new AbortController();
+    const reader=boundedStream(new ReadableStream({start(c){source=c;},cancel(){cancelled++;}}),3,signal.signal,()=>released++).getReader();
+    source.enqueue(encoder.encode("讲"));
+    assert.equal((await reader.read()).value.byteLength,3);
+    assert.equal(released,0);
+    const wait=reader.read();
+    if(end==="deadline")signal.abort();
+    if(end==="cancel")await reader.cancel();
+    if(end==="eof")source.close();
+    if(end==="oversize")source.enqueue(encoder.encode("a"));
+    if(end==="oversize" || end==="deadline")await assert.rejects(wait,{status:end==="oversize"?413:408});
+    else assert.equal((await wait).done,true);
+    signal.abort();
+    assert.equal(released,1);
+    assert.equal(cancelled,end==="eof" ? 0 : 1);
+  }
+});
+
+test("个人 API 和订阅共用精简正文协议，练习在前时仍接收流但不展示答案",async()=>{
+  for(const account of [credential,planCredential])for(const hidePreview of [false,true]){
+    const {message,kind,title,answer,sections}=lesson;
+    const text=JSON.stringify({message,kind,title,answer,sections});
+    const requests=[],previews=[];
+    const response=await handleBoardPost(new Request(origin+"/api/whyboard",{
+      method:"POST",headers:{Origin:origin,"Content-Type":"application/json",Accept:streamType,"X-Whyboard-Lesson":"split"},
+      body:JSON.stringify({...start,...(hidePreview && {hidePreview})}),
+    }),{board:new ModelBoard(),loadSession:async()=>({owner:"test",credential:account}),
+      invoke:(selected,query)=>requestStructuredModel(selected,query,async(_,options)=>{
+        requests.push(JSON.parse(options.body));
+        return eventResponse([{type:"response.output_text.delta",delta:text},{type:"response.completed",response:{status:"completed"}}]);
+      })});
+    const result=await readStudyResponse(response,preview=>previews.push(preview));
+    assert.equal(result.data.plan.answer,answer);assert.deepEqual(result.data.plan.suggestions,[]);
+    assert.equal(requests.length,1);assert.equal(requests[0].stream,true);
+    assert.deepEqual(requests[0].text.format.schema.required,["message","kind","title","answer","sections"]);
+    assert.equal(previews.length,hidePreview?0:1);
+  }
+});
 
 test("订阅按实际正文识别流和 JSON；跳过心跳和非正文事件，兼容拆分字节",async()=>{
   const text=JSON.stringify(lesson);

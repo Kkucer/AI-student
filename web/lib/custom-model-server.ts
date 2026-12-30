@@ -1,7 +1,7 @@
 import "server-only";
 import { lookup } from "node:dns/promises";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import { BlockList, isIP } from "node:net";
 import { isLoopbackHost } from "./tutor-provider";
@@ -34,7 +34,39 @@ export function allowedModelHost(hostname:string, local:boolean) {
   return name.includes(".") && !/(?:^|\.)(?:localhost|local|internal)\.?$/i.test(name);
 }
 
+// Share transport only across routes. A new DNS answer must still authorize
+// the exact peer on every request, including a warm keep-alive connection.
+const runtime=globalThis as typeof globalThis & {whyboardGatewayAgents?:Map<string,HttpAgent>};
+function gatewayConnection(url:URL,addresses:string[]){
+  const agents=runtime.whyboardGatewayAgents ??= new Map<string,HttpAgent>();
+  const keyFor=(ip:string)=>url.origin+"|"+ip;
+  const address=addresses.find(ip=>{
+    const cached=agents.get(keyFor(ip));
+    return cached && Object.values(cached.freeSockets).some(group=>group?.some(socket=>!socket.destroyed));
+  }) ?? addresses[0];
+  const key=keyFor(address);
+  let agent=agents.get(key);
+  if(agent)agents.delete(key);
+  else {
+    if(agents.size>=16){
+      // Never evict an active lesson. Overflow requests may use a one-off socket.
+      for(const [id,candidate] of agents){
+        if(Object.keys(candidate.sockets).length || Object.keys(candidate.requests).length)continue;
+        agents.delete(id);
+        candidate.destroy();
+        break;
+      }
+      if(agents.size>=16)return {address,agent:false as const};
+    }
+    const Agent=url.protocol==="https:" ? HttpsAgent : HttpAgent;
+    agent=new Agent({keepAlive:true,maxFreeSockets:2,timeout:12_000,scheduling:"lifo"});
+  }
+  agents.set(key,agent);
+  return {address,agent};
+}
+
 export async function requestGateway(endpoint:string, headers:Headers, signal:AbortSignal, body?:string,onBuffered?:()=>void):Promise<Response> {
+  signal.throwIfAborted();
   const url=new URL(endpoint);
   const local=isLoopbackHost(url.hostname);
   const host=url.hostname.replace(/^\[|\]$/g,"");
@@ -42,13 +74,14 @@ export async function requestGateway(endpoint:string, headers:Headers, signal:Ab
     throw new Error("无效的 API 地址。");
   }
   const addresses=isIP(host) ? [host] : (await lookup(host,{all:true,order:"ipv4first"})).map(item=>item.address);
-  const address=addresses.find(ip=>local ? ip==="127.0.0.1" || ip==="::1" : isPublicAddress(ip));
-  if (!address) throw new Error("API 地址无法访问。");
+  const allowed=addresses.filter(ip=>local ? ip==="127.0.0.1" || ip==="::1" : isPublicAddress(ip));
+  if (!allowed.length) throw new Error("API 地址无法访问。");
   signal.throwIfAborted();
+  const {address,agent}=gatewayConnection(url,allowed);
   const send=url.protocol==="https:" ? httpsRequest : httpRequest;
   return new Promise((resolve,reject)=>{
     const request=send({
-      hostname:address,port:url.port || undefined,path:url.pathname,method:body===undefined?"GET":"POST",agent:false,signal,
+      hostname:address,port:url.port || undefined,path:url.pathname,method:body===undefined?"GET":"POST",agent,signal,
       ...(url.protocol==="https:" && !isIP(host) ? {servername:host} : {}),
       headers:{...Object.fromEntries(headers),host:url.host,...(body!==undefined && {"content-length":Buffer.byteLength(body)})},
     },response=>{
@@ -77,6 +110,9 @@ export async function requestGateway(endpoint:string, headers:Headers, signal:Ab
       });
       response.on("end",()=>resolve(new Response(Buffer.concat(chunks).toString("utf8"))));
     });
+    // The agent timeout applies only to idle sockets. Active calls have their
+    // own deadline and are never replayed on a stale socket error.
+    request.once("socket",socket=>socket.setTimeout(0));
     request.on("error",reject);
     request.end(body);
   });

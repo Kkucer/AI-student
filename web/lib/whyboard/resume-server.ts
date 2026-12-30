@@ -27,7 +27,8 @@ export function restoreLesson(input:Record<string,unknown>):Restored {
   const common={
     id:(input.steps===undefined ? "concept-model-" : "model-")+randomUUID(),
     source:"model" as const,question:input.question,title:text(input.title,80),subject:standardSubject(text(input.subject,80)),
-    suggestions:array(input.suggestions,1,4).map(value=>text(value,180)),
+    // A verified lecture is resumable even if background enrichment failed.
+    suggestions:array(input.suggestions,0,4).map(value=>text(value,180)),
     links:array(input.links,0,6).map(value=>text(value,60)),
   };
   let concept:ConceptPlan|undefined;

@@ -56,7 +56,7 @@ import WebKit
                   return Response.json({kind:'readingNote',match,title:'缩放点积',subject:'计算机',heading:match?'缩放后':'方差',body:match?'方差回到一。':'缩放控制方差。'});
                 }
                 if(url==='/api/whyboard' && input.action==='start'){
-                  if(!input.atlasTopics?.some(n=>n.title==='缩放点积' && !n.summary))throw Error('missing atlas candidates');
+                  if(input.atlasTopics || input.memory || options.headers['X-Whyboard-Lesson']!=='split' || options.headers.Accept!=='application/x-ndjson')throw Error('expected a standalone streamed lesson');
                   window.lessonCount=(window.lessonCount||0)+1;
                   const [source]=input.materials;
                   if(input.materials.length===2 && source.text==='再除以标准差' && input.materials[1].text.includes('当前屏幕的第二行是缩放。') && !options.body.includes('先算点积')){
@@ -116,6 +116,16 @@ import WebKit
             try await wait(main,"document.querySelector('#wb-question-input')?.value==='' && !!document.querySelector('.wf-compact > button:enabled')")
             _=try await main.evaluateJavaScript("""
               window.testErrors=[];
+              const originalFetch=window.fetch;
+              window.fetch=async (url,options)=>{
+                if(url!=='/api/whyboard')return originalFetch(url,options);
+                const input=JSON.parse(options.body);
+                if(input.action!=='prepare' || input.stage!=='atlas' || input.memory || input.materials || input.atlasTopics.some(n=>n.summary))throw Error('unexpected companion support request');
+                window.supportCount=(window.supportCount||0)+1;
+                return Response.json({kind:'prepared',stage:'atlas',planId:input.planId,subject:'数学',
+                  atlas:{topicId:'atlas-'+input.planId,title:'伴读生成的讲解',parentIds:[],dependentIds:[],relatedIds:[],mergedIds:[]},
+                  support:{prerequisiteNotes:[],suggestions:['怎样检验？'],links:['数学']}});
+              };
               window.addEventListener('error',e=>testErrors.push(e.message));
               window.addEventListener('unhandledrejection',e=>testErrors.push(String(e.reason)));
               window.setQuestion=value=>{
@@ -148,6 +158,7 @@ import WebKit
             try await wait(main,"location.search.includes('session=') && !JSON.stringify(localStorage).includes('data:image/png')")
             _=try await main.evaluateJavaScript("document.querySelector('.wb-reader-notice a').click()")
             try await wait(main,"document.querySelector('.cx-reading')?.innerText.includes('积分是一种累加') && !document.querySelector('.wb-reader-notice')")
+            try await wait(main,"window.supportCount===2 && !document.querySelector('.wg-atlas-status')")
             print("PASS background lessons saved once, idle return opens them, active lecture preserved, explicit crop not persisted")
             bar.clear();bar.field.stringValue="第二行做了什么？"
             let display=NSScreen.main!,bounds=display.frame

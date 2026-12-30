@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { policy, origin, catalogPath, fail } from "./policy.mjs";
 import { Ledger } from "./ledger.mjs";
 import { bindSession } from "./runtime.mjs";
-import { readBoundedBody, BodyReadError } from "../../web/lib/bounded-body.ts";
+import { boundedStream, readBoundedBody, BodyReadError } from "../../web/lib/bounded-body.ts";
 import { handleBoardPost } from "../../web/lib/whyboard/http.ts";
 import { handleExamPaper } from "../../web/lib/exam/paper-server.ts";
 import { handleExamWork } from "../../web/lib/exam/work-server.ts";
@@ -45,6 +45,7 @@ export default {
       const uid=createHash("sha256").update("guest-v1|"+guest).digest("hex");
       const bytes=await readBoundedBody(request,maxBytes,10000);
       const headers={"x-study-uid":uid,"x-whyboard-model":model,"content-type":"application/json",origin,
+        ...(path==="/api/whyboard" && request.headers.get("x-whyboard-lesson")==="split" && {"x-whyboard-lesson":"split"}),
         accept:request.headers.get("accept")?.includes("application/x-ndjson")?"application/x-ndjson":"application/json"};
       return await env.STUDY.getByName("whyboard-global-v1").fetch(origin+path,{
         method:"POST",headers,body:bytes,signal:request.signal,
@@ -72,13 +73,18 @@ export class Study extends DurableObject {
       const inner=new Request(request,{signal:deadline});
       bindSession(inner,{uid,model,caps,env:this.env,ledger:this.ledger,deadline});
       const response=await handler(inner);
-      // Hold request lease through NDJSON completion, including async retries.
-      // Batch upstream responses so no partial secret/error can reach previews.
-      const bytes=await readBoundedBody(response,2097152,130000);
-      return new Response(bytes,{status:response.status,headers:{
+      const init={status:response.status,headers:{
         "content-type":response.headers.get("content-type"),"cache-control":"private, no-store, no-transform",
         "x-content-type-options":"nosniff",
-      }});
+      }};
+      // Only the domain handler's filtered events can leave the Durable Object.
+      if(response.body && init.headers["content-type"]?.startsWith("application/x-ndjson")){
+        const id=lease;
+        const stream=boundedStream(response.body,2097152,deadline,()=>this.ledger.release(id));
+        lease=undefined;
+        return new Response(stream,init);
+      }
+      return new Response(await readBoundedBody(response,2097152,130000),init);
     } catch {return fail();}
     finally {if (lease) this.ledger.release(lease);}
   }

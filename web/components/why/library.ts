@@ -1,7 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import type { Plan } from "@/lib/whyboard/types";
+import type { Plan, LessonSupport } from "@/lib/whyboard/types";
+import { supportPatch } from "@/lib/whyboard/lesson-support";
 import type { Progress } from "@/lib/whyboard/progress";
 import type { FlowChange, FlowSession } from "@/lib/whyboard/flow";
 
@@ -59,10 +60,12 @@ export function createSession(plan: Plan, flow?:FlowSession, lecture=false) {
   save([session,...snapshot()]);
   return sessionId;
 }
-export function savePreparedPlan(sessionId: string, plan: Pick<Plan,"id"|"guide"> & Partial<Pick<Plan,"subject"|"atlas">>) {
+export function savePreparedPlan(sessionId: string, plan: Pick<Plan,"id"|"guide"> & Partial<Pick<Plan,"subject"|"atlas">>,support?:LessonSupport) {
   const rows = snapshot();
   const session = rows.find(row => row.sessionId === sessionId);
-  if (session && session.plan.id === plan.id) save([{...session,noteUpdated:session.noteUpdated??session.updated,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (!session || session.plan.id!==plan.id) return;
+  const patch=support && supportPatch(session.plan,plan.subject??session.plan.subject,support);
+  save([{...session,noteUpdated:session.noteUpdated??session.updated,plan:{...session.plan,...plan,...patch},updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function saveDeskFlow(sessionId: string, change:FlowChange) {
   const rows=snapshot();

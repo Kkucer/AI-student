@@ -1,4 +1,5 @@
 import type { ApiProtocol } from "./tutor-provider";
+import { finishResponse } from "./response-tail";
 
 export class StreamFailure extends Error {
   constructor(readonly reason:"refusal"|"truncated"|"failed"|"interrupted"|"usage-limit"|"usage-unavailable"|"bad-event"|"bad-json"|"empty"|"oversized") {
@@ -7,7 +8,7 @@ export class StreamFailure extends Error {
 }
 
 // SSE frames can span reads, including the middle of a UTF-8 character or CRLF.
-async function* events(body:ReadableStream<Uint8Array>,signal:AbortSignal,detect?: (kind:"batch"|"stream")=>void) {
+async function* events(body:ReadableStream<Uint8Array>,signal:AbortSignal,detect?: (kind:"batch"|"stream")=>void,completed?:()=>boolean) {
   const reader=body.getReader();
   const abort=()=>{void reader.cancel().catch(()=>{});};
   signal.addEventListener("abort",abort,{once:true});
@@ -51,8 +52,12 @@ async function* events(body:ReadableStream<Uint8Array>,signal:AbortSignal,detect
     }
   } finally {
     signal.removeEventListener("abort",abort);
-    await reader.cancel().catch(()=>{});
-    reader.releaseLock();
+    if(format==="stream" && completed?.() && !signal.aborted){
+      void finishResponse(reader,signal,4*1024*1024-size);
+    }else{
+      await reader.cancel().catch(()=>{});
+      reader.releaseLock();
+    }
   }
 }
 
@@ -104,7 +109,7 @@ function combine(parts:Map<number,string>){
 
 /** Emit just the model's visible text, ignoring reasoning, usage and tool events. */
 export async function readModelStream(body:ReadableStream<Uint8Array>,protocol:ApiProtocol,
-  onText:(part:string)=>void,signal:AbortSignal,onReasoning?:()=>void,detect?: (kind:"batch"|"stream")=>void){
+  onText:(part:string)=>void,signal:AbortSignal,onReasoning?:()=>void,detect?: (kind:"batch"|"stream")=>void,reuse=false){
   let output="";
   let finished=false;
   let messageEnd=false;
@@ -115,7 +120,7 @@ export async function readModelStream(body:ReadableStream<Uint8Array>,protocol:A
     output+=text;
     onText(text);
   }
-  for await(const {data,buffered,event} of events(body,signal,detect)){
+  for await(const {data,buffered,event} of events(body,signal,detect,reuse ? ()=>finished : undefined)){
     signal.throwIfAborted();
     if(data.trim()==="[DONE]"){
       if(protocol==="chat")finished=true;

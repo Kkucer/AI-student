@@ -3,6 +3,7 @@ import { applicationOrigin } from "../account-server";
 import { bodyFailure } from "../bounded-body";
 import { readStudyJson, requireVision } from "./study-images-server";
 import { loadStudySession } from "../tutor-credential-server";
+import { sharedRedactions } from "../shared-model-server";
 import { requestStructuredModel } from "../tutor-provider-server";
 import { supportsModelImages, targetIdentity } from "../tutor-provider";
 import { isMaterialRecognitionPng } from "../material-upload-server";
@@ -63,9 +64,10 @@ export async function handleBoardPost(request: Request, dependencies = services)
     const execute=(signal:AbortSignal,preview?:OnPreview,progress?:OnProgress)=>{
       let started=false;
       let attempts=0;
-      const secrets=[credential.apiKey];
+      const secrets=[credential.apiKey,...sharedRedactions(credential)];
       if(turn.memory && turn.memory.length>=20)secrets.push(turn.memory);
-      return dependencies.board.run(turn,{owner,provider:targetIdentity(credential),model:credential.model,subscription:!!credential.chatgpt},async call=>{
+      const lectureOnly=turn.action==="start" && request.headers.get("x-whyboard-lesson")==="split";
+      return dependencies.board.run(turn,{owner,provider:targetIdentity(credential),model:credential.model,subscription:!!credential.chatgpt,lectureOnly},async call=>{
         let onText;
         const lesson=turn.action==="start" && call.name==="whyboard_start";
         if(lesson && attempts++>0)progress?.("retry");
@@ -75,9 +77,11 @@ export async function handleBoardPost(request: Request, dependencies = services)
           onText=previewCollector(lesson,secrets,value=>{started=true;preview(value);},
             lesson && turn.autoFlow ? {onPractice:()=>progress?.("practice")} : undefined);
         }
-        const raw=await dependencies.invoke(credential,onText ? {...call,onText,onDelivery:lesson ? progress : undefined} : call);
-        const encodedKey=JSON.stringify(credential.apiKey).slice(1,-1);
-        if(JSON.stringify(raw)?.includes(encodedKey))throw new BoardError(502,"模型返回了无法显示的内容，请重新提交。");
+        // Practice-first flows still stream upstream, without revealing the answer.
+        if(lectureOnly && lesson && turn.hidePreview)onText=()=>{};
+        const raw=await dependencies.invoke(credential,onText ? {...call,onText,onDelivery:lesson && !turn.hidePreview ? progress : undefined} : call);
+        const encoded=JSON.stringify(raw);
+        if(secrets.some(secret=>encoded?.includes(JSON.stringify(secret).slice(1,-1))))throw new BoardError(502,"模型返回了无法显示的内容，请重新提交。");
         return raw;
       },signal);
     };

@@ -21,8 +21,8 @@
 | 配置项 | 默认值 | 含义 |
 | --- | ---: | --- |
 | `WHYBOARD_ENABLED` | 0 | 仅字符串 `1` 开放服务 |
-| `WHYBOARD_SHARED_PER_USER` | 40 | 每个访客每天的 DeepSeek Flash 调用次数 |
-| `WHYBOARD_XHY_GPT_PER_USER` | 20 | 每个访客每天的 GPT-6.2 Sol 调用次数 |
+| `WHYBOARD_SHARED_PER_USER` | 80 | 每个访客每天的 DeepSeek Flash 调用次数 |
+| `WHYBOARD_XHY_GPT_PER_USER` | 40 | 每个访客每天的 GPT-6.2 Sol 调用次数 |
 | `WHYBOARD_RPM` | 5 | 同一访客跨模型滚动 60 秒内，学习请求和模型调用各自的上限 |
 | `WHYBOARD_CONCURRENT` | 2 | 同一访客并行学习请求和模型调用各自的上限 |
 | `WHYBOARD_GLOBAL_CONCURRENT` | 8 | 全站同时处理的学习请求和模型调用各自的上限 |
@@ -32,6 +32,8 @@
 - 缺少绑定、额度配置无效或存储失败时不转发。只配置一个供应商 Secret 时，仅提供对应模型。请求处理期限约 125 秒，异常残留的并发占位 150 秒后失效。请求体和外发模型请求分别限 64 KiB，单次最多 8192 个输出 token。大图和长讲义可能需要先 OCR 或拆分。
 
 **费用风险：** 匿名标识可重置，没有全站每日额度兜底，短期限速无法封顶费用。上线前确认供应商允许共享使用，采用独立项目、可强制执行的金额上限或有限预付余额，并关闭自动充值。模型费用与 Cloudflare 分开结算。请核对 [Workers 平台限制](https://developers.cloudflare.com/workers/platform/limits/) 和 [SQLite Durable Objects 计费](https://developers.cloudflare.com/durable-objects/platform/pricing/)。高流量可能耗尽免费额度。旧 `deploy/render.yaml` 会申请付费资源，请勿用它或旧版 `build-official.mjs`、`start-official.sh` 上线。
+
+1.1.11 的学习页通过 `X-Whyboard-Lesson: split` 请求分开生成。先生成正文，收到完整结果并通过校验后保存，再用同一模型单独整理前置知识、追问、标签和图谱关系。两次调用分别计次。练习和关键节点按学习流程另计。上游 SSE 仅供服务端解析，客户端只接收过滤后的 NDJSON 事件。旧客户端继续使用原讲义格式；新客户端连接旧 Worker 时仍可接收完整讲义。目录中的实际额度以当前部署为准。
 
 ## 本地检查
 
@@ -76,4 +78,4 @@ env -i PATH="$PATH" HOME="$test_home" TMPDIR="$test_home" WHYBOARD_ISOLATED_TEST
 
 ## 支持的协议
 
-目录为 GET `/api/tutor/settings/official`。学习请求为 POST `/api/whyboard`、`/api/exam-paper`、`/api/exam-work`、`/api/atlas/import` 和 `/api/learning-review`。服务端复用学习参数校验与提示词组装，固定供应商和模型，不开放通用对话、任意 URL、测试连接或个人设置接口。支持 JSON 及 NDJSON 事件格式。为检查上游错误及敏感信息回显，当前读取完整模型回复后再返回。
+目录为 GET `/api/tutor/settings/official`。学习请求为 POST `/api/whyboard`、`/api/exam-paper`、`/api/exam-work`、`/api/atlas/import` 和 `/api/learning-review`。服务端复用学习参数校验与提示词组装，固定供应商和模型，不开放通用对话、任意 URL、测试连接或个人设置接口。支持 JSON 及 NDJSON 事件格式。流式讲解和追问可提前返回过滤后的预览，最终结果仍须通过完整性和敏感内容校验。

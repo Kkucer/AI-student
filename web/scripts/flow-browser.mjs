@@ -28,7 +28,8 @@ const gateway=createServer(async(req,res)=>{
     await quizGate;
     value=guideFixture("read");
   }
-  else if (input.current && input.candidates) value={connections:[]};
+  else if (input.current && input.candidates) value=instructions.includes("辅助信息") ?
+    {subject:"数学",prerequisites:[],links:["平方公式"],suggestions:["为什么会有两个交叉项？"],connections:[]} : {connections:[]};
   else if (input.submitted && input.lesson) value={summary:"你说清了两个交叉项的来源。",passed:true,annotations:[],missing:[],prerequisiteMistakes:[]};
   else if (input.submitted) value={passed:true,feedback:"一次项确实来自两个长方形。",prerequisiteMistakes:[]};
   else if (input.lesson && input.text) value={conclusions:input.text.trim().split("\n").filter(Boolean),complete:false,feedback:"展开式正确，可以继续。",hasMistake:false,prerequisiteMistakes:[]};

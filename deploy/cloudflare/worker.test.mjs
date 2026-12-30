@@ -39,7 +39,7 @@ test("Worker + SQLite DO: anonymous catalog and only the fixed model transports"
   const {send,calls}=setup(t);
   const catalog=await send("a",undefined,null,{},catalogPath);
   assert.equal(catalog.status,200);
-  assert.deepEqual((await catalog.json()).dailyLimits,{"deepseek-flash":40,"gpt-6.2-sol":20});
+  assert.deepEqual((await catalog.json()).dailyLimits,{"deepseek-flash":80,"gpt-6.2-sol":40});
   for(const model of ["deepseek-flash","gpt-6.2-sol"]) {
     const r=await send("a",model);
     const text=await r.text();
@@ -52,6 +52,76 @@ test("Worker + SQLite DO: anonymous catalog and only the fixed model transports"
     assert.equal(call.token,"Bearer "+(model==="deepseek-flash"?bindings.WHYBOARD_SHARED_DEEPSEEK_KEY:bindings.WHYBOARD_XHY_GPT_KEY));
     assert.ok(!call.headers.includes("cookie") && !call.headers.includes("x-study-uid") && !call.headers.includes("x-whyboard-guest"));
   }
+  assert.equal(calls.length,2);
+});
+
+const start={source:"model",action:"start",question:"怎样配方？"};
+const split={accept:"application/x-ndjson","x-whyboard-lesson":"split"};
+const frame=(type,fields)=>new TextEncoder().encode("data: "+JSON.stringify({type,...fields})+"\n\n");
+const lessonText=JSON.stringify({message:"先补成完全平方。",kind:"derivation",title:"配方法",answer:"先把一次项系数除以二，再补上它的平方。",sections:[]});
+for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" streams a filtered preview before completion, holds leases and charges support separately",{timeout:10000},async t=>{
+  const gate=Promise.withResolvers();
+  t.after(()=>gate.resolve());
+  const {send,calls}=setup(t,{WHYBOARD_CONCURRENT:"1",WHYBOARD_SHARED_PER_USER:"2",WHYBOARD_XHY_GPT_PER_USER:"2"},n=>{
+    if(n>1)return completion(JSON.stringify({subject:"数学",prerequisites:[],suggestions:["如何检验？"],links:["平方"],connections:[]}));
+    return new Response(new ReadableStream({async start(c){
+      c.enqueue(frame("response.reasoning_text.delta",{delta:"hidden-thinking"}));
+      c.enqueue(frame("response.output_text.delta",{delta:lessonText.slice(0,20)}));
+      await gate.promise;
+      c.enqueue(frame("response.output_text.delta",{delta:lessonText.slice(20)}));
+      c.enqueue(frame("response.completed",{response:{status:"completed"}}));c.close();
+    }}),{headers:{"content-type":"text/event-stream","x-private":"hidden"}});
+  });
+  const r=await send("a",model,start,split);
+  assert.equal(r.headers.get("x-private"),null);
+  const reader=r.body.getReader(),decoder=new TextDecoder();
+  let events="";
+  try {
+    while(!events.includes("先补成完全平方")){
+      const part=await reader.read();assert.ok(!part.done,events);events+=decoder.decode(part.value,{stream:true});
+    }
+    assert.equal(calls[0].body.stream,true);
+    assert.doesNotMatch(JSON.stringify(calls[0].body),/prerequisites|suggestions|connections/);
+    assert.doesNotMatch(events,/hidden-thinking|response\.|"type":"result"/);
+    assert.equal((await send("a",model)).status,429);
+  }finally{gate.resolve();}
+  for(;;){const part=await reader.read();if(part.done)break;events+=decoder.decode(part.value,{stream:true});}
+  const result=JSON.parse(events.trim().split("\n").at(-1));
+  assert.equal(result.type,"result",events);
+  assert.deepEqual(result.value.plan.suggestions,[]);
+  const support=await send("a",model,{source:"model",action:"prepare",stage:"atlas",planId:result.value.plan.id,atlasTopics:[]});
+  assert.equal(support.status,200);
+  assert.deepEqual((await support.json()).support.suggestions,["如何检验？"]);
+  assert.equal((await send("a",model)).status,429);
+  assert.equal(calls.length,2);
+});
+
+test("split provider echoes across frames, interrupted output and provider errors never commit",async t=>{
+  const {send,calls}=setup(t,{},n=>new Response(new ReadableStream({start(c){
+    const secret=bindings.WHYBOARD_XHY_GPT_KEY;
+    const text=n===1 ? lessonText.replace("先补成完全平方",secret) : lessonText;
+    c.enqueue(frame("response.output_text.delta",{delta:text.slice(0,25)}));
+    c.enqueue(frame("response.output_text.delta",{delta:text.slice(25)}));
+    if(n===1)c.enqueue(frame("response.completed",{response:{status:"completed"}}));
+    if(n===2)c.enqueue(frame("response.failed",{response:{error:{message:"hidden-error"}}}));
+    c.close();
+  }}),{headers:{"content-type":"text/event-stream"}}));
+  for(let i=0;i<3;i++){
+    const text=await (await send("a",undefined,start,split)).text();
+    assert.doesNotMatch(text,/local-fixture|hidden-error|"type":"result"/);
+    assert.equal(JSON.parse(text.trim().split("\n").at(-1)).type,"error");
+  }
+  assert.equal(calls.length,3);
+});
+
+test("oversized SSE releases the only slot, never commits and stays charged",async t=>{
+  const {send,calls}=setup(t,{WHYBOARD_CONCURRENT:"1",WHYBOARD_SHARED_PER_USER:"2"},n=>n===1 ?
+    new Response(new Uint8Array(1048577),{headers:{"content-type":"text/event-stream"}}) : completion());
+  const events=await (await send("a",undefined,start,split)).text();
+  assert.doesNotMatch(events,/"type":"result"/);
+  assert.equal(JSON.parse(events.trim().split("\n").at(-1)).type,"error");
+  assert.equal((await send()).status,200);
+  assert.equal((await send()).status,429);
   assert.equal(calls.length,2);
 });
 

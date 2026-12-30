@@ -2,7 +2,7 @@ import { createConceptSession, isConceptPlan, isNotebookTemporary } from "@/comp
 import { isPlan } from "@/components/derivation/state";
 import { createSession, isTemporarySession } from "./library";
 import { publishLesson } from "./reader-notice";
-import { atlasContext } from "@/lib/learning-agent/memory";
+import { readStudyResponse, streamType } from "@/lib/whyboard/stream";
 
 type Selection={question:string;quote:string;cropPng?:string;previousTurn?:string};
 
@@ -13,14 +13,15 @@ export async function generateReaderLesson({question,quote,cropPng,previousTurn}
   if(quote)materials.push({name:"伴读选区.md",text:quote});
   if(cropPng)materials.push({name:"框选图.png",text:"",image:"data:image/png;base64,"+cropPng});
   if(previousTurn)materials.push({name:"该选区上一次问答.md",text:previousTurn});
-  const atlasTopics=atlasContext().map(({id,title,subject})=>({id,title,subject,summary:""}));
-  const response=await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json"},signal,
-    body:JSON.stringify({action:"start",source:"model",mode:"auto",question,materials,...(atlasTopics.length && {atlasTopics})})});
-  const data=await response.json().catch(()=>null);
+  const response=await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",Accept:streamType,"X-Whyboard-Lesson":"split"},signal,
+    body:JSON.stringify({action:"start",source:"model",mode:"auto",question,materials})});
+  const {data,status}=await readStudyResponse(response);
   signal.throwIfAborted();
-  if(!response.ok)throw new Error(data?.message || "生成失败，请稍后重试。");
+  if(status>=400)throw new Error(data?.message || "生成失败，请稍后重试。");
   const plan=data?.plan;
   if(plan?.source!=="model")throw new Error("未收到讲解，请重试。");
+  // Defer association until the saved lesson opens. Keep companion candidates title-only.
+  plan.atlas={topicId:"pending-reader-"+plan.id,title:plan.title,parentIds:[],dependentIds:[],relatedIds:[],mergedIds:[]};
   let id:string,concept:boolean;
   if(data.kind==="concept" && isConceptPlan(plan)){
     id=createConceptSession(plan,undefined,true);concept=true;

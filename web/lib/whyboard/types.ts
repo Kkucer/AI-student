@@ -52,11 +52,12 @@ export type ResumeRequest = StudyContext & { action:"resume"; source:"model"; le
 export type ResumeReply = { kind:"resumed"; planId:string };
 export type PrepareStage = "all" | "guide" | "atlas" | "nodes" | "concept" | "derivation";
 export type PrepareRequest = StudyContext & { action: "prepare"; planId: string; stage?: PrepareStage; atlasTopics?: AtlasCandidate[]; atlasTarget?: string; studyFocus?: StudyFocus };
+export type LessonSupport = Required<Pick<Plan,"prerequisiteNotes"|"suggestions"|"links">>;
 export type PrepareReply =
   | { kind: "prepared"; planId:string; stage:"concept"|"derivation"; supplement:ConceptPlan|Plan }
   | { kind: "prepared"; planId: string; stage: "nodes"; lesson: NodeLesson }
   | { kind: "prepared"; planId: string; stage: "guide"; guide: Guide }
-  | { kind: "prepared"; planId: string; stage: "atlas"; atlas: AtlasPlacement; subject: string }
+  | { kind: "prepared"; planId: string; stage: "atlas"; atlas: AtlasPlacement; subject: string; support?:LessonSupport }
   | { kind: "prepared"; planId: string; stage: "all"; guide: Guide; atlas: AtlasPlacement; subject: string };
 type AssessmentContext = StudyContext & { prerequisites?: AtlasCandidate[] };
 export type ReviewStyle="first"|"hint"|"strict"|"compare";
