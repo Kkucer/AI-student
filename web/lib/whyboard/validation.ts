@@ -110,10 +110,9 @@ export function parseBoardRequest(input: unknown): BoardRequest {
     }
     return {action:"reading",source,mode,question,quote,history:readHistory(history)};
   }
-  if(input.action==="chapter"){
-    const {book,title,lessons}=input;
-    if(source!=="model" || !hasOnly(input,["action","source","book","title","lessons"]) ||
-      !readable(book,140) || !readable(title,140) || !Array.isArray(lessons) || !lessons.length || lessons.length>16)return invalid();
+  if(input.action==="chapter" || input.action==="composeBook"){
+    const {book,title,lessons,divide,focus}=input;
+    if(source!=="model" || !Array.isArray(lessons) || !lessons.length || lessons.length>16)return invalid();
     const seen=new Set<string>();
     let size=0;
     const materials=lessons.map(item=>{
@@ -123,6 +122,12 @@ export function parseBoardRequest(input: unknown): BoardRequest {
       if(size>36_000)return invalid();
       return {id:item.id,title:item.title,text:item.text};
     });
+    if(input.action==="composeBook"){
+      if(!hasOnly(input,["action","source","divide","focus","lessons"]) || typeof divide!=="boolean" ||
+        !(focus==="" || readable(focus,500)))return invalid();
+      return {action:"composeBook",source,divide,focus,lessons:materials};
+    }
+    if(!hasOnly(input,["action","source","book","title","lessons"]) || !readable(book,140) || !readable(title,140))return invalid();
     return {action:"chapter",source,book,title,lessons:materials};
   }
   if (input.action==="listen") {

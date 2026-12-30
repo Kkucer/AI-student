@@ -21,8 +21,9 @@ export function NoteBody({source,includeWork}:{source:Source;includeWork:boolean
   </aside>}</>;
 }
 
-export function BookDocument({book,sources}:{book:Book;sources:Map<string,Source>}){
-  const populated=book.chapters.filter(chapter=>chapter.items.length);
+export function BookDocument({book,sources,preview=false}:{book:Book;sources:Map<string,Source>;preview?:boolean}){
+  const populated=book.chapters.filter(chapter=>book.format || chapter.items.length);
+  const divided=book.format!=="article";
   const documentRef=useRef<HTMLElement>(null);
   useEffect(()=>{
     const root=documentRef.current;
@@ -45,19 +46,34 @@ export function BookDocument({book,sources}:{book:Book;sources:Map<string,Source
   },[book,sources]);
   return <article className="bk-document" ref={documentRef}>
     <header id="bk-top">
-      <span className="bk-kicker">Whyboard · 个人教材</span>
+      <span className="bk-kicker">{preview?"整理稿预览 · 尚未保存":"Whyboard · 个人教材"}</span>
       <h1><InlineMath text={book.title.trim()||"我的教材"}/></h1>
-      <nav aria-label="教材目录" className="bk-toc">
+      {divided && <nav aria-label="教材目录" className="bk-toc">
         <h2>目录</h2>
         {populated.map((chapter,i)=><div key={chapter.id}>
           <a href={"#bk-"+i}>第 {i+1} 章　<InlineMath text={chapterTitle(chapter,sources)}/></a>
-          {chapter.items.map((id,j)=><a href={"#bk-"+i+"-"+j} key={id}>
+          {!book.format && chapter.items.map((id,j)=><a href={"#bk-"+i+"-"+j} key={id}>
             {i+1}.{j+1}　<InlineMath text={sources.get(id)?.title??"原讲义暂不可用"}/>
           </a>)}
         </div>)}
-      </nav>
+      </nav>}
     </header>
-    {populated.map((chapter,i)=><section key={chapter.id} id={"bk-"+i} className="bk-chapter">
+    {populated.map((chapter,i)=>book.format ? <section key={chapter.id} id={"bk-"+i} className={divided?"bk-chapter":"bk-article"}>
+      {divided && <><span className="bk-kicker">第 {i+1} 章</span><h2><InlineMath text={chapter.title}/></h2></>}
+      <MarkdownView source={chapter.body!}/>
+      <div className="bk-sources bk-control">
+        <span>来源</span>
+        {chapter.items.map(id=>{
+          const source=sources.get(id);
+          if(!source)return <span key={id}>原笔记已移除</span>;
+          if(preview)return <details key={id}><summary><InlineMath text={source.title}/></summary>
+            <NoteBody source={source} includeWork={book.includeWork}/></details>;
+          return <Link key={id} href={noteHref(id)}><InlineMath text={source.title}/><ArrowUpRight size={14}/></Link>;
+        })}
+        {chapter.pasted && <span>粘贴的笔记</span>}
+      </div>
+      {divided && <a href="#bk-top" className="bk-link bk-control"><ArrowUp size={15}/>回到目录</a>}
+    </section> : <section key={chapter.id} id={"bk-"+i} className="bk-chapter">
       <span className="bk-kicker">第 {i+1} 章</span>
       <h2><InlineMath text={chapterTitle(chapter,sources)}/></h2>
       {chapter.outline && <MarkdownView className="bk-intro" source={chapter.outline.introduction}/>}

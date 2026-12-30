@@ -461,6 +461,7 @@ try {
   await button("直接讲解").click();
   await button("学习记录").click();
   await link("个人教材").click();
+  await button("手动编排").click();
   await page.getByLabel("教材名称").fill("理论力学");
   await page.getByRole("checkbox",{name:/从欧拉/}).check();
   await button("阅读教材").click();

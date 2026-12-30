@@ -10,6 +10,7 @@ import { post } from "@/components/why/lesson-request";
 import type { ChapterOutline } from "@/lib/whyboard/types";
 import { applyOutline, originalOrder, blankBook, blankChapter, chapterInput, chapterTitle, isOutline, loadBooks, move, saveBook, type Book, type Chapter } from "./store";
 import { BookDocument } from "./reader";
+import { BookEditor, ComposeBook } from "./compose";
 
 function Arrows({title,index,total,onMove}:{title:string;index:number;total:number;onMove:(dir:number)=>void}){
   return <div className="bk-arrows">
@@ -21,9 +22,11 @@ function Arrows({title,index,total,onMove}:{title:string;index:number;total:numb
 export function Books(){
   const [books,setBooks]=useState(loadBooks);
   const [book,setBook]=useState<Book>(()=>books[0]??blankBook());
+  const [composing,setComposing]=useState(!books.length);
   const [selected,setSelected]=useState(0);
   const [search,setSearch]=useState("");
   const [reading,setReading]=useState(false);
+  const [editing,setEditing]=useState(false);
   const [saved,setSaved]=useState(true);
   const [pending,setPending]=useState(false);
   const [proposal,setPreview]=useState<{outline:ChapterOutline;source:string}>();
@@ -44,7 +47,7 @@ export function Books(){
     setError("");setPreview(undefined);setPending(false);
   }
   function open(next:Book){
-    cancel();setBook(next);setSelected(0);setSearch("");setReading(false);setSaved(true);
+    cancel();setBook(next);setSelected(0);setSearch("");setReading(false);setEditing(false);setSaved(true);
   }
   function save(next:Book){
     cancel();
@@ -92,25 +95,31 @@ export function Books(){
     finally{document.title=title;}
   }
   const chapterName=chapterTitle(chapter,sources.byId) || ("第 "+(selected+1)+" 章");
+  const chooser=<div className="bk-row bk-chooser">
+    {books.some(item=>item.id!==book.id) && <select value={book.id} aria-label="切换教材" onChange={e=>{
+      const item=books.find(b=>b.id===e.target.value);
+      if(item)open(item);
+    }}>
+      {!books.some(item=>item.id===book.id) && <option value={book.id}>新教材</option>}
+      {books.map(item=><option key={item.id} value={item.id}>{item.title||"未命名教材"}</option>)}
+    </select>}
+    <button type="button" className="bk-link bk-compose-action" onClick={()=>{cancel();setComposing(true);}}><WandSparkles size={15}/>AI 整理笔记</button>
+    <button type="button" className="bk-link" onClick={()=>open(blankBook())}><Plus size={16}/>手动新建</button>
+  </div>;
+  if(composing)return <ComposeBook sources={sources} hasBooks={!!books.length} onBack={()=>setComposing(false)}
+    onSaved={next=>{setBooks(loadBooks());open(next);setComposing(false);}}/>;
+  if(book.format && editing)return <BookEditor initial={book} sources={sources.byId} onBack={()=>setEditing(false)} onSave={next=>{save(next);setEditing(false);}}/>;
   return <>
-    {reading && <div className="bk-bar bk-control">
-        <button type="button" className="bk-link" onClick={()=>switchReading(false)}><PencilLine size={16}/>编辑目录</button>
+    {(reading || book.format) && <div className="bk-bar bk-control">
+        {book.format && chooser}
+        <button type="button" className="bk-link" onClick={()=>book.format ? setEditing(true) : switchReading(false)}><PencilLine size={16}/>{book.format?"编辑正文":"编辑目录"}</button>
         <button className="wb-button" type="button" onClick={printBook}><FileDown size={16}/>打印 / 存为 PDF</button>
     </div>}
     {!saved && <p role="alert" className="bk-control">无法保存到浏览器，请先导出一份 PDF。</p>}
-    {reading ? <BookDocument book={book} sources={sources.byId}/> : <section className="bk-editor" aria-label="个人教材">
+    {reading || book.format ? <BookDocument book={book} sources={sources.byId}/> : <section className="bk-editor" aria-label="个人教材">
       <header>
         <div className="bk-bar">
-          <div className="bk-row">
-            {books.some(item=>item.id!==book.id) && <select value={book.id} aria-label="切换教材" onChange={e=>{
-              const item=books.find(b=>b.id===e.target.value);
-              if(item)open(item);
-            }}>
-              {!books.some(item=>item.id===book.id) && <option value={book.id}>新教材</option>}
-              {books.map(item=><option key={item.id} value={item.id}>{item.title||"未命名教材"}</option>)}
-            </select>}
-            <button type="button" className="bk-link" onClick={()=>open(blankBook())}><Plus size={16}/>新教材</button>
-          </div>
+          {chooser}
           <button type="button" className="wb-button" disabled={!populated} onClick={()=>switchReading(true)}>
             <BookOpen size={17}/>阅读教材
           </button>

@@ -106,6 +106,8 @@ export type ChapterSource={id:string;title:string;text:string};
 export type ChapterRequest=StudyContext & {source:"model";action:"chapter";book:string;title:string;lessons:ChapterSource[]};
 export type ChapterOutline={title:string;introduction:string;order:{id:string;lead:string}[];summary:string};
 export type ChapterReply={kind:"chapter";outline:ChapterOutline};
+export type BookRequest=StudyContext & {source:"model";action:"composeBook";divide:boolean;focus:string;lessons:ChapterSource[]};
+export type BookReply={kind:"book";title:string;parts:{title:string;body:string;ids:string[]}[]};
 export type ReadingRequest = StudyContext & {source:"model";action:"reading"} & (
   | {mode:"organize"; selections:string[]}
   | {mode:"annotate"; question:string; lines:string[]; history?:ChatTurn[]; cropPng?:string; screen?:true; topics?:string[]}
@@ -125,4 +127,4 @@ export type ReadingAnnotation = {
 };
 export type OcrCheckRequest = StudyContext & {action:"inspectOcr";source:"model";pages:string[]};
 export type OcrCheckReply = {kind:"ocrCheck";pages:number[]};
-export type BoardRequest = StartRequest | ResumeRequest | LessonRequest | ListenRequest | ChapterRequest | ReadingRequest | OcrCheckRequest;
+export type BoardRequest = StartRequest | ResumeRequest | LessonRequest | ListenRequest | ChapterRequest | BookRequest | ReadingRequest | OcrCheckRequest;

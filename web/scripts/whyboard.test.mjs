@@ -2030,6 +2030,31 @@ test("AI chapter organization cannot add, drop or duplicate material",async()=>{
   assert.equal((await response.json()).kind,"chapter");
 });
 
+test("笔记整理只发送选材和重点，按选择生成连贯正文或可跨来源的分章",async()=>{
+  const lessons=[{id:"a",title:"割",text:"跨越割的最轻边。"},{id:"b",title:"Prim",text:"扩大生成树。"}];
+  const request={action:"composeBook",source:"model",focus:"解释选边的理由",lessons,divide:false};
+  const title="最小生成树的选边依据";
+  const article={title,body:"把已有顶点看作割的一侧，每次选跨越割的最轻边。",ids:["a","b"]};
+  const chapters=[{title:"割与安全边",body:"跨割的最轻边可以安全加入。",ids:["a"]},{...article,title:"Prim 的选择"}];
+  const send=(divide,parts)=>post({...request,divide},{...defaultServices(),invoke:async(_,q)=>{
+    assert.equal(q.name,"whyboard_compose_book");
+    assert.deepEqual(q.input,{lessons,divide,focus:request.focus});
+    return {title,parts};
+  }});
+  for(const [divide,parts] of [[false,[article]],[true,chapters]]){
+    assert.deepEqual(await (await send(divide,parts)).json(),{kind:"book",title,parts});
+  }
+  for(const parts of [[],chapters,[{...article,body:"# 第一章\n只有标题"}],[{...article,body:""}],
+    [{...article,ids:["a"]}],[{...article,ids:["a","a","b"]}],[{...article,ids:["a","b","c"]}]]){
+    assert.equal((await send(false,parts)).status,502);
+  }
+  assert.equal((await send(true,[article])).status,502);
+  for(const extra of [{divide:"false"},{source:"local"},{memory:"额外记录"},{focus:"x".repeat(501)},
+    {lessons:[]},{lessons:[lessons[0],lessons[0]]},{lessons:[{...lessons[0],text:"x".repeat(36001)}]}]){
+    assert.equal((await post({...request,...extra})).status,400);
+  }
+});
+
 test("continuous writing pauses only on the edited idea, even while a previous question is open",()=>{
   const {pausePoint}=require("../lib/whyboard/pause.ts");
   const first="我们的广义坐标是一个角度，先从变分法导出方程，下面我要换个角度做分析。";

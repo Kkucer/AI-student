@@ -1,4 +1,4 @@
-import { organizeChapter } from "./chapter";
+import { composeBook, organizeChapter } from "./chapter";
 import { assistReading } from "./reading";
 import type { ReadingAnnotation, ReadingNote, ReadingOutline } from "./types";
 import { addToLecture } from "./integrate";
@@ -21,7 +21,7 @@ import { readNodes } from "./nodes";
 import { restoreLesson } from "./resume-server";
 import type { ChapterReply, IntegrateReply, ListenReply, AskReply, BoardRequest, CheckReply, ConceptPlan, Plan, StartReply, PrepareReply, GradeReply, RespondReply, ResumeReply, RecognizeReply } from "./types";
 import { BoardError, hasOnly, isRecord, readable } from "./validation";
-import type { OcrCheckReply } from "./types";
+import type { BookReply, OcrCheckReply } from "./types";
 
 type Session = { owner: string; provider: string; model: string };
 const routeInstructions = `根据学生的目标、已有学习记录及材料，直接决定本课需要哪些页面及先后顺序。用 pages 返回按学习顺序排列的字符串数组，选 1 至 5 页，不重复。concept 是阅读概念讲解，derivation 是推导讲解和自主演算，recall 是合上讲解自己复述，nodes 是边读讲解边做关键选择，quiz 是小题自测。初学可以先 concept 再 recall；复习、查漏或要求自测时优先 quiz 或 recall。学生要求“教我推导”“带我一步步证明”或用某个新方法解决多步问题时，优先从 nodes 开始，以 kind=derivation 写出完整解法作为讲解依据，先交代为何用这种方法，再展开细节。明确要求直接看完整推导时先 derivation。只选有用的页面，不询问学生如何编排。kind 选流程中第一个需要的讲解类型（recall 也用 concept），没有讲解页则根据题意决定。不要在原讲解中出题。`;
@@ -124,7 +124,7 @@ export class ModelBoard {
     if (entry.session.provider!==session.provider || entry.session.model!==session.model) throw new BoardError(409,"模型设置已切换，可以使用当前模型继续学习。","model-changed");
     return entry.item;
   }
-  async run(request:BoardRequest,session:Session,invoke:ModelCall,signal?:AbortSignal):Promise<StartReply|PrepareReply|CheckReply|AskReply|GradeReply|RespondReply|ResumeReply|RecognizeReply|ListenReply|IntegrateReply|ChapterReply|ReadingOutline|ReadingNote|ReadingAnnotation|OcrCheckReply> {
+  async run(request:BoardRequest,session:Session,invoke:ModelCall,signal?:AbortSignal):Promise<StartReply|PrepareReply|CheckReply|AskReply|GradeReply|RespondReply|ResumeReply|RecognizeReply|ListenReply|IntegrateReply|ChapterReply|BookReply|ReadingOutline|ReadingNote|ReadingAnnotation|OcrCheckReply> {
     const now=Date.now();
     for (const [id,entry] of this.paths) if (entry.expires<=now) this.paths.delete(id);
     for (const [id,budget] of this.budgets) if (budget.expires<=now) this.budgets.delete(id);
@@ -153,7 +153,7 @@ export class ModelBoard {
     this.activeCount=(this.activeCount??0)+1;
     const memory=learningHistory(request.memory);
     // Transport errors and semantic validation share one recovery budget per generated part.
-    const totalMs=request.action==="start" ? 155_000 : request.action!=="prepare" ? 57_000 :
+    const totalMs=request.action==="start" || request.action==="composeBook" ? 155_000 : request.action!=="prepare" ? 57_000 :
       request.stage==="atlas" ? 64_000 : 105_000;
     const materials="materials" in request ? request.materials : undefined;
     const call:VerifiedCall=(payload,read)=>withModelRecovery({...withStudyImages(payload,materials),signal},async query=>{
@@ -168,6 +168,7 @@ export class ModelBoard {
       if (request.action==="inspectOcr") return await inspectOcr(request.pages,call);
       if (request.action==="reading")return await assistReading(request,call);
       if (request.action==="chapter")return await organizeChapter(request,call);
+      if (request.action==="composeBook")return await composeBook(request,call);
       if (request.action==="listen") return await listen(request,call);
       if (request.action==="resume") {
         if (request.target!==session.provider || request.model!==session.model) {

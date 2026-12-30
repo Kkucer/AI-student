@@ -140,7 +140,7 @@ try {
   assert.ok(await noteSearch.evaluate(el=>el===document.activeElement));
   assert.notEqual(await searchOutline(),"none");
   await page.getByRole("link",{name:"个人教材",exact:true}).click();
-  await page.getByLabel("教材名称").waitFor();
+  await button("生成整理稿").waitFor();
   assert.equal(await page.locator('.bk-heading [aria-current=page]').evaluate(el=>getComputedStyle(el).outlineStyle),"none");
   await viaMenu("学习");
   await page.getByRole("heading",{name:"今天想学什么？"}).waitFor();

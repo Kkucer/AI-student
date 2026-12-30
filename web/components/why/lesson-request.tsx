@@ -9,7 +9,7 @@ import { modelProviders, readTarget, targetIdentity } from "@/lib/tutor-provider
 import { readStudyResponse, streamType, type OnPreview } from "@/lib/whyboard/stream";
 import { lessonSnapshot } from "@/lib/whyboard/resume";
 import { resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
-import type { ChapterRequest, ConceptPlan, LessonRequest, ListenRequest, Plan, ResumeRequest } from "@/lib/whyboard/types";
+import type { BookRequest, ChapterRequest, ConceptPlan, LessonRequest, ListenRequest, Plan, ResumeRequest } from "@/lib/whyboard/types";
 import { isRecord } from "@/lib/whyboard/validation";
 import { useConnection, type Connection } from "./connection";
 import { liveLessonPrefix } from "./drafts";
@@ -28,7 +28,7 @@ export function useLessonRequest() {
 class LessonFailure extends Error {
   constructor(message:string,readonly recoverable:boolean,readonly disconnected:boolean) { super(message); }
 }
-export async function post(input:LessonRequest|ResumeRequest|ListenRequest|ChapterRequest,signal:AbortSignal,ms:number,onPreview?:OnPreview) {
+export async function post(input:LessonRequest|ResumeRequest|ListenRequest|ChapterRequest|BookRequest,signal:AbortSignal,ms:number,onPreview?:OnPreview) {
   const timeout=AbortSignal.timeout(ms);
   try {
     const response=await fetch("/api/whyboard",{method:"POST",cache:"no-store",signal:AbortSignal.any([signal,timeout]),

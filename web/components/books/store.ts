@@ -10,15 +10,15 @@ import { loadPaper } from "@/components/derivation/paper";
 import { scripts, scriptTitle } from "@/components/teach/store";
 import type { SavedSession } from "@/components/why/library";
 import { lessonSections, withAdditions } from "@/lib/whyboard/lecture";
-import type { ChapterOutline, ConceptSection } from "@/lib/whyboard/types";
+import type { BookReply, ChapterOutline, ConceptSection } from "@/lib/whyboard/types";
 import { isRecord, readable } from "@/lib/whyboard/validation";
 
 export type Source={id:string;title:string;subject:string;sections:(ConceptSection & {sourceUrl?:string})[];work:ConceptSection[];href?:string;topicId?:string;updated?:number};
 export const noteId=(topic:string)=>"note:"+topic;
 export const noteHref=(id:string)=>"/library?note="+encodeURIComponent(id);
 type Ordering={title:string; items:string[]; outline?:ChapterOutline};
-export type Chapter=Ordering & {id:string;before?:Ordering};
-export type Book={id:string;title:string;chapters:Chapter[];includeWork:boolean};
+export type Chapter=Ordering & {id:string;before?:Ordering;body?:string;pasted?:boolean};
+export type Book={id:string;title:string;chapters:Chapter[];includeWork:boolean;format?:"article"|"chapters"};
 
 const key="whyboard:books:v1";
 let temporary:Book[]|undefined;
@@ -48,10 +48,15 @@ function isChapter(value:unknown):value is Chapter{
     Array.isArray(value.items) && value.items.every(id=>readable(id,220)) && new Set(value.items).size===value.items.length &&
     (value.outline===undefined || isOutline(value.outline,value.items));
 }
-function isBook(value:unknown):value is Book{
-  return isRecord(value) && readable(value.id,100) && typeof value.title==="string" && value.title.length<=140 &&
-    typeof value.includeWork==="boolean" && Array.isArray(value.chapters) && value.chapters.length>0 &&
-    value.chapters.every(isChapter) && new Set(value.chapters.map(item=>item.id)).size===value.chapters.length;
+export function isBook(value:unknown):value is Book{
+  if(!isRecord(value) || !readable(value.id,100) || typeof value.title!=="string" || value.title.length>140 ||
+    typeof value.includeWork!=="boolean" || !Array.isArray(value.chapters) || !value.chapters.length ||
+    !value.chapters.every(isChapter) || new Set(value.chapters.map(item=>item.id)).size!==value.chapters.length)return false;
+  if(value.format===undefined)return true;
+  if(!readable(value.title,140) || !(value.format==="article" ? value.chapters.length===1 :
+    value.format==="chapters" && value.chapters.length>=2 && value.chapters.length<=8))return false;
+  return value.chapters.every(ch=>(value.format==="article" || readable(ch.title,140)) && readable(ch.body,24_000) &&
+    (ch.pasted===undefined || typeof ch.pasted==="boolean") && (ch.items.length>0 || ch.pasted));
 }
 export function loadBooks():Book[]{
   if(temporary)return temporary;
@@ -67,7 +72,7 @@ export function saveBook(book:Book){
   catch{temporary=next;return false;}
 }
 
-/** Books store links to original work, never a second, stale copy of a long solution. */
+/** Manual books use live references. Composed books keep their own text and link back to the originals. */
 function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
   const lessons:Source[]=rows.toSorted((a,b)=>b.updated-a.updated).map(({plan,sessionId,flow,updated,noteUpdated})=>{
     const notes=getNotebook(sessionId);
@@ -181,6 +186,40 @@ export function chapterInput(sources:Source[],includeWork:boolean){
     const text=full.length>budget ? full.slice(0,cutoff)+"\n…节选…\n"+full.slice(-(budget-cutoff-8)) : full;
     return {id:source.id,title:source.title,text};
   });
+}
+
+export function bookMaterials(sources:Source[],paste:string,includeWork:boolean){
+  const rows=sources.map(source=>({ref:source.id,title:source.title.slice(0,180),text:
+    [...source.sections,...(includeWork?source.work:[])].map(s=>s.title+"\n"+s.body).join("\n\n")}));
+  if(paste.trim())rows.push({ref:"",title:"粘贴的笔记",text:paste.trim()});
+  // Spend short notes' unused allowance on the longer ones before offering excerpts.
+  let remaining=36_000;
+  const caps=new Map<string,number>();
+  rows.toSorted((a,b)=>a.text.length-b.text.length).forEach((row,i)=>{
+    const cap=Math.min(row.text.length,Math.floor(remaining/(rows.length-i)));
+    caps.set(row.ref,cap);remaining-=cap;
+  });
+  const refs=new Map<string,string>();
+  const shortened:string[]=[];
+  const lessons=rows.map(({ref,title,text},i)=>{
+    const id=`item-${i}`,cap=caps.get(ref)!;
+    refs.set(id,ref);
+    if(text.length>cap){
+      shortened.push(title);
+      const mark="\n…节选…\n",head=Math.floor(cap*.65);
+      text=text.slice(0,head)+mark+text.slice(head+mark.length-cap);
+    }
+    return {id,title,text};
+  });
+  return {lessons,refs,shortened};
+}
+
+export function composedBook(draft:BookReply,refs:Map<string,string>,divide:boolean,includeWork:boolean):Book{
+  return {id:crypto.randomUUID(),title:draft.title,format:divide?"chapters":"article",includeWork,
+    chapters:draft.parts.map(part=>{
+      const sources=part.ids.map(id=>refs.get(id)!);
+      return {id:crypto.randomUUID(),title:divide?part.title:"",body:part.body,items:sources.filter(Boolean),pasted:sources.includes("")};
+    })};
 }
 export function move<T>(array:T[],index:number,direction:number){
   const next=array.slice();
