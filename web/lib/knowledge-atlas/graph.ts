@@ -1,5 +1,5 @@
 import { atlasSubjects, getAtlasTopic, getTopic, standardTopic, type AtlasMemoryEntry, type AtlasNode, type AtlasStatus, type AtlasTopic } from "./topics";
-import { emptyAdjustments, isRemoved, relationKey, type AtlasAdjustments } from "./adjustments";
+import { emptyAdjustments, removedMatcher, relationKey, type AtlasAdjustments } from "./adjustments";
 
 export interface AtlasEdge { from: string; to: string; kind: "prerequisite" | "related" }
 export interface Atlas { nodes: AtlasNode[]; edges: AtlasEdge[] }
@@ -59,8 +59,9 @@ export function buildAtlas(memory: readonly AtlasMemoryEntry[] = [], adjustments
 
   // Apply local edits after resolving aliases and inferred parents. Rebuilding
   // from the original events restores the node and any still-valid links.
+  const isRemoved = removedMatcher(adjustments);
   for (const node of nodes.values()) {
-    if (isRemoved(node, adjustments.removed)) nodes.delete(node.id);
+    if (isRemoved(node)) nodes.delete(node.id);
   }
   const overrides = new Map<string, [string, string, "prerequisite" | "related" | "none"]>();
   for (const edge of adjustments.relations) {

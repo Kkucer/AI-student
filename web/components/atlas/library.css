@@ -324,7 +324,7 @@
 
 /* Local edits are separate from the original learning records. */
 .ka-library .ka-count { margin: 0 0 12px; }
-.ka-delete-node, .ka-connection-heading button, .ka-dialog header button, .ka-notice button, .ka-restore {
+.ka-delete-node, .ka-connection-heading button, .ka-dialog header button, .ka-notice button, .ka-restore, .ka-purge {
   border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center;
   min-height: 31px; padding: 5px; border-radius: 7px; gap: 6px; color: var(--ka-subtle);
 }
@@ -371,6 +371,14 @@
 .ka-edit-list li > span { min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .ka-edit-list strong { font-weight: 530; }
 .ka-edit-list small { display: block; color: var(--ka-subtle); margin-top: 4px; }
+.ka-removed-actions { display: flex; flex: none; gap: 6px; }
+.ka-purge { font-size: 13px; color: light-dark(#a43c2c, #ffc2b6); }
+.ka-purge:hover { background: light-dark(#fbe5df, #573635); }
+.ka-clear { align-self: flex-end; }
+@media (max-width: 440px) {
+  .ka-removed-actions { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .ka-dialog-body { padding: 17px; }
+}
 .ka-edit-list label, .ka-edit-list button { position: relative; flex: none; }
 .ka-edit-list select { appearance: none; padding: 8px 26px 8px 10px; color: var(--ka-text); font-size: 13px; background: var(--ka-panel); border: 1px solid var(--ka-edge); border-radius: 8px; cursor: pointer; }
 .ka-edit-list label svg { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; }

@@ -5,12 +5,12 @@ import { showModal } from "@/components/why/modal";
 import { ChevronDown, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { InlineMath } from "@/components/inline-math";
 import { labelText } from "@/lib/markdown-math";
-import { editRelations, relationsOf, removeFromAtlas, wouldCycle, type AtlasAdjustments, type Relation } from "@/lib/knowledge-atlas/adjustments";
+import { editRelations, purgeFromAtlas, relationsOf, removeFromAtlas, wouldCycle, type AtlasAdjustments, type Relation, type RemovedNode } from "@/lib/knowledge-atlas/adjustments";
 import type { Atlas } from "@/lib/knowledge-atlas/graph";
 import type { AtlasNode } from "@/lib/knowledge-atlas/topics";
 
 export type EditorAction = { kind: "remove" | "relations"; topic: AtlasNode } | { kind: "removed" };
-export type EditResult = { kind: "remove"; topic: AtlasNode } | { kind: "restore"; id: string } | { kind: "relations" };
+export type EditResult = { kind: "remove"; topic: AtlasNode } | { kind: "restore"; id: string } | { kind: "purge"; count: number } | { kind: "relations" };
 type Props = {
   atlas: Atlas;
   settings: AtlasAdjustments;
@@ -36,6 +36,7 @@ export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Pro
   const [term, setTerm] = useState("");
   const [edits, setEdits] = useState(new Map<string, Relation>());
   const [error, setError] = useState("");
+  const [purge, setPurge] = useState<{snapshot: AtlasAdjustments; items: RemovedNode[]}>();
   const [initialSettings] = useState(settings);
   const topic = action.kind === "removed" ? undefined : action.topic;
   const missing = topic && !atlas.nodes.some(node => node.id === topic.id);
@@ -46,6 +47,15 @@ export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Pro
   const proposed = new Map([...original, ...edits]);
   const cycle = topic && edits.size > 0 && wouldCycle(atlas, topic.id, proposed);
   const removed = settings.removed.filter(item => matches(item.title, item.subject, term));
+
+  function confirmPurge(items: RemovedNode[]) {
+    setError("");
+    setPurge({snapshot:settings, items});
+  }
+  function cancelPurge() {
+    setError("");
+    setPurge(undefined);
+  }
 
   function commit(next: AtlasAdjustments, result: EditResult) {
     try { save(next); }
@@ -73,15 +83,38 @@ export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Pro
         : initialSettings !== settings && action.kind !== "removed" ? <p>图谱已在其他页面更新，请关闭窗口后重新检查关联。</p>
         : action.kind === "removed" ? <>
           <p>恢复后，节点和仍然有效的关联会重新显示在图谱中。</p>
-          {settings.removed.length > 5 && <FindNode value={term} onChange={setTerm}/>}
+          {(settings.removed.length > 5 || term) && <FindNode value={term} onChange={setTerm}/>}
           <ul className="ka-edit-list">{removed.map(item => <li key={item.id}>
             <span><strong><InlineMath text={item.title}/></strong><small>{item.subject}</small></span>
-            <button type="button" className="ka-restore" onClick={() => commit(
-              {...settings, removed:settings.removed.filter(other => other.id !== item.id)}, {kind:"restore", id:item.id})}>
-              <RotateCcw size={14}/>恢复
-            </button>
+            <div className="ka-removed-actions">
+              <button type="button" className="ka-restore" onClick={() => commit(
+                {...settings, removed:settings.removed.filter(other => other.id !== item.id)}, {kind:"restore", id:item.id})}>
+                <RotateCcw size={14}/>恢复
+              </button>
+              <button type="button" className="ka-purge" onClick={() => confirmPurge([item])}><Trash2 size={14}/>永久删除</button>
+            </div>
           </li>)}</ul>
           {!removed.length && <p>没有匹配的已删除节点。</p>}
+          {!term.trim() && removed.length > 1 && <button type="button" className="ka-purge ka-clear" onClick={() => confirmPurge(removed)}>
+            <Trash2 size={14}/>清空已删除（{removed.length}）
+          </button>}
+          {purge && <dialog className="ka-dialog" ref={showModal} aria-labelledby="ka-purge-title" aria-describedby="ka-purge-description"
+            onCancel={event => { event.stopPropagation(); cancelPurge(); }}
+            onClick={event => { if (event.target === event.currentTarget) cancelPurge(); }}>
+            <div className="ka-dialog-body">
+              <h2 id="ka-purge-title">{purge.items.length === 1 ? "永久删除这个节点？" : `永久删除全部 ${purge.items.length} 个节点？`}</h2>
+              {purge.items.length === 1 && <h3><InlineMath text={purge.items[0].title}/> · {purge.items[0].subject}</h3>}
+              <p id="ka-purge-description">节点和相关连线将从图谱中永久删除，无法恢复。笔记、学习记录和复习进度会保留。</p>
+              {purge.snapshot !== settings ? <p role="alert">图谱已在其他页面更新，请取消后重新选择。</p> : error && <p role="alert">{error}</p>}
+              <footer>
+                <button type="button" onClick={cancelPurge}>取消</button>
+                <button type="button" className="ka-danger" disabled={purge.snapshot !== settings}
+                  onClick={() => commit(purgeFromAtlas(settings, purge.items.map(item => item.id)), {kind:"purge", count:purge.items.length})}>
+                  <Trash2 size={15}/>确认永久删除
+                </button>
+              </footer>
+            </div>
+          </dialog>}
         </> : action.kind === "remove" ? <>
           <h3><InlineMath text={action.topic.title}/></h3>
           <p>此节点将从知识图谱和考试选点中移除。学习记录和复习进度会保留，之后可在「已删除」中恢复。</p>
@@ -115,7 +148,7 @@ export function NodeEditor({atlas, settings, action, save, onDone, onClose}: Pro
             </button>
           </footer>
         </>}
-      {error && <p role="alert">{error}</p>}
+      {!purge && error && <p role="alert">{error}</p>}
     </div>
   </dialog>;
 }

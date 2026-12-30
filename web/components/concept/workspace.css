@@ -60,7 +60,10 @@
 .cx-workspace .markdown-view a { color: var(--cx-accent); }
 .cx-workspace .katex-display { max-width: 100%; overflow: auto hidden; }
 :is(.cx-workspace,.wg-stage,.wb-desk) .markdown-view .katex:not(.katex-display .katex) {
-  display:inline-block; vertical-align:middle; max-width:100%; overflow:auto hidden; padding-block:3px;
+  display:inline-block; vertical-align:middle; max-width:100%; overflow:auto hidden; padding-block:3px; white-space:nowrap; scrollbar-width:thin;
+}
+.cx-prose .markdown-view .katex[data-wide-math]:not(.katex-display .katex) {
+  display:block; width:max-content; margin:.45em auto; padding-bottom:12px;
 }
 .cx-workspace .cx-selection-action { position: fixed; z-index: 56; min-height: 40px; min-width: 97px; padding: 7px 14px; color: var(--cx-action-ink); background: color-mix(in srgb, var(--scene-action) var(--scene-action-opacity), transparent); border: 1px solid var(--cx-accent); border-radius: 18px; box-shadow: 0 5px 16px #07151d60; font-size: 14px; font-weight: 580; }
 :root[data-theme="light"] .cx-workspace .cx-selection-action { background:var(--scene-hover); border-color:var(--scene-edge); box-shadow:0 3px 10px #19253524; }

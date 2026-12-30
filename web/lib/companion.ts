@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { atlasContext, recordLearning } from "./learning-agent/memory";
 import { getTopic, standardSubject } from "./knowledge-atlas/topics";
 import { atlasAdjustments } from "./knowledge-atlas/adjustment-store";
-import { isRemoved } from "./knowledge-atlas/adjustments";
+import { removedMatcher } from "./knowledge-atlas/adjustments";
 import type { ReadingAnnotation, ReadingNote } from "./whyboard/types";
 import { hasOnly, isRecord, readable } from "./whyboard/validation";
 import { readingLink } from "./reading-link";
@@ -118,7 +118,8 @@ async function annotate(request:Record<string,unknown>,signal:AbortSignal){
   const known=findTopic(title,subject);
   if(known)return {...answer,topic:known.title};
   const id=builtin?.id??"atlas-"+crypto.randomUUID();
-  if(!isRemoved({id,title,subject},atlasAdjustments().removed)){
+  const isRemoved=removedMatcher(atlasAdjustments());
+  if(!isRemoved({id,title,subject})){
     recordLearning({kind:"reading",source:"model",id:"reading:"+id,topicId:id,title,subject});
   }
   return {...answer,topic:title};

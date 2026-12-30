@@ -45,7 +45,9 @@ const proof={kind:"derivation",title:"从欧拉–拉格朗日方程到动量守
   suggestions:["为什么要对速度求偏导？","能举一个角动量守恒的例子吗？"],links:["拉格朗日力学"]};
 const concept={...proof,kind:"concept",title:"循环坐标",message:"坐标改变时，拉格朗日量的值不变。",answer:"",
   sections:[{title:"定义",body:"在给定的坐标系里，拉格朗日量不显含坐标 $q$。\n\n"+first},
-    {title:"运动学意义",body:"对应的广义动量守恒。这里的守恒不要求坐标本身固定。"}]};
+    {title:"运动学意义",body:String.raw`对应的广义动量守恒。这里的守恒不要求坐标本身固定。定义 $p_i=\partial L/\partial \dot q_i$。
+
+计算时可使用 $p_i=\partial L/\partial \dot q_i=\partial T/\partial \dot q_i-\partial V/\partial \dot q_i$`}]};
 const services={
   board:new ModelBoard(),
   loadSession:async()=>({owner:"test",credential:{model:"test-only",provider:"openai",apiKey:"test-only-unused-key"}}),
@@ -317,6 +319,23 @@ try {
   await input.fill("解释循环坐标的概念");
   await button("开始学习").click();
   await article.waitFor();
+  const inline=page.locator(".cx-prose").nth(1).locator(".katex[data-equation-start]");
+  await inline.nth(1).waitFor();
+  await page.evaluate(async()=>{await document.fonts.ready;});
+  assert.ok(await inline.first().evaluate(el=>el.clientWidth===el.scrollWidth && getComputedStyle(el).display==="inline-block"));
+  const wide=inline.nth(1);
+  await wide.evaluate(el=>{el.closest("p").style.width=el.querySelector(".katex-html").offsetWidth+40+"px";});
+  await page.locator(".cx-prose [data-wide-math]").first().waitFor();
+  assert.ok(await wide.evaluate(el=>{
+    const line=el.closest("p").getBoundingClientRect(),box=el.getBoundingClientRect();
+    return el.scrollWidth===el.clientWidth && Math.abs(line.left+line.right-box.left-box.right)<2;
+  }));
+  assert.ok(await wide.evaluate(el=>{
+    el.closest("p").style.width="180px";
+    el.scrollLeft=el.scrollWidth;
+    return el.clientWidth<=180 && el.scrollLeft>0 && parseFloat(getComputedStyle(el).paddingBottom)>=10;
+  }));
+  await wide.evaluate(el=>el.closest("p").style.removeProperty("width"));
   await page.locator(".cx-prose").first().evaluate(root=>{
     const other=document.querySelectorAll(".cx-prose")[1];
     const range=document.createRange();

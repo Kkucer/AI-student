@@ -270,7 +270,7 @@ test("整理后同义记录共享一条时间线，归入详情的错因有独�
   assert.ok(undone.find(item=>item.topicId==="atlas-radial").events.includes(passed));
 });
 
-const { readAdjustments, removeFromAtlas, editRelations, relationsOf, wouldCycle } = require("../lib/knowledge-atlas/adjustments.ts");
+const { readAdjustments, removeFromAtlas, purgeFromAtlas, removedMatcher, editRelations, relationsOf, wouldCycle } = require("../lib/knowledge-atlas/adjustments.ts");
 const { startingPoint, atlasMatches, atlasWithContext, overviewScope, overviewAtlas } = require("../lib/knowledge-atlas/explore.ts");
 const { labelParts, labelText } = require("../lib/markdown-math.ts");
 
@@ -400,6 +400,41 @@ test("删除同名节点仅影响选中的知识点，避免 AI 换 ID 后原样
   assert.deepEqual(buildAtlas(rows,{...both,removed:both.removed.slice(0,1)}).nodes.map(n=>n.id),["atlas-first","atlas-third"]);
   assert.deepEqual(readAdjustments("{broken"),readAdjustments(null));
   assert.deepEqual(readAdjustments(JSON.stringify({removed:[null,1,{}],relations:[null,1,{}]})),readAdjustments(null));
+});
+
+test("永久删除只清理已删除节点和它的手动关联，升级旧存储、刷新和重新推断均不将它恢复",()=>{
+  const rows=[memory("atlas-one","第一课",{parentIds:["vectors"]}),memory("atlas-two","第二课")];
+  const before=structuredClone(rows);
+  const {nodes}=buildAtlas(rows);
+  const links=editRelations(readAdjustments(null),"atlas-one",new Map([["vectors","related"],["atlas-two","before"]]));
+  const {removed,relations}=removeFromAtlas(links,nodes.find(n=>n.id==="vectors"),nodes);
+  const legacy=readAdjustments(JSON.stringify({removed,relations}));
+  assert.equal(purgeFromAtlas(legacy,["atlas-one"]),legacy);
+  const saved=purgeFromAtlas(legacy,["vectors","vectors","atlas-one"]);
+  assert.equal(saved.removed.length,0);
+  assert.equal(saved.purged.length,1);
+  assert.ok(!JSON.stringify(saved).includes("向量"));
+  assert.deepEqual(saved.relations,[{from:"atlas-two",to:"atlas-one",kind:"prerequisite"}]);
+  const reloaded=readAdjustments(JSON.stringify({...saved,removed,relations}));
+  assert.deepEqual(reloaded,saved);
+  assert.deepEqual(buildAtlas([...rows,memory("vectors","向量")],reloaded).nodes.map(n=>n.id),["atlas-one","atlas-two"]);
+  assert.deepEqual(rows,before);
+});
+
+test("永久删除保留原有同名知识点，排除新 ID 的重复导入，清空后不能撤销",()=>{
+  const rows=[memory("cat-a","张量分析",{subject:"数学"}),memory("cat-b","张量分析",{subject:"数学"}),memory("cat-c","张量分析",{subject:"物理"})];
+  const {nodes}=buildAtlas(rows);
+  const a=removeFromAtlas(readAdjustments(null),nodes[0],nodes);
+  const both=removeFromAtlas(a,nodes[1],nodes.slice(1));
+  const one=purgeFromAtlas(both,["cat-a"]);
+  assert.deepEqual(one.removed.map(n=>n.id),["cat-b"]);
+  const restored={...one,removed:[]};
+  assert.deepEqual(buildAtlas(rows,restored).nodes.map(n=>n.id),["cat-b","cat-c"]);
+  assert.equal(removedMatcher(restored)({id:"",title:" 张量分析 ",subject:"数学"}),true);
+  const all=readAdjustments(JSON.stringify(purgeFromAtlas(both,["cat-a","cat-b"])));
+  assert.deepEqual(all.removed,[]);
+  assert.deepEqual(buildAtlas([...rows,{...rows[0],topicId:"new-id"}],all).nodes.map(n=>n.id),["cat-c"]);
+  assert.deepEqual(readAdjustments(JSON.stringify({...all,purged:[null,{},1]})),readAdjustments(null));
 });
 
 test("手动覆盖 AI 连线，拒绝先修循环，并为恢复的节点保留人工纠正",()=>{

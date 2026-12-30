@@ -2,7 +2,7 @@
 
 import { InlineMath } from "@/components/inline-math";
 import { atlasAdjustments } from "@/lib/knowledge-atlas/adjustment-store";
-import { isRemoved } from "@/lib/knowledge-atlas/adjustments";
+import { removedMatcher } from "@/lib/knowledge-atlas/adjustments";
 import Link from "next/link";
 import { ListRestart, LoaderCircle, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -31,7 +31,7 @@ export function AtlasReorganizePanel({ count, onApply, open, onToggle }: {
   async function analyze() {
     if (request.current) return;
     const nodes = atlasContext();
-    const {removed} = atlasAdjustments();
+    const isRemoved = removedMatcher(atlasAdjustments());
     if (!nodes.length) return;
     setError(""); setMessage(""); setPreview(undefined); setSelected([]);
     const controller = new AbortController();
@@ -59,7 +59,7 @@ export function AtlasReorganizePanel({ count, onApply, open, onToggle }: {
           if (!edit || !titles.has(edit.from)) continue;
           edit.fromTitle = titles.get(edit.from);
           const existing = byName.get(atlasTitleKey(edit.title, edit.subject));
-          if (!existing && !edit.to && isRemoved({id:"", title:edit.title, subject:edit.subject}, removed)) continue;
+          if (!existing && !edit.to && isRemoved({id:"", title:edit.title, subject:edit.subject})) continue;
           if (!edit.to && existing) edit.to = existing.id;
           if (edit.from === edit.to || (edit.to && !titles.has(edit.to))) continue;
           const id = JSON.stringify([edit.from, edit.to || atlasTitleKey(edit.title, edit.subject), edit.kind]);

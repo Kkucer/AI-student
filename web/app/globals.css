@@ -103,6 +103,12 @@ input, textarea { caret-color: var(--blue); }
   padding-block:.12em; line-height:1.25; white-space:nowrap; letter-spacing:normal; scrollbar-width:thin;
 }
 .wb-inline-math .katex { font-size:1.12em; }
+/* KaTeX's last script table can extend 2px past its negative margin.
+   Reserve that space inside the measured content, not on the scroll port. */
+.wb-inline-math .katex > .katex-html,
+:is(.cx-workspace,.wg-stage,.wb-desk) .markdown-view .katex:not(.katex-display .katex) > .katex-html {
+  display:inline-block; white-space:nowrap; padding-inline-end:3px;
+}
 /* The world and its navigation stay put. Only the current chapter travels. */
 .wb-header { position: sticky; top: 0; z-index: 40; }
 .wb-nav-row { height: var(--nav-h); display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: 44px 28px; align-content: end; align-items: center; column-gap: 24px; }

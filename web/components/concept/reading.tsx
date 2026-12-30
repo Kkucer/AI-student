@@ -18,6 +18,27 @@ function rememberPosition(position:"side"|"below"){
   try{localStorage.setItem(positionKey,position);}catch{ /* Still switch in the current view. */ }
 }
 
+// Measure the unbroken expression against its paragraph, even after it has
+// moved to its own line. Keep citation anchors and equation numbers intact.
+function fitInlineMath(expressions: HTMLElement[]) {
+  if (!expressions.length) return;
+  const rows = expressions.flatMap(math => {
+    const content = math.querySelector<HTMLElement>(":scope > .katex-html");
+    const line = math.closest<HTMLElement>("p, li");
+    return content && line ? [{math, content, line}] : [];
+  });
+  let frame = 0;
+  function layout() {
+    frame = 0;
+    const wide = rows.map(({content, line}) => line.clientWidth > 0 && content.offsetWidth > line.clientWidth * .75);
+    rows.forEach(({math}, i) => math.toggleAttribute("data-wide-math", wide[i]));
+  }
+  const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(layout); });
+  for (const {content, line} of rows) { observer.observe(content); observer.observe(line); }
+  layout();
+  return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+}
+
 // Recover source offsets from the rendered text leaves. KaTeX's visual and MathML trees
 // share one source annotation, which is represented once, even for a partial formula selection.
 function quotedSource(root: HTMLElement, body: string, selected: Range) {
@@ -86,6 +107,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
     if(!root)return;
     origin.current=null;
     let number=0;
+    const expressions: HTMLElement[] = [];
     for(const el of root.querySelectorAll<HTMLElement>("[data-concept-body]")){
       const section=plan.sections.find(s=>s.id===el.dataset.conceptBody);
       if(!section)continue;
@@ -94,6 +116,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
       for(const math of el.querySelectorAll<HTMLElement>(".katex")){
         if(math.closest("[data-inquiry]"))continue;
         const formula=math.closest<HTMLElement>(".katex-display")??math;
+        if(formula===math)expressions.push(math);
         const tex=math.querySelector("annotation")?.textContent?.trim();
         if(!tex || formula.closest("a"))continue;
         const index=ranges.findIndex((item,i)=>i>=next && item.tex.replace(/\s+/g," ")===tex.replace(/\s+/g," "));
@@ -110,6 +133,7 @@ export function ConceptReading({plan,citation,inquiry,read,onRead,onRecall,onAsk
         formula.setAttribute("aria-description","点击追问，按住 Shift 点另一条公式可连续引用");
       }
     }
+    return fitInlineMath(expressions);
   },[plan.sections]);
   useLayoutEffect(()=>{
     const root=area.current;

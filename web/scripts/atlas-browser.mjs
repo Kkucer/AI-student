@@ -555,6 +555,62 @@ try {
   await action("恢复").click();
   await solo.locator('.ka-hub[data-topic="atlas-last"]').waitFor();
   assert.equal(await solo.locator(".ka-index-row").count(),1);
+  await action("删除节点").click();
+  await action("确认删除").click();
+  await action("已删除（1）").click();
+  await action("永久删除").click();
+  const confirm=action("确认永久删除");
+  await confirm.waitFor();
+  assert.ok(await action("取消").evaluate(button=>button===document.activeElement));
+  await solo.keyboard.press("Escape");
+  await action("恢复").waitFor();
+  await action("永久删除").click();
+  await solo.evaluate(()=>{
+    const write=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value) {
+      if (key!=="whyboard:atlas-adjustments:v1") return write.call(this,key,value);
+      Storage.prototype.setItem=write;
+      throw new DOMException("no storage","QuotaExceededError");
+    };
+  });
+  await confirm.click();
+  await solo.getByRole("alert").filter({hasText:/当前浏览器无法保存/}).waitFor();
+  assert.equal(await solo.evaluate(()=>JSON.parse(localStorage.getItem("whyboard:atlas-adjustments:v1")).removed.length),1);
+  await confirm.click();
+  await solo.getByText("已永久删除 1 个节点",{exact:true}).waitFor();
+  assert.equal(await action("撤销").count(),0);
+  await solo.reload();
+  await solo.getByText("还没有知识点").waitFor();
+  assert.equal(await action("已删除（1）").count(),0);
+  await seed(samples.slice(0,2),solo);
+  for(let i=0;i<2;i++) {
+    await action("删除节点").click();
+    await action("确认删除").click();
+  }
+  await solo.setViewportSize({width:340,height:720});
+  await action("已删除（2）").click();
+  assert.ok(await solo.locator(".ka-edit-list").evaluate(list=>list.scrollWidth<=list.clientWidth));
+  const clear=action("清空已删除（2）");
+  await clear.click();
+  await action("取消").click();
+  await clear.click();
+  await solo.evaluate(()=>{
+    const key="whyboard:atlas-adjustments:v1";
+    const value=JSON.parse(localStorage.getItem(key));
+    value.removed.reverse();
+    localStorage.setItem(key,JSON.stringify(value));
+    dispatchEvent(new StorageEvent("storage",{key}));
+  });
+  await solo.getByRole("alert").filter({hasText:/图谱已在其他页面更新/}).waitFor();
+  assert.ok(await confirm.isDisabled());
+  await action("取消").click();
+  await clear.click();
+  await confirm.click();
+  await solo.getByText("已永久删除 2 个节点",{exact:true}).waitFor();
+  await solo.reload();
+  await solo.getByText("还没有知识点").waitFor();
+  assert.equal(await solo.locator(".ka-removed").count(),0);
+  assert.equal(await solo.evaluate(prefix=>Object.keys(localStorage).filter(key=>key.startsWith(prefix)).length,prefix),3);
   await solo.close();
   assert.deepEqual(errors,[]);
   console.log("通过图谱浏览、按选中展开关联、目录筛选、视图切换、密集分组、公式排版、删除恢复与编辑跨页同步、跨学科选点、考试计划和模拟出卷范围检查。");

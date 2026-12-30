@@ -65,6 +65,8 @@ export function KnowledgeAtlas({ initialTopic }: { initialTopic?: string }) {
     } else if (result.kind === "restore") {
       reset(result.id);
       setNotice({message:"节点已恢复"});
+    } else if (result.kind === "purge") {
+      setNotice({message:`已永久删除 ${result.count} 个节点`});
     } else {
       if (topic) view.pick(topic.id);
       setNotice({message:"已保存关联"});
