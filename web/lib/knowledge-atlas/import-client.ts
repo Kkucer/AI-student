@@ -18,8 +18,8 @@ export function isAtlasMaterial(file: File) {
 }
 
 export class ImportRequestError extends Error {
-  constructor(message: string, readonly status: number, readonly phase?: "extract" | "compare") { super(message); }
-  get blocksImport() { return [401, 402, 403, 404, 409, 422].includes(this.status); }
+  constructor(message: string, readonly status: number, readonly phase?: "extract" | "compare", readonly imageRejected=false) { super(message); }
+  get blocksImport() { return !this.imageRejected && [401, 402, 403, 404, 409, 422].includes(this.status); }
 }
 
 function delay(ms: number, signal: AbortSignal) {
@@ -43,7 +43,9 @@ async function analyze<T>(input: object, signal: AbortSignal): Promise<T> {
         signal: AbortSignal.any([signal, AbortSignal.timeout(75_000)]),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) throw new ImportRequestError(data?.message || "模型分析暂时失败。", response.status, data?.phase);
+      // An unsupported picture must not strand the remaining text documents.
+      if (!response.ok) throw new ImportRequestError(data?.message || "模型分析暂时失败。", response.status, data?.phase,
+        "materials" in input && (response.status===422 || data?.code==="vision-required"));
       if (!data) throw new ImportRequestError("接口未返回可读取的分析结果。", 502);
       return data as T;
     } catch (error) {

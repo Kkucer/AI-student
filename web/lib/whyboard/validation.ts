@@ -123,9 +123,12 @@ export function parseBoardRequest(input: unknown): BoardRequest {
       return {id:item.id,title:item.title,text:item.text};
     });
     if(input.action==="composeBook"){
-      if(!hasOnly(input,["action","source","divide","focus","lessons","target"]) || (input.target!==undefined && input.target!=="markdown") || typeof divide!=="boolean" ||
+      if(!hasOnly(input,["action","source","divide","focus","lessons","target","materials"]) || (input.target!==undefined && input.target!=="markdown") || typeof divide!=="boolean" ||
         !(focus==="" || readable(focus,500)))return invalid();
-      return {action:"composeBook",source,divide,focus,lessons:materials,...(input.target==="markdown" && {target:"markdown" as const})};
+      const photos=readMaterials(input.materials);
+      if(photos && (input.target!=="markdown" || photos.some((photo,i)=>!photo.image || photo.name!==`image-${i+1}.png` ||
+        !materials.some(item=>item.id===`image-${i+1}` && item.text===`附图 ${i+1}`))))return invalid();
+      return {action:"composeBook",source,divide,focus,lessons:materials,...(photos && {materials:photos}),...(input.target==="markdown" && {target:"markdown" as const})};
     }
     if(!hasOnly(input,["action","source","book","title","lessons"]) || !readable(book,140) || !readable(title,140))return invalid();
     return {action:"chapter",source,book,title,lessons:materials};

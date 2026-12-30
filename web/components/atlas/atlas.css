@@ -45,11 +45,14 @@
 .ka-import-panel p { margin: 0; color: var(--ka-subtle); font-size: 13px; line-height: 1.6; }
 .ka-import-panel p + p { margin-top: 6px; }
 .ka-import-choices { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0 6px; }
-.ka-import-choices button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 4px 10px; background: var(--scene-subtle); border: 1px solid var(--ka-line); border-radius: 22px; color: var(--ka-text); font-size: 13px; }
+.ka-import-choices button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 4px 10px; background: var(--scene-subtle); border: 1px solid var(--ka-line); border-radius: 4px; color: var(--ka-text); font-size: 13px; }
 .ka-import-choices button:hover:not(:disabled) { background: var(--ka-raised); }
 .ka-import-choices button:disabled { opacity: .55; }
 .ka-import-report { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ka-line); font-size: 13px; overflow-wrap: anywhere; }
-.ka-import-status { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 5px; }
+.ka-import-report progress {width:100%;height:6px;accent-color:var(--ka-accent);margin:8px 0;display:block;}
+.ka-import-report .ka-folders > div,.ka-import-report > details > ul {max-height:200px;overflow:auto;padding-inline-start:12px;}
+.ka-import-report details {padding-block:4px;}
+.ka-import-status { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 5px; }
 .ka-import-status svg { flex: none; margin-top: 3px; }
 .ka-import-status strong, .ka-import-status span { display: block; }
 .ka-import-panel a, .ka-import-link { color: var(--ka-accent); }

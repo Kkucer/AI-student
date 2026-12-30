@@ -2063,6 +2063,22 @@ test("笔记整理只发送选材和重点，按选择生成连贯正文或可�
   }
 });
 
+test("整理笔记仅向视觉模型发送已选图片，匿名编号和文字一一对应",async()=>{
+  const image={...photo,name:"image-1.png"},lesson={id:"image-1",title:"图片 1",text:"附图 1"};
+  const input={action:"composeBook",source:"model",target:"markdown",focus:"",divide:false,materials:[image],lessons:[lesson]};
+  const title="板书推导";
+  const services={...defaultServices(),loadSession:async()=>visualSession,invoke:async(_,q)=>{
+    assert.equal(q.name,"whyboard_compose_book");assert.equal(q.imageDetail,"high");
+    assert.deepEqual(q.imageDataUrls,[photo.image]);assert.deepEqual(q.input.materials,[{name:"image-1.png",imageNumber:1}]);
+    assert.doesNotMatch(JSON.stringify(q.input),/data:image/);
+    return {title,parts:[{title,body:"根据图中条件推导。",ids:[lesson.id]}]};
+  }};
+  assert.equal((await post(input,services)).status,200);
+  assert.equal((await post(input,{...defaultServices(),loadSession:async()=>({...configured,credential:{...configured.credential,provider:"deepseek",model:"deepseek-chat"}})})).status,409);
+  for(const patch of [{materials:[photo]},{materials:[{...image,image:"data:image/png;base64,AAAA"}]},{target:undefined},
+    {materials:Array(5).fill(image)},{lessons:[{...lesson,id:"missing"}]}])assert.equal((await post({...input,...patch})).status,400);
+});
+
 test("continuous writing pauses only on the edited idea, even while a previous question is open",()=>{
   const {pausePoint}=require("../lib/whyboard/pause.ts");
   const first="我们的广义坐标是一个角度，先从变分法导出方程，下面我要换个角度做分析。";

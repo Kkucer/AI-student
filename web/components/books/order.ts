@@ -39,14 +39,16 @@ export function bySubject(rows:Source[],memory:readonly AtlasMemoryEntry[],setti
   const base=[...memory,...extra];
   const {additions,placements}=noteTopics(rows,base);
   const atlas=buildAtlas([...base,...additions],settings);
-  const {rank}=prerequisiteOrder(atlas);
+  const {rank,ordered}=prerequisiteOrder(atlas);
   const nodes=new Map(atlas.nodes.map(n=>[n.id,n]));
   for(const row of memory){
     const node=nodes.get(standardTopic(row)?.id??row.topicId);
     if(node)for(const alias of [row.topicId,...row.aliasIds??[]])nodes.set(alias,node);
   }
   const names=atlas.nodes.filter(n=>n.title.length>=2).sort((a,b)=>b.title.length-a.title.length);
-  const groups=new Map<string,{row:Source;depth:number;parents:string}[]>();
+  type Item={row:Source;depth:number;parents:string;before:Source[];after:Source[]};
+  const groups=new Map<string,Item[]>();
+  const notes=new Map<string,Item[]>();
   for(const row of rows){
     let subject=standardSubject(row.subject);
     const direct=nodes.get(row.topicId??placements.get(row.id)??"");
@@ -59,8 +61,25 @@ export function bySubject(rows:Source[],memory:readonly AtlasMemoryEntry[],setti
     const node=match??refs.sort((a,b)=>rank.get(b.id)!-rank.get(a.id)!)[0];
     const depth=node?rank.get(node.id)!:Infinity;
     const parents=node?.parentIds.map(id=>nodes.get(id)?.title).filter(Boolean).join("、")??"";
+    const item:Item={row,depth,parents,before:[],after:[]};
     const group=groups.get(subject)??[];
-    group.push({row,depth,parents});groups.set(subject,group);
+    group.push(item);groups.set(subject,group);
+    if(node){
+      const sameTopic=notes.get(node.id)??[];
+      sameTopic.push(item);notes.set(node.id,sameTopic);
+    }
+  }
+  // Carry the nearest readable notes through gaps in the syllabus. A missing
+  // intermediate topic shouldn't break a reading path or create an empty note.
+  const nearest=new Map<string,Item[]>();
+  for(const id of ordered){
+    const prior=[...new Set(nodes.get(id)!.parentIds.flatMap(parent=>nearest.get(parent)??[]))];
+    const current=notes.get(id);
+    if(current)for(const item of current){
+      item.before=prior.map(p=>p.row);
+      for(const parent of prior)parent.after.push(item.row);
+    }
+    nearest.set(id,current??prior);
   }
   // Stable sort retains newest-first within each level, including the unplaced tail.
   return subjectChoices.flatMap(subject=>{

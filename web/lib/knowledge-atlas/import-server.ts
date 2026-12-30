@@ -241,7 +241,13 @@ export async function handleAtlasImport(request: Request, deps = defaults) {
     if (session instanceof Response) return session;
     if (!session) return json({ message: "请先在设置中连接模型，再分析资料。" }, 409);
     const { owner, credential } = session;
-    if (query.imageDataUrls) requireVision(credential);
+    if (query.imageDataUrls) {
+      try { requireVision(credential); }
+      catch(error){
+        if(error instanceof BoardError)return json({message:error.message,phase,code:"vision-required"},error.status);
+        throw error;
+      }
+    }
     if (busy.has(owner) || busy.size >= 8) return json({ message: "另有资料正在分析，请稍后重试。" }, 429);
     busy.add(owner);
     try {

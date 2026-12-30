@@ -27,20 +27,20 @@
 .ka-header h1 { margin: 0; font-size: clamp(30px, 2.7vw, 43px); line-height: 1.2; letter-spacing: -.035em; font-weight: 590; }
 .ka-header > div > span { font-size: 14px; color: var(--ka-subtle); margin-top: 7px; }
 .ka-header b { padding: 0 4px; }
-.ka-tool-nav { display:flex; gap:4px; padding:3px; background:var(--ka-surface); border:1px solid var(--ka-line); border-radius:13px; }
-.ka-tool-nav a { display:flex; align-items:center; justify-content:center; min-height:36px; padding:4px clamp(10px,1.2vw,19px); font-size:14px; color:var(--ka-subtle); border-radius:9px; text-decoration:none; }
+.ka-tool-nav { display:flex; gap:4px; padding:3px; background:var(--ka-surface); border:1px solid var(--ka-line); border-radius:5px; }
+.ka-tool-nav a { display:flex; align-items:center; justify-content:center; min-height:36px; padding:4px clamp(10px,1.2vw,19px); font-size:14px; color:var(--ka-subtle); border-radius:4px; text-decoration:none; }
 .ka-tool-nav a:hover { background:var(--ka-raised); color:var(--ink); }
 .ka-tool-nav a[aria-current] { color:var(--scene-action-ink); background:var(--scene-action); font-weight:590; }
 .ka-library .ka-actions .ka-note { grid-column:1/-1; color:var(--ka-accent); background:var(--ka-panel); margin-top:4px; }
 .ka-library .ka-actions .ka-note:hover { background:var(--ka-raised); }
 .ka-tools { position: relative; gap: 9px; min-height:39px; }
 .ka-tools > div { margin: 0; }
-.ka-tools .ka-filter { padding: 7px 15px; min-height: 39px; border-radius: 11px; color: var(--ka-text); border: 1px solid var(--ka-edge); background: var(--ka-surface); }
+.ka-tools .ka-filter { padding: 7px 15px; min-height: 39px; border-radius: 5px; color: var(--ka-text); border: 1px solid var(--ka-edge); background: var(--ka-surface); }
 .ka-tools .ka-filter:hover, .ka-tools .ka-filter[aria-expanded=true] { background: var(--ka-raised); border-color: var(--ka-edge); }
-.ka-tools .ka-import-panel { position: absolute; top: 100%; right: 0; z-index: 12; width: min(415px, calc(100vw - 2 * var(--gutter))); max-height: 67svh; overflow: auto; padding: 19px; border-radius: 14px; background: var(--ka-surface); border-color: var(--ka-edge); box-shadow: 0 20px 54px light-dark(#22241813, #050e16a6); }
+.ka-tools .ka-import-panel { position: absolute; top: 100%; right: 0; z-index: 12; width: min(415px, calc(100vw - 2 * var(--gutter))); max-height: 67svh; overflow: auto; padding: 19px; border-radius: 8px; background: var(--ka-surface); border-color: var(--ka-edge); box-shadow: 0 20px 54px light-dark(#22241813, #050e16a6); }
 .ka-stage, .rv-atlas .rv-columns {
   border: 1px solid var(--ka-line);
-  border-radius: 19px;
+  border-radius: 8px;
   background: var(--ka-surface);
   overflow: clip;
   box-shadow: 0 20px 65px light-dark(#22241813, #030c132b);

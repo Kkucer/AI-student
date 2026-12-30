@@ -33,6 +33,7 @@ async function invoke(_,query){
   calls.push(query);
   if(query.name==="whyboard_inspect_ocr" && query.input.pages.some(p=>p.text==="Prim 3 5 7"))return {issues:[{page:1,kind:"misread",quote:"图里未出现的引文"}]};
   if(query.name==="whyboard_inspect_ocr")return {issues:query.input.pages.filter(item=>item.text.includes("�")).map(({page})=>({page,kind:"missing_formula",quote:"� ="}))};
+  if(query.name==="whyboard_compose_book")return {title:topic.title,subject:topic.subject,parts:[{title:topic.title,body:topic.summary,ids:query.input.lessons.map(item=>item.id)}]};
   if(query.name==="whyboard_start")return {kind:"derivation",title:"平行四边形",subject:topic.subject,
     answer:topic.summary,links:["面积"],suggestions:["怎样求高？"]};
   if(query.name==="whyboard_atlas_extract_image")return {visualEvidence:topic.summary,links:[],topics:[{...topic,mode:"concept",quote:topic.summary}]};
@@ -192,6 +193,22 @@ try {
   assert.equal(calls[only].imageDataUrls.length,1);
   assert.deepEqual(recognized,["不应读取"]);
   console.log("PASS Prim 截图核对失败后授权直发、同名新图不继承选择、混合附件逐图跳过 OCR 与核对");
+  await page.goto("/library?view=organize");
+  await page.getByLabel("选择图片或讲义").setInputFiles([file("私人题图.png",png),file("演算图.jpg",jpeg)]);
+  const choices=page.getByLabel("直接发图给模型");
+  await choices.nth(0).check();await choices.nth(1).check();
+  await page.getByLabel("课程摘要或个人记录").fill("底边为 2");
+  const prior=calls.length;model="text-only";
+  await button("生成笔记").click();await page.getByText(/当前模型不支持看图/).waitFor();
+  assert.equal(calls.length,prior);assert.ok(await choices.nth(1).isChecked());
+  model="gpt-4o";await button("生成笔记").click();await button("保存为新笔记").waitFor();
+  const result=calls.at(-1);
+  assert.equal(result.name,"whyboard_compose_book");assert.equal(result.imageDataUrls.length,2);
+  assert.match(result.imageDataUrls[0],/^data:image\/png/);assert.match(result.imageDataUrls[1],/^data:image\/jpeg/);
+  assert.deepEqual(result.input.lessons.map(item=>item.id),["item-0","image-1","image-2"]);
+  assert.doesNotMatch(JSON.stringify(result.input),/私人题图|演算图|data:image/);
+  assert.deepEqual(recognized,["不应读取"]);
+  console.log("PASS 整理笔记双图与文字混发、视觉模型校验、保留材料重试与匿名传图");
   await clean();
   assert.deepEqual(errors,[]);
   console.log("选图、拖放、粘贴、移除、取消与重试、按页核对、图谱去重、整卷看图及本地存储均通过，使用模拟 OCR 和模型。");

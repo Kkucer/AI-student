@@ -14,6 +14,7 @@ const browser=await chromium.launch({headless:true,chromiumSandbox:true,executab
 const page=await browser.newPage({baseURL:base.origin,reducedMotion:"reduce",acceptDownloads:true});
 page.setDefaultTimeout(15_000);
 const calls=[],errors=[];
+let ocrPosts=0;
 page.on("pageerror",e=>errors.push(e.message));
 await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -21,6 +22,7 @@ await page.route("**/*",async route=>{
   if(!url.pathname.startsWith("/api/"))return route.continue();
   if(url.pathname==="/api/tutor/settings")return route.fulfill({json:{scope:"local",configured:true,provider:"openai",model:"test-only"}});
   if(url.pathname==="/api/material/recognize"){
+    if(req.method()==="POST")ocrPosts++;
     if(localOCR)return route.continue();
     return route.fulfill({json:req.method()==="GET"?{available:true}:{page:1,engine:"vision",text:"Prim algorithm",formulas:[]}});
   }
@@ -82,6 +84,8 @@ try{
     {name:"大纲.md",mimeType:"text/markdown",buffer:Buffer.from("**最小生成树**")},
     {name:"空白.txt",mimeType:"text/plain",buffer:Buffer.from("")}]);
   await btn("移除 空白.txt").waitFor({timeout:90_000});assert.ok(await generate.isDisabled());await btn("移除 空白.txt").click();
+  assert.equal(ocrPosts,0);await btn("提取文字").click();
+  await page.locator("summary",{hasText:/私人截图.png · \d+ 字/}).waitFor();
   await page.locator("summary",{hasText:"私人截图.png"}).click();
   const ocr=field("核对 私人截图.png");assert.match(await ocr.inputValue(),/Prim/i);
   await ocr.fill("核对后的 Prim 算法");await field("让 AI 划分章节").check();await capture("imports");
@@ -111,13 +115,32 @@ try{
   assert.equal(await page.evaluate(()=>localStorage.getItem("whyboard:books:v1")),null);
   assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(localStorage)),/data:image|私人截图|课堂强调先判断/);
   await link("全部笔记").click();await page.locator(".bk-note-row",{hasText:"图论：选边"}).waitFor();
-  await btn("学科与前后置").click();await page.locator(".bn-group h2",{hasText:"计算机"}).waitFor();
+  await btn("按学科学习").click();await page.locator(".bn-group h2",{hasText:"计算机"}).waitFor();
   await page.reload();await page.locator(".bn-group h2",{hasText:"计算机"}).waitFor();await capture("subject");
   assert.deepEqual(await page.locator(".bn-group").first().locator(".bk-note-row strong").allTextContents(),["图的割","图论：选边"]);
-  await page.getByText("先修：割").waitFor();await capture("subject-mobile",320);
+  await field("筛选学科").selectOption("计算机");assert.equal(await page.locator(".bn-group").count(),1);
+  const related=page.locator(".bn-related");
+  assert.deepEqual(await related.allTextContents(),["接着读图论：选边","先读图的割"]);
+  await related.last().getByRole("link").click();await page.locator(".bk-single h1",{hasText:"图的割"}).waitFor();
+  await link("全部笔记").click();await btn("最近更新").waitFor();
   assert.equal(calls.length,1);await btn("最近更新").click();
   await link("AI 整理笔记").click();await field("课程摘要或个人记录").fill("摘要");await generate.click();await btn("保存为新笔记").waitFor();
   assert.equal(calls.length,2);assert.equal(calls[1].divide,false);assert.doesNotMatch(await download(),/^## /m);
+  await btn("调整材料").click();await field("课程摘要或个人记录").clear();
+  const directFile={name:"私人板书.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")};
+  await picker.setInputFiles(directFile);
+  const direct=field("直接发图给模型");await direct.waitFor();assert.ok(await btn("重新生成").isDisabled());
+  await direct.check();await capture("direct");assert.equal(ocrPosts,1);assert.equal(calls.length,2);
+  await btn("重新生成").click();await btn("保存为新笔记").waitFor();
+  assert.equal(ocrPosts,1);assert.equal(calls.length,3);
+  assert.equal(calls[2].lessons[0].id,"image-1");assert.match(calls[2].materials[0].image,/^data:image\/png/);
+  assert.doesNotMatch(JSON.stringify(calls[2]),/私人板书|摘要|Prim algorithm/);
+  await btn("调整材料").click();await direct.uncheck();await btn("提取文字").click();
+  await page.locator("summary",{hasText:/私人板书.png · \d+ 字/}).waitFor();
+  await picker.setInputFiles({...directFile,name:"第二张.png"});await direct.nth(1).check();
+  await btn("重新生成").click();await btn("保存为新笔记").waitFor();
+  assert.equal(ocrPosts,2);assert.equal(calls[3].materials.length,1);assert.match(calls[3].lessons[0].text,/Prim/i);
+  assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(localStorage)),/data:image|私人板书|第二张/);
   assert.deepEqual(errors,[]);
   console.log(`PASS ${localOCR?"本机":"模拟"} OCR、PDF/Word/Markdown 导入、独立笔记、原文保护、选文批注、编辑、先修排序、刷新与 .md 文件核对`);
 }catch(error){

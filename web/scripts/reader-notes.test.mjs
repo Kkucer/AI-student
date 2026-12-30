@@ -35,6 +35,9 @@ test("按先修深度排列已有笔记，保留本机关系调整、同层时�
   const other=bySubject([{...rows[0],subject:"物理"}],memory,emptyAdjustments)[0];
   assert.equal(other.subject,"物理");assert.equal(other.items[0].parents,"");
   assert.equal(rows[0].id,"C");
+  const gaps=bySubject([rows[0],rows[2]],memory,emptyAdjustments)[0].items;
+  assert.deepEqual(gaps[0].after,[rows[0]]);
+  assert.deepEqual(gaps[1].before,[rows[2]]);
 });
 
 test("两份独立整理稿按核心概念关联，不引入不存在的先修笔记或跨学科同名条目",()=>{

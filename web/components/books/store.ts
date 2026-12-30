@@ -159,13 +159,14 @@ export function chapterTitle(chapter:Chapter,sources:Map<string,Source>){
   return names.length===1 ? names[0]! : names.length===2 ? names.join("与") : `${names[0]}等 ${names.length} 个主题`;
 }
 
-export function bookMaterials(sources:Source[],paste:string,includeWork:boolean,files:{id:string;text:string}[]=[]){
+export function bookMaterials(sources:Source[],paste:string,includeWork:boolean,files:{id:string;text:string;direct?:boolean}[]=[]){
   const rows=sources.map(source=>({ref:source.id,title:source.title.slice(0,180),text:
     [...source.sections,...(includeWork?source.work:[])].map(s=>s.title+"\n"+s.body).join("\n\n")}));
   if(paste.trim())rows.push({ref:"",title:"粘贴的笔记",text:paste.trim()});
-  files.forEach((file,i)=>rows.push({ref:`file:${file.id}`,title:`导入材料 ${i+1}`,text:file.text.trim()}));
+  files.filter(f=>!f.direct).forEach((file,i)=>rows.push({ref:`file:${file.id}`,title:`导入材料 ${i+1}`,text:file.text.trim()}));
   // Spend short notes' unused allowance on the longer ones before offering excerpts.
-  let remaining=36_000;
+  const photos=files.filter(f=>f.direct);
+  let remaining=36_000-photos.length*4;
   const caps=new Map<string,number>();
   rows.toSorted((a,b)=>a.text.length-b.text.length).forEach((row,i)=>{
     const cap=Math.min(row.text.length,Math.floor(remaining/(rows.length-i)));
@@ -182,6 +183,11 @@ export function bookMaterials(sources:Source[],paste:string,includeWork:boolean,
       text=text.slice(0,head)+mark+text.slice(head+mark.length-cap);
     }
     return {id,title,text};
+  });
+  photos.forEach((photo,i)=>{
+    const id=`image-${i+1}`;
+    refs.set(id,`file:${photo.id}`);
+    lessons.push({id,title:`图片 ${i+1}`,text:`附图 ${i+1}`});
   });
   return {lessons,refs,shortened};
 }

@@ -67,7 +67,7 @@ try{
   await page.getByLabel("筛选笔记和讲稿").clear();
   await capture("book-mobile",375);await capture("book-compose");
   await paste.fill("解释相同边权的情况");
-  await button("指定整理重点").click();await page.getByLabel("整理重点",{exact:true}).fill("请用交换论证");
+  await page.getByLabel("整理重点",{exact:true}).fill("请用交换论证");
   await capture("book-extras");
   assert.equal(calls.length,0);
   await Promise.all([page.waitForRequest("**/api/whyboard"),generate.click()]);
