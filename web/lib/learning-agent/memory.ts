@@ -84,6 +84,7 @@ function subscribe(notify:()=>void) {
     window.removeEventListener("whyboard-saved",refresh);window.removeEventListener("focus",refresh);};
 }
 export function useLearningMemory(): readonly TopicMemory[] { return useSyncExternalStore(subscribe,snapshot,()=>empty); }
+export function readLearningMemory(){invalidated=true;return snapshot();}
 function atlasReorganizations() {
   try { return readAtlasReorganizations(parse(window.localStorage.getItem(atlasReorganizationsKey))); }
   catch { return []; }

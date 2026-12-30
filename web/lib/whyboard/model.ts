@@ -1,6 +1,6 @@
 import { organizeChapter } from "./chapter";
 import { assistReading } from "./reading";
-import type { ReadingAnnotation, ReadingOutline } from "./types";
+import type { ReadingAnnotation, ReadingNote, ReadingOutline } from "./types";
 import { addToLecture } from "./integrate";
 import { listen } from "./listen";
 import { randomUUID } from "node:crypto";
@@ -124,7 +124,7 @@ export class ModelBoard {
     if (entry.session.provider!==session.provider || entry.session.model!==session.model) throw new BoardError(409,"模型设置已切换，可以使用当前模型继续学习。","model-changed");
     return entry.item;
   }
-  async run(request:BoardRequest,session:Session,invoke:ModelCall,signal?:AbortSignal):Promise<StartReply|PrepareReply|CheckReply|AskReply|GradeReply|RespondReply|ResumeReply|RecognizeReply|ListenReply|IntegrateReply|ChapterReply|ReadingOutline|ReadingAnnotation|OcrCheckReply> {
+  async run(request:BoardRequest,session:Session,invoke:ModelCall,signal?:AbortSignal):Promise<StartReply|PrepareReply|CheckReply|AskReply|GradeReply|RespondReply|ResumeReply|RecognizeReply|ListenReply|IntegrateReply|ChapterReply|ReadingOutline|ReadingNote|ReadingAnnotation|OcrCheckReply> {
     const now=Date.now();
     for (const [id,entry] of this.paths) if (entry.expires<=now) this.paths.delete(id);
     for (const [id,budget] of this.budgets) if (budget.expires<=now) this.budgets.delete(id);

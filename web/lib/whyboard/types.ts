@@ -108,11 +108,14 @@ export type ChapterOutline={title:string;introduction:string;order:{id:string;le
 export type ChapterReply={kind:"chapter";outline:ChapterOutline};
 export type ReadingRequest = StudyContext & {source:"model";action:"reading"} & (
   | {mode:"organize"; selections:string[]}
-  | {mode:"annotate"; question:string; lines:string[]; history?:ChatTurn[]; cropPng?:string; screen?:true}
+  | {mode:"annotate"; question:string; lines:string[]; history?:ChatTurn[]; cropPng?:string; screen?:true; topics?:string[]}
+  | {mode:"note";question:string;answer:string;topic:string;recent:{title:string;subject:string;excerpt:string}[]}
   | {mode:"ask"|"hint"|"explain"|"feedback";question:string;quote:string;draft?:string;history?:ChatTurn[]}
 );
 export type ReadingOutline = {kind:"readingOutline";title:string;subject:string;concepts:string[]};
+export type ReadingNote = {kind:"readingNote";match:number;title:string;subject:string;heading:string;body:string};
 export type ReadingAnnotation = {
+  knowledge?:{match:number;title:string;subject:string};
   kind:"annotation";lines:number[];style:"none"|"underline"|"circle"|"highlight";message:string;
   ink?:"blue"|"mint"|"violet"|"gold"|"red";
   regions?:{left:number;top:number;right:number;bottom:number}[];

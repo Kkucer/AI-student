@@ -5,7 +5,7 @@ import type { Plan } from "@/lib/whyboard/types";
 import type { Progress } from "@/lib/whyboard/progress";
 import type { FlowChange, FlowSession } from "@/lib/whyboard/flow";
 
-export type SavedSession = { lecture?:boolean; sessionId: string; plan: Plan; completed: number; total: number; updated: number; progress?: Progress; flow?: FlowSession };
+export type SavedSession = { lecture?:boolean; sessionId: string; plan: Plan; completed: number; total: number; updated: number; noteUpdated?:number; progress?: Progress; flow?: FlowSession };
 const key = "whyboard:sessions:v1";
 const empty: SavedSession[] = [];
 let cached: SavedSession[] = empty;
@@ -41,6 +41,7 @@ function subscribe(notify: () => void) {
   return () => { window.removeEventListener("storage", storage); window.removeEventListener("whyboard-saved", notify); };
 }
 export function useSessions() { return useSyncExternalStore(subscribe, snapshot, () => empty); }
+export {snapshot as readSessions};
 const noSubscription = () => () => {};
 export function useHydrated() { return useSyncExternalStore(noSubscription, () => true, () => false); }
 
@@ -61,17 +62,17 @@ export function createSession(plan: Plan, flow?:FlowSession, lecture=false) {
 export function savePreparedPlan(sessionId: string, plan: Pick<Plan,"id"|"guide"> & Partial<Pick<Plan,"subject"|"atlas">>) {
   const rows = snapshot();
   const session = rows.find(row => row.sessionId === sessionId);
-  if (session && session.plan.id === plan.id) save([{...session,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (session && session.plan.id === plan.id) save([{...session,noteUpdated:session.noteUpdated??session.updated,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function saveDeskFlow(sessionId: string, change:FlowChange) {
   const rows=snapshot();
   const session=rows.find(row=>row.sessionId===sessionId);
-  if (session?.flow) save([{...session,flow:{...session.flow,...change},updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (session?.flow) save([{...session,noteUpdated:change.supplement ? Date.now() : session.noteUpdated??session.updated,flow:{...session.flow,...change},updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function saveGuideProgress(sessionId: string, progress: Progress) {
   const rows = snapshot();
   const session = rows.find(row => row.sessionId === sessionId);
-  if (session) save([{...session,progress,updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (session) save([{...session,noteUpdated:session.noteUpdated??session.updated,progress,updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function keepProgress(event: Event) {
   const info: unknown = (event as CustomEvent).detail;
@@ -81,7 +82,7 @@ export function keepProgress(event: Event) {
   const sessions = snapshot();
   const old = sessions.find(session=>session.sessionId===sessionId);
   if (!old || (old.completed===completed && old.total===total)) return;
-  save([{...old,completed,total,updated:Date.now()},...sessions.filter(session=>session!==old)]);
+  save([{...old,noteUpdated:old.noteUpdated??old.updated,completed,total,updated:Date.now()},...sessions.filter(session=>session!==old)]);
 }
 export function isTemporarySession() { return memoryOnly; }
 

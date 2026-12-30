@@ -6,7 +6,7 @@ import type { ConceptPlan } from "@/lib/whyboard/types";
 import type { Progress } from "@/lib/whyboard/progress";
 import type { FlowChange, FlowSession } from "@/lib/whyboard/flow";
 
-export type ConceptSession = { lecture?:boolean; sessionId: string; plan: ConceptPlan; updated: number; progress?: Progress; flow?: FlowSession };
+export type ConceptSession = { lecture?:boolean; sessionId: string; plan: ConceptPlan; updated: number; noteUpdated?:number; progress?: Progress; flow?: FlowSession };
 export type Passage = { sectionId: string; quote: string; at?: number };
 export type Annotation = { start: number; end: number; quote: string; comment: string };
 export type Assessment = { text: string; passed: boolean; summary: string; annotations: Annotation[]; missing: string[] };
@@ -111,6 +111,7 @@ function subscribe(key: string, notify: () => void) {
   return () => { window.removeEventListener("storage", remote); window.removeEventListener(changeEvent, local); };
 }
 const sessions = () => load(sessionKey, emptySessions, input => Array.isArray(input) ? input.filter(isSession) : emptySessions);
+export {sessions as readConceptSessions};
 const subscribeSessions = (notify: () => void) => subscribe(sessionKey, notify);
 export function useConceptSessions(): ConceptSession[] {
   return useSyncExternalStore(subscribeSessions, sessions, () => emptySessions);
@@ -124,17 +125,17 @@ export function createConceptSession(plan: ConceptPlan, flow?:FlowSession, lectu
 export function savePreparedConceptPlan(sessionId: string, plan: Pick<ConceptPlan,"id"|"guide"> & Partial<Pick<ConceptPlan,"subject"|"atlas">>) {
   const rows = sessions();
   const session = rows.find(row => row.sessionId === sessionId);
-  if (session && session.plan.id === plan.id) store(sessionKey,[{...session,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (session && session.plan.id === plan.id) store(sessionKey,[{...session,noteUpdated:session.noteUpdated??session.updated,plan:{...session.plan,...plan},updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function saveConceptFlow(sessionId:string,change:FlowChange) {
   const rows=sessions();
   const session=rows.find(row=>row.sessionId===sessionId);
-  if (session?.flow) store(sessionKey,[{...session,flow:{...session.flow,...change},updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (session?.flow) store(sessionKey,[{...session,noteUpdated:change.supplement ? Date.now() : session.noteUpdated??session.updated,flow:{...session.flow,...change},updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export function saveConceptProgress(sessionId: string, progress: Progress) {
   const rows = sessions();
   const session = rows.find(row => row.sessionId === sessionId);
-  if (session) store(sessionKey,[{...session,progress,updated:Date.now()},...rows.filter(row=>row!==session)]);
+  if (session) store(sessionKey,[{...session,noteUpdated:session.noteUpdated??session.updated,progress,updated:Date.now()},...rows.filter(row=>row!==session)]);
 }
 export const getNotebook = (id: string) => load(notebookKey(id),blank,decodeNotebook);
 export function useNotebook(id: string) {
@@ -149,7 +150,7 @@ export function updateNotebook(id: string, update: (previous: Notebook) => Noteb
   if (activity) {
     const all = sessions();
     const current = all.find(entry => entry.sessionId === id);
-    if (current) store(sessionKey, [{...current,updated:Date.now()},...all.filter(entry => entry !== current)]);
+    if (current) store(sessionKey, [{...current,noteUpdated:current.noteUpdated??current.updated,updated:Date.now()},...all.filter(entry => entry !== current)]);
   }
 }
 export function isNotebookTemporary(id: string) { return unsaved.has(notebookKey(id)) || unsaved.has(sessionKey); }

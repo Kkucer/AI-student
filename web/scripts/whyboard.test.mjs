@@ -154,6 +154,41 @@ test("桌面伴读：保留同源限制，只有点评允许发送草稿，整�
   assert.deepEqual(Object.keys(calls.at(-1).schema.properties),["title","subject","concepts"]);
 });
 
+test("伴读知识点随答案一次识别，无主题或编号不合法仍保留答案",async()=>{
+  const input={action:"reading",source:"model",mode:"annotate",question:"为什么守恒？",lines:["循环坐标"],topics:["物理 · 广义动量"]};
+  const answer={lines:[],style:"none",message:"它的时间导数为零。"};
+  let count=0;
+  const send=async knowledge=>(await post(input,{...defaultServices(),invoke:async(_,q)=>{
+    count++;assert.deepEqual(q.input.topics,[{index:1,name:input.topics[0]}]);assert(q.schema.properties.knowledge);
+    return {...answer,knowledge};
+  }})).json();
+  assert.equal((await send({match:1,title:"共轭动量",subject:"物理"})).knowledge.match,1);
+  assert.equal((await send({match:0,title:"循环坐标",subject:"力学"})).knowledge.subject,"物理");
+  for(const k of [{match:0,title:"",subject:"其他"},{match:2,title:"甲",subject:"数学"},{match:0,title:"https://example.org",subject:"其他"}]){
+    assert.deepEqual(await send(k),{kind:"annotation",...answer});
+  }
+  assert.equal(count,5);
+  assert.equal((await post({...input,topics:Array(151).fill("X")})).status,400);
+});
+
+test("伴读记入笔记：只接受本轮问答与有限片段，匹配只可追加或跳过，不能改名或指定任意 ID",async()=>{
+  const entry={title:"循环坐标",subject:"物理",excerpt:"拉格朗日量不显含该坐标。"};
+  const input={action:"reading",source:"model",mode:"note",question:"为什么？",answer:"广义动量守恒。",topic:"循环坐标",recent:[entry]};
+  const newNote={match:0,title:"广义动量",subject:"力学",heading:"守恒条件",body:"当 $q$ 为循环坐标时，广义动量守恒。"};
+  const send=(change,raw=newNote)=>post({...input,...change},{...defaultServices(),invoke:async(_,q)=>{
+    assert.equal(q.name,"whyboard_reading_note");assert.equal(q.pngDataUrl,undefined);
+    if(q.input.recent.length)assert.deepEqual(q.input.recent,[{index:1,...entry}]);
+    return raw;
+  }});
+  assert.equal((await post(input,defaultServices(),{Origin:"https://example.org"})).status,403);
+  for(const change of [{cropPng:"x"},{history:[]},{lines:[]},{recent:Array(11).fill(entry)},{recent:[{...entry,excerpt:"x".repeat(701)}]},{recent:[{...entry,id:"fake"}]}])assert.equal((await send(change)).status,400);
+  assert.equal((await (await send({recent:[]})).json()).subject,"物理");
+  const supplement=await (await send({},{...newNote,match:1})).json();
+  assert.equal(supplement.title,entry.title);assert.equal(supplement.body,newNote.body);
+  assert.equal((await (await send({},{...newNote,match:1,body:"",heading:""})).json()).body,"");
+  for(const change of [{match:2},{match:-1},{body:""},{id:"other"},{body:"<script>bad</script>"}])assert.equal((await send({},{...newNote,...change})).status,502);
+});
+
 test("屏幕旁批：只允许选区文字，画线限于实际行号",async()=>{
   const input={action:"reading",source:"model",mode:"annotate",question:"划出关键的一句",lines:["计算点积。","除以标准差。"]};
   const calls=[];
@@ -188,6 +223,40 @@ test("屏幕旁批：只允许选区文字，画线限于实际行号",async()=>
   for(const invalid of [{steps:Array(5).fill("多余")},{diagram:{...diagram,edges:[{from:1,to:3,arrow:false}]}},{diagram:{...diagram,points:[...diagram.points,{x:-1,y:10,label:"越界"}]}},{diagram:{...diagram,svg:"<script>"}}])assert.equal((await respond(invalid)).status,502);
 });
 
+test("伴读解释守恒量：含长公式的步骤一次返回，完整保留给下一问",async()=>{
+  const input={action:"reading",source:"model",mode:"annotate",screen:true,question:"怎么突然冒出来一个守恒量",lines:["L 不显含坐标 q，所以 p 是守恒量。"]};
+  const steps=[String.raw`把条件 $\partial L/\partial q=0$ 代入欧拉–拉格朗日方程，得到 $$\frac{d}{dt}\left(\frac{\partial L}{\partial \dot q}\right)=0$$`,
+    String.raw`括号里的量就是广义动量 $p=\partial L/\partial \dot q$，它的时间导数为零，所以沿运动轨迹保持不变。`];
+  const result={style:"none",message:"守恒量是从运动方程里读出来的。",steps,lines:[1]};
+  const calls=[];
+  const services={...defaultServices(),invoke:async(_,query)=>{calls.push(query.input);return {...result,ink:"auto",diagram:{points:[],edges:[]}};}};
+  const first=await post(input,services);
+  assert.deepEqual(await first.json(),{kind:"annotation",...result});
+  assert.equal(calls.length,1);
+  const content=[result.message,...steps.map((s,i)=>`${i+1}. ${s}`)].join("\n");
+  const history=[{role:"user",content:input.question},{role:"assistant",content}];
+  assert.equal((await post({...input,question:"为什么是广义动量？",history},services)).status,200);
+  assert.deepEqual(calls[1].history,history);
+});
+
+test("伴读文字回答：忽略无法绘制的附加图，按追问记录的完整长度核对，仍拦截危险内容",async()=>{
+  const input={action:"reading",source:"model",mode:"annotate",question:"为什么？",lines:["推导"]};
+  const message="推导".repeat(100);
+  const result={style:"none",message,lines:[]};
+  const respond=extra=>post(input,{...defaultServices(),invoke:async()=>({...result,...extra})});
+  const diagram={points:[{x:101,y:0,label:"点"}],edges:[]};
+  assert.deepEqual(await (await respond({diagram,ink:"default",steps:null})).json(),{kind:"annotation",...result});
+  const steps=Array(5).fill("说明");
+  assert.deepEqual((await (await respond({steps})).json()).steps,steps);
+  const step="📝".repeat(898);
+  assert.equal((await respond({steps:[step]})).status,200);
+  for(const extra of [{steps:[step+"字"]},{steps:["<script>bad</script>"]},{message:"<img src=x>"},{steps:[{}]},{steps:Array(9).fill("说明")}]){
+    const response=await respond(extra);
+    assert.equal(response.status,502);
+    assert.match((await response.json()).message,/2000|第 1 步|伴读回答|讲解步骤/);
+  }
+});
+
 test("框选公式：附图独立发送，保留单侧极限和积分顺序，拒绝越界、错误排版与纯文本模型",async()=>{
   const cropPng="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   const input={action:"reading",source:"model",mode:"annotate",question:"识别原式",lines:[],cropPng};
@@ -205,6 +274,11 @@ test("框选公式：附图独立发送，保留单侧极限和积分顺序，�
   assert.equal(calls[0].imageDetail,"high");
   const only=await post(input,{...services,invoke:async()=>({...result,message:""})});
   assert.equal((await only.json()).latex,latex);
+  const explanation="因为 $p$ 的时间导数为零，它在运动过程中保持不变。";
+  const explained=await post(input,{...services,invoke:async()=>({...result,latex:"p",message:explanation})});
+  assert.equal((await explained.json()).message,explanation);
+  const overBudget=await post(input,{...services,invoke:async()=>({...result,latex:"p",message:"字".repeat(1996)})});
+  assert.equal(overBudget.status,502);
   assert.equal(JSON.stringify(calls[0].input).includes(cropPng),false);
   assert.match(calls[0].instructions,/单侧符号/);
   const derivative=String.raw`\begin{aligned}\left[1+\left(\frac{dy}{dx}\right)^2\right]y&=C\\\frac{dy}{dx}&=\sqrt{\frac{C-y}{y}}\end{aligned}`;

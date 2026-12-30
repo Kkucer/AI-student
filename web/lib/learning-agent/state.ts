@@ -7,7 +7,7 @@ import { getTopic, otherSubject, standardSubject, type AtlasMode, type AtlasSour
 
 import { retentionAt, reviewAt, updateMemory, type MemoryEstimate, type MemoryEvidence } from "./forgetting";
 
-export type LearningKind = "imported" | "opened" | "learned" | "mistake" | "question" | "hint" | "solution" | "step-pass" | "review-pass" | "review-retry" | "review-self-complete" | "exam-mistake" | "exam-corrected";
+export type LearningKind = "reading" | "imported" | "opened" | "learned" | "mistake" | "question" | "hint" | "solution" | "step-pass" | "review-pass" | "review-retry" | "review-self-complete" | "exam-mistake" | "exam-corrected";
 export type HintAction = "method" | "path" | "peek";
 export type RecallQuality = "partial" | "basic" | "strong";
 export interface LearningInput {
@@ -70,12 +70,15 @@ export interface TopicMemory {
 
 export const statusLabel: Record<AtlasStatus,string> = {unlearned:"未学", learned:"学过", weak:"薄弱", due:"到期", mastered:"已掌握"};
 export const kindLabel: Record<LearningEvent["kind"],string> = {
-  imported:"资料导入", opened:"已打开", learned:"学过", mistake:"曾写错", question:"曾追问",
+  reading:"伴读讲解", imported:"资料导入", opened:"已打开", learned:"学过", mistake:"曾写错", question:"曾追问",
   hint:"使用提示", solution:"查看完整答案", "step-pass":"通过一步",
   "exam-mistake":"考卷错因","exam-corrected":"错题已订正",
   "review-pass":"复习通过","review-retry":"复习待巩固","review-self-complete":"自行完成复习",
 };
 export const DAY = 86_400_000;
+export function readerOnly(row:TopicMemory){
+  return row.events.length>0 && row.events.every(event=>event.kind==="reading") && !row.movedDetails?.length;
+}
 const kinds = new Set(Object.keys(kindLabel));
 export const record = (value: unknown): value is Record<string,unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 export const clean = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0,max) : "";
@@ -210,6 +213,10 @@ function replayMemory(records: LearningEvent[], now: number, edits: readonly Atl
     const step = session && event.stepId ? JSON.stringify([session,event.stepId]) : undefined;
     let observation: MemoryEvidence | undefined;
     switch (event.kind) {
+      case "reading":
+        // Exposure is not a graded attempt and creates no review schedule.
+        if (state.status === "unlearned") state.status = "learned";
+        break;
       case "hint": {
         if (!step) break;
         const help = hintsByStep.get(step) ?? {count:0,conclusion:false};

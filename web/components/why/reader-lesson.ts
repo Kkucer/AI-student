@@ -2,6 +2,7 @@ import { createConceptSession, isConceptPlan, isNotebookTemporary } from "@/comp
 import { isPlan } from "@/components/derivation/state";
 import { createSession, isTemporarySession } from "./library";
 import { publishLesson } from "./reader-notice";
+import { atlasContext } from "@/lib/learning-agent/memory";
 
 type Selection={question:string;quote:string;cropPng?:string;previousTurn?:string};
 
@@ -12,8 +13,9 @@ export async function generateReaderLesson({question,quote,cropPng,previousTurn}
   if(quote)materials.push({name:"伴读选区.md",text:quote});
   if(cropPng)materials.push({name:"框选图.png",text:"",image:"data:image/png;base64,"+cropPng});
   if(previousTurn)materials.push({name:"该选区上一次问答.md",text:previousTurn});
+  const atlasTopics=atlasContext().map(({id,title,subject})=>({id,title,subject,summary:""}));
   const response=await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json"},signal,
-    body:JSON.stringify({action:"start",source:"model",mode:"auto",question,materials})});
+    body:JSON.stringify({action:"start",source:"model",mode:"auto",question,materials,...(atlasTopics.length && {atlasTopics})})});
   const data=await response.json().catch(()=>null);
   signal.throwIfAborted();
   if(!response.ok)throw new Error(data?.message || "生成失败，请稍后重试。");

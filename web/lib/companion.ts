@@ -1,6 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { atlasContext, recordLearning } from "./learning-agent/memory";
-import { standardSubject } from "./knowledge-atlas/topics";
+import { getTopic, standardSubject } from "./knowledge-atlas/topics";
+import { atlasAdjustments } from "./knowledge-atlas/adjustment-store";
+import { isRemoved } from "./knowledge-atlas/adjustments";
+import type { ReadingAnnotation, ReadingNote } from "./whyboard/types";
 import { hasOnly, isRecord, readable } from "./whyboard/validation";
 import { readingLink } from "./reading-link";
 
@@ -9,7 +12,8 @@ export type Clip = {
   answer:string; ai:string; resolved:boolean;
 };
 type Topic = {id:string;title:string};
-type Notebook = Topic & {subject:string;concepts:string;ids:string[]};
+type Notebook = Topic & {subject:string;concepts:string;ids:string[];updated?:number;topicId?:string;
+  parts?:{id:string;heading:string;body:string}[]};
 type Collection = {
   clips:Record<string,Clip>;
   notes:Notebook[];
@@ -85,10 +89,104 @@ export async function readingModel(input:unknown,signal?:AbortSignal){
   return value;
 }
 
+const nameKey=(name:string)=>name.normalize("NFKC").replace(/\s+/g,"").toLowerCase();
+function findTopic(title:string,subject?:string){
+  const builtin=getTopic(title);
+  return atlasContext().find(row=>row.id===builtin?.id || (nameKey(row.title)===nameKey(title) && (!subject || row.subject===subject)));
+}
+
+async function annotate(request:Record<string,unknown>,signal:AbortSignal){
+  // Only add subject and title to the existing reading context.
+  const choices=atlasContext();
+  const context=[request.question,...Array.isArray(request.history)?request.history.map(turn=>turn?.content):[]].join("\n");
+  choices.sort((a,b)=>Number(context.includes(b.title))-Number(context.includes(a.title)));
+  const names:string[]=[];
+  let remaining=9000;
+  for(const choice of choices.slice(0,150)){
+    const label=(choice.subject+" · "+choice.title).slice(0,220);
+    if(!readable(label,220) || label.length>remaining)break;
+    names.push(label);remaining-=label.length;
+  }
+  const {knowledge,...answer}:ReadingAnnotation=await readingModel({...request,topics:names},signal);
+  signal.throwIfAborted();
+  if(answer.kind!=="annotation" || !knowledge)return answer;
+  if(knowledge.match)return {...answer,topic:choices[knowledge.match-1]?.title??""};
+  if(!readable(knowledge.title,60))return answer;
+  const builtin=getTopic(knowledge.title);
+  const subject=builtin?.subject??standardSubject(knowledge.subject);
+  const title=builtin?.title??knowledge.title.trim();
+  const known=findTopic(title,subject);
+  if(known)return {...answer,topic:known.title};
+  const id=builtin?.id??"atlas-"+crypto.randomUUID();
+  if(!isRemoved({id,title,subject},atlasAdjustments().removed)){
+    recordLearning({kind:"reading",source:"model",id:"reading:"+id,topicId:id,title,subject});
+  }
+  return {...answer,topic:title};
+}
+
+type NoteTurn={id:string;question:string;answer:string;topic:string};
+async function writeNote({id,question,answer,topic}:NoteTurn,signal:AbortSignal){
+  const {recentNotes}=await import("@/components/books/use-notes");
+  signal.throwIfAborted();
+  const data=read();
+  const saved=data.notes.find(n=>n.parts?.some(part=>part.id===id));
+  if(saved)return {saved:true,title:saved.title,duplicate:true};
+  const {candidates}=recentNotes(data);
+  const recent=candidates.map(({title,subject,sections})=>{
+    // Exclude personal work, verbatim clips, review answers and source links.
+    const text=sections.filter(s=>s.id.startsWith("section-")||s.id.startsWith("reader:")).map(s=>s.body).join("\n");
+    const excerpt=text.length<=700?text:text.slice(0,200)+"…"+text.slice(-499);
+    return {title:title.slice(0,180),subject:subject.slice(0,80),excerpt};
+  });
+  const result:ReadingNote=await readingModel({mode:"note",question,answer,topic,recent},signal);
+  signal.throwIfAborted();
+  const {match,subject,heading,body}=result;
+  if(result.kind!=="readingNote" || !Number.isInteger(match) || match<0 || match>candidates.length ||
+    !readable(result.title,180) || !readable(subject,80) || !(match && body==="" || readable(heading,48) && readable(body,2000)))return invalid();
+  const known=findTopic(topic||result.title,subject);
+  const target=match ? candidates[match-1] : candidates.find(row=>(known && row.topicId===known.id) ||
+    (row.subject===subject && nameKey(row.title)===nameKey(result.title)));
+  const title=target?.title??result.title;
+  const current=read();
+  const {candidates:latest,hasTopic}=recentNotes(current);
+  if(candidates.length!==latest.length || candidates.some((row,i)=>row.id!==latest[i].id || row.updated!==latest[i].updated)){
+    throw new Error("最近的笔记已变化，请再点一次记入笔记。");
+  }
+  if(!body || target?.sections.some(section=>section.body.trim()===body.trim()))return {saved:true,title,duplicate:true};
+  // The first edition can share the atlas link with future lectures. An old edition
+  // keeps its own ID and is never a fallback destination for a new note.
+  const key=target?.id.slice(5)??(known && !hasTopic(known.id) ? known.id : "reader-"+crypto.randomUUID());
+  const prior=current.notes.find(n=>n.id===key);
+  const topicId=target?.topicId??known?.id;
+  const note:Notebook={...prior,id:key,title,subject:target?.subject??subject,topicId,concepts:prior?.concepts??"",ids:prior?.ids??[],
+    updated:Date.now(),parts:[...prior?.parts??[],{id,heading,body}]};
+  save({...current,notes:[note,...current.notes.filter(n=>n.id!==key)]});
+  return {saved:true,title,created:!target};
+}
+
+// Serialize decisions so two quick saves both see the result of the preceding turn.
+let noteQueue=Promise.resolve();
+function saveTurn(turn:NoteTurn,connection:AbortSignal){
+  const signal=AbortSignal.any([connection,AbortSignal.timeout(63_000)]);
+  const task=noteQueue.then(async()=>navigator.locks ? await navigator.locks.request(key+":note",{signal},()=>writeNote(turn,signal)) : writeNote(turn,signal));
+  noteQueue=task.then(()=>{},()=>{});
+  return task;
+}
+
 // The socket has no generic HTTP or storage access. Only these explicit operations are accepted.
 export async function companionAction(input:unknown,signal:AbortSignal){
   if(!isRecord(input))return invalid();
-  if(input.op==="model")return readingModel(input.request,signal);
+  if(input.op==="model"){
+    if(isRecord(input.request) && input.request.mode==="annotate")return annotate(input.request,signal);
+    if(isRecord(input.request) && input.request.mode==="note")return invalid();
+    return readingModel(input.request,signal);
+  }
+  if(input.op==="note"){
+    const {id,question,answer,topic}=input;
+    if(!hasOnly(input,["op","id","question","answer","topic"]) || !validId(id) || !readable(question,2000) ||
+      !readable(answer,2000) || !(topic==="" || readable(topic,180)))return invalid();
+    return saveTurn({id,question,answer,topic},signal);
+  }
   if(input.op==="lesson"){
     const {question,quote,cropPng,previousTurn}=input;
     if(!hasOnly(input,["op","question","quote","cropPng","previousTurn"]) || !readable(question,2000) ||
@@ -120,7 +218,7 @@ export async function companionAction(input:unknown,signal:AbortSignal){
     const {subject,concepts,graph}=input;
     if(!readable(subject,80)||typeof concepts!=="string"||!optional(concepts,500)||typeof graph!=="boolean")return invalid();
     const prior=data.notes.find(n=>n.id===topic.id);
-    const note={...topic,subject,concepts,ids:[...new Set([...(prior?.ids??[]),...ids])]};
+    const note={...prior,...topic,subject,concepts,updated:Date.now(),ids:[...new Set([...(prior?.ids??[]),...ids])]};
     save({...data,clips,notes:[note,...data.notes.filter(n=>n.id!==topic.id)]});
     if(graph && !atlasContext().some(n=>n.id===topic.id)){
       const relatedIds=concepts.split(/[,，、]/).flatMap(name=>{

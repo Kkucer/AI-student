@@ -50,7 +50,13 @@ import WebKit
             _=try await page.evaluateJavaScript("""
               window.fetch=async (url,options)=>{
                 const input=JSON.parse(options.body);
+                if(input.mode==='note'){
+                  if(input.topic!=='缩放点积' || /"(lines|history|cropPng|quote)"/.test(options.body))throw Error('unexpected note data');
+                  const match=input.recent.findIndex(n=>n.title==='缩放点积')+1;
+                  return Response.json({kind:'readingNote',match,title:'缩放点积',subject:'计算机',heading:match?'缩放后':'方差',body:match?'方差回到一。':'缩放控制方差。'});
+                }
                 if(url==='/api/whyboard' && input.action==='start'){
+                  if(!input.atlasTopics?.some(n=>n.title==='缩放点积' && !n.summary))throw Error('missing atlas candidates');
                   window.lessonCount=(window.lessonCount||0)+1;
                   const [source]=input.materials;
                   if(input.materials.length===2 && source.text==='再除以标准差' && input.materials[1].text.includes('当前屏幕的第二行是缩放。') && !options.body.includes('先算点积')){
@@ -66,9 +72,10 @@ import WebKit
                   return Response.json({kind:'annotation',style:'underline',lines:[],regions:[{left:10,top:20,right:980,bottom:980}],latex:String.raw`\\int_0^1 x^2\\,dx`,message:'上限为 1。'});
                 }
                 if(url!=='/api/whyboard'||input.action!=='reading'||input.mode!=='annotate'||input.lines.join('|')!=='先算点积|再除以标准差')throw Error('unexpected request');
-                if(input.screen===true && !input.cropPng)return Response.json({kind:'annotation',style:'none',lines:[2],message:'当前屏幕的第二行是缩放。'});
+                const knowledge={match:input.topics.findIndex(n=>n.includes('缩放点积'))+1,title:'缩放点积',subject:'计算机'};
+                if(input.screen===true && !input.cropPng)return Response.json({kind:'annotation',style:'none',lines:[2],message:'当前屏幕的第二行是缩放。',knowledge});
                 const extra=input.question.includes('画') ? {steps:['点积后方差变大。','除以标准差，方差回到 1。'],diagram:{points:[{x:5,y:50,label:'点积'},{x:95,y:50,label:'缩放'}],edges:[{from:1,to:2,arrow:true}]}} : {};
-                return Response.json({kind:'annotation',style:'highlight',lines:[2],message:'缩放控制方差。',...extra});
+                return Response.json({kind:'annotation',style:'highlight',lines:[2],message:'缩放控制方差。',knowledge,...extra});
               };true
             """)
             // Keep this socket test offscreen while it awaits replies. Keyboard focus
@@ -90,6 +97,8 @@ import WebKit
             }
             precondition(bar.canvas.answer?.steps.count==2 && bar.canvas.answer?.diagram?.edges.first?.arrow==true)
             print("PASS free-form follow-up returned a two-step lesson with a diagram through WebKit")
+            try await wait(page,"Object.keys(localStorage).filter(k=>k.startsWith('whyboard:memory:v1:event:')).length===1 && !localStorage.getItem('whyboard:companion:v1')")
+            print("PASS three related questions create one knowledge point and no note")
             let surface=CGContext(data:nil,width:600,height:200,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
             let crop=ReadingCrop(surface.makeImage()!,in:CGRect(x:80,y:250,width:300,height:100))!
             bar.select(ReadingScope(source:Source(title:title,url:nil),location:"",lines:[],crop:crop),on:NSScreen.main!)
@@ -151,6 +160,14 @@ import WebKit
             try await wait(main,"document.querySelector('.wb-reader-notice a[href*=concept]')?.innerText.includes('缩放')")
             guard bar.collapsed else {return fail("Saving a screen answer reopened it")}
             print("PASS folded screen answer becomes a lesson with just its referenced line and question")
+            bar.saveNote();bar.saveNote()
+            try await wait(main,"JSON.parse(localStorage.getItem('whyboard:companion:v1')).notes[0].parts.length===1")
+            try await send(["op":"note","id":UUID().uuidString,"topic":"缩放点积","question":"缩放后呢？","answer":"方差回到一。"])
+            try await open(origin.appendingPathComponent("library"))
+            try await wait(main,"location.pathname==='/library' && [...document.querySelectorAll('.bk-note-row')].filter(n=>n.innerText.includes('缩放点积')).length===1")
+            _=try await main.evaluateJavaScript("[...document.querySelectorAll('.bk-note-row')].find(n=>n.innerText.includes('缩放点积')).click()")
+            try await wait(main,"document.querySelector('.bk-document')?.innerText.includes('缩放控制方差。') && document.querySelector('.bk-document')?.innerText.includes('方差回到一。')")
+            print("PASS note button saves once and next turn appends to the same notebook in the main library")
             bar.hide()
             print("PASS native input → hidden paired WebKit → mock model → highlight only on explicit first turn")
             try await send(["op":"save","records":[clip],"title":title,"subject":"数学","graph":false,"concepts":"方差"])
@@ -172,7 +189,7 @@ import WebKit
             try await wait(main,"document.querySelector('.reading-review a')?.href==='https://example.org/paper.pdf#page=4'")
             print("PASS existing daily review restores record page 4")
             try await send(["op":"remove","id":clip["id"]!])
-            try await wait(main,"!document.querySelector('.reading-review') && JSON.parse(localStorage.getItem('whyboard:companion:v1')).notes.length===1")
+            try await wait(main,"!document.querySelector('.reading-review') && JSON.parse(localStorage.getItem('whyboard:companion:v1')).notes.length===2")
             print("PASS daily review opened in main window, unlink preserved note")
             try await open(origin.appendingPathComponent("settings"))
             try await wait(main,"location.pathname==='/settings' && !!document.querySelector('nav')")

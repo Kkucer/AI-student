@@ -5,7 +5,7 @@ import { readAtlasPlacement } from "@/lib/knowledge-atlas/placement";
 import { studyDetails } from "@/lib/knowledge-atlas/study-options";
 import { topicDetailLabels } from "@/lib/knowledge-atlas/topic-details";
 import { standardTopic } from "@/lib/knowledge-atlas/topics";
-import type { TopicMemory } from "@/lib/learning-agent/state";
+import { readerOnly, type TopicMemory } from "@/lib/learning-agent/state";
 import { loadPaper } from "@/components/derivation/paper";
 import { scripts, scriptTitle } from "@/components/teach/store";
 import type { SavedSession } from "@/components/why/library";
@@ -13,7 +13,7 @@ import { lessonSections, withAdditions } from "@/lib/whyboard/lecture";
 import type { ChapterOutline, ConceptSection } from "@/lib/whyboard/types";
 import { isRecord, readable } from "@/lib/whyboard/validation";
 
-export type Source={id:string;title:string;subject:string;sections:(ConceptSection & {sourceUrl?:string})[];work:ConceptSection[];href?:string;topicId?:string};
+export type Source={id:string;title:string;subject:string;sections:(ConceptSection & {sourceUrl?:string})[];work:ConceptSection[];href?:string;topicId?:string;updated?:number};
 export const noteId=(topic:string)=>"note:"+topic;
 export const noteHref=(id:string)=>"/library?note="+encodeURIComponent(id);
 type Ordering={title:string; items:string[]; outline?:ChapterOutline};
@@ -69,7 +69,7 @@ export function saveBook(book:Book){
 
 /** Books store links to original work, never a second, stale copy of a long solution. */
 function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
-  const lessons:Source[]=rows.toSorted((a,b)=>b.updated-a.updated).map(({plan,sessionId,flow})=>{
+  const lessons:Source[]=rows.toSorted((a,b)=>b.updated-a.updated).map(({plan,sessionId,flow,updated,noteUpdated})=>{
     const notes=getNotebook(sessionId);
     const {paper}=loadPaper(plan,sessionId);
     const work:ConceptSection[]=[];
@@ -81,7 +81,9 @@ function sourceList(rows:(SavedSession|ConceptSession)[]):Source[]{
     const companion="steps" in plan && isConceptPlan(plan.concept) ? plan.concept :
       (isConceptPlan(extra) || isPlan(extra)) && extra.question===plan.question ? extra : undefined;
     const sections=[...lessonSections(plan),...(companion ? lessonSections(companion) : [])];
-    return {id:sessionId,title:plan.title,subject:plan.subject,sections:withAdditions(sections,notes.revisions),work,
+    // Reading progress and review activity do not make an old note recent again.
+    const edited=notes.revisions.reduce((time,r)=>Math.max(time,r.changes.at(-1)??0),noteUpdated??updated);
+    return {id:sessionId,title:plan.title,subject:plan.subject,updated:edited,sections:withAdditions(sections,notes.revisions),work,
       href:"/learn?"+("steps" in plan?"session":"concept")+"="+encodeURIComponent(sessionId)};
   });
   const personal:Source[]=scripts().filter(doc=>doc.text.trim()).map(doc=>({
@@ -103,7 +105,9 @@ export function noteCatalog(sessions:(SavedSession|ConceptSession)[],memory:read
     records.set(id,record);
     for(const key of [record.topicId,...record.aliasIds??[]]) aliases.set(key,id);
   }
-  const nodes=new Map(buildAtlas(memory).nodes.map(node=>[node.id,node]));
+  // A reader classification alone must not manufacture a note (or prerequisite notes).
+  const published=memory.filter(row=>!readerOnly(row));
+  const nodes=new Map(buildAtlas(published).nodes.map(node=>[node.id,node]));
   const grouped=new Map<string,Source[]>();
   const personal:Source[]=[];
   for(const source of originals){
@@ -143,7 +147,9 @@ export function noteCatalog(sessions:(SavedSession|ConceptSession)[],memory:read
       if(!sections.length)add("思考问题",topic?.question ?? `什么是${title}？`);
     }
     const id=noteId(topicId);
-    const note={id,title,topicId,subject:topic?.subject ?? lessons[0].subject,sections,href:lessons[0]?.href,
+    const edited=lessons.reduce((at,lesson)=>Math.max(at,lesson.updated??0),0);
+    const updated=record?.events.reduce((at,e)=>e.kind==="imported" ? Math.max(at,e.at) : at,edited) ?? edited;
+    const note={id,title,topicId,subject:topic?.subject ?? lessons[0].subject,sections,updated,href:lessons[0]?.href,
       work:lessons.flatMap(lesson=>lesson.work.map(part=>({...part,id:lesson.id+":"+part.id})))};
     rows.push(note);
     byId.set(id,note);

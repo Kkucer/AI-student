@@ -83,10 +83,24 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     try snapshot("pinyin-cancel")
     check(!ime.hasMarkedText() && bar.field.stringValue.isEmpty,"canceling composition returns to an empty editor")
     let buttons=bar.field.superview!.subviews.compactMap{$0 as? NSButton}
-    let selectButton=buttons.first{$0.toolTip?.contains("框选原文")==true}!
-    let lessonButton=buttons.first{$0.attributedTitle.string.contains("发送到 Whyboard")}!
+    let selectButton=buttons.first{$0.accessibilityHelp()?.contains("框选原文")==true}!
+    let lessonButton=buttons.first{$0.accessibilityLabel()=="发送到 Whyboard"}!
+    check(lessonButton.title.isEmpty && lessonButton.image != nil && lessonButton.frame.width==34 && bar.field.frame.width>=270,"envelope gives the question more room")
     check(selectButton.title.isEmpty && !selectButton.isHidden && !lessonButton.isHidden && bar.field.frame.maxX<lessonButton.frame.minX,"keep selection icon-only and show a separate Whyboard action before a question")
     let idleFrame=bar.bar.frame
+    func hover(_ button:NSButton,_ entered:Bool){
+        let event=NSEvent.enterExitEvent(with:entered ? .mouseEntered : .mouseExited,location:button.convert(.zero,to:nil),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:button.window!.windowNumber,context:nil,eventNumber:1,trackingNumber:1,userData:nil)!
+        if entered {button.mouseEntered(with:event)}else{button.mouseExited(with:event)}
+    }
+    func hintWindow(_ text:String)->NSWindow? {
+        NSApp.windows.first{window in window.isVisible && window.ignoresMouseEvents && window.contentView?.subviews.contains{($0 as? NSTextField)?.stringValue.contains(text)==true}==true}
+    }
+    check(buttons.allSatisfy{$0.accessibilityHelp()?.isEmpty==false && $0.trackingAreas.contains{$0.options.contains(.activeAlways)}},"all icons track hover even while the reader is inactive")
+    hover(lessonButton,true);hover(selectButton,true);hover(lessonButton,false)
+    until{hintWindow("框选原文") != nil}
+    let tip=hintWindow("框选原文")
+    check(tip != nil && hintWindow("发送到 Whyboard")==nil && tip?.isKeyWindow==false && bar.field.currentEditor()===ime && sends==0,"only the latest hovered icon shows help, without stealing focus")
+    hover(selectButton,false);check(tip?.isVisible==false,"hover help disappears on exit")
     let longQuestion="这里为什么要先把分子和分母同时除以最高次项？能不能用一个例子说明？"
     func replaceDraft(_ text:String,in editor:NSTextView){editor.insertText(text,replacementRange:NSRange(location:0,length:editor.string.utf16.count))}
     func returnKey(shift:Bool){
@@ -94,10 +108,10 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
         bar.bar.sendEvent(event)
     }
     replaceDraft(longQuestion,in:ime);try snapshot("wrap")
-    check(bar.bar.frame.maxY==idleFrame.maxY && bar.bar.frame.height>90 && lessonButton.convert(lessonButton.bounds,to:root).maxY==root.bounds.maxY-9,"long questions wrap down while the buttons stay in the first row")
+    check(bar.bar.frame.maxY==idleFrame.maxY && bar.bar.frame.height>70 && lessonButton.convert(lessonButton.bounds,to:root).maxY==root.bounds.maxY-8,"long questions wrap down while the buttons stay in the first row")
     replaceDraft("第一问",in:ime);returnKey(shift:true);try snapshot("newline")
     check(ime.string=="第一问\n" && bar.bar.frame.height>50 && !pair && sends==0,"Shift-Return creates an empty line without submitting")
-    replaceDraft("分母为什么不能直接",in:ime);markPinyin("qu xiao",in:ime)
+    replaceDraft("在这一步里面分母为什么不能直接",in:ime);markPinyin("qu xiao",in:ime)
     try snapshot("pinyin-wrap")
     check(ime.hasMarkedText() && bar.bar.frame.height>50 && sends==0,"in-progress pinyin can wrap without losing composition")
     ime.insertText("约掉",replacementRange:ime.markedRange())
@@ -279,6 +293,9 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     try saveFormula("formula-bar")
     let savedCount=sends
     bar.field.stringValue="追问草稿";bar.toggleAnswer();try snapshot("collapsed")
+    let details=root.subviews.compactMap{$0 as? NSControl}.filter{!$0.isHidden}
+    let movedLabel=details.first{($0 as? NSTextField)?.stringValue=="原文已移动"}
+    check(movedLabel != nil && details.allSatisfy{$0.frame.midY==movedLabel?.frame.midY},"status, disclosure, save, attachment and copy actions share one center line")
     check(bar.bar.isVisible && bar.bar.frame.height==78 && !bar.showingAnswer && bar.canvas.answer?.latex==latex,"collapse just the answer and keep the toolbar")
     bar.toggleAnswer()
     check(bar.showingAnswer && bar.field.stringValue=="追问草稿" && sends==savedCount,"expand without losing the draft or sending again")
@@ -315,9 +332,21 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(!bar.bar.isVisible && bar.bubble.frame==orb.offsetBy(dx:60,dy:-24),"drag collapsed W without triggering a click")
     moveOrb(bar.bubble,dx:0,dy:0)
     check(bar.bar.isVisible && bar.bar.frame==old.offsetBy(dx:110,dy:-94) && bar.field.stringValue=="为什么？" && bar.canvas.answer?.latex==latex,"expand at moved position with draft and formula intact")
+    moveOrb(bar.bar,dx:0,dy:-display.frame.height)
+    check(bar.bar.frame.minY==display.frame.minY && bar.bar.constrainFrameRect(bar.bar.frame,to:display)==bar.bar.frame,"expanded reader reaches the physical bottom even with a reserved Dock strip")
+    bar.displayChanged()
+    check(bar.bar.frame.minY==display.frame.minY && (display.visibleFrame.contains(bar.bar.frame) || bar.bar.level.rawValue>Int(CGWindowLevelForKey(.dockWindow))),"Space changes keep the reader reachable in the Dock strip")
+    bar.toggleAnswer();bar.toggleAnswer()
+    check(bar.bar.frame.minY==display.frame.minY && bar.showingAnswer,"resizing at the bottom stays anchored")
     moveOrb(bar.bar,dx:0,dy:0);moveOrb(bar.bubble,dx:display.frame.width,dy:-display.frame.height)
+    check(bar.bubble.frame.minY==display.frame.minY && bar.bubble.frame.maxX==display.frame.maxX && display.frame.contains(bar.bubble.frame),"floating W reaches the lower corner without going off screen")
+    let floating=bar.bubble.contentView as! NSButton
+    hover(floating,true);until{hintWindow("展开伴读") != nil}
+    check(hintWindow("展开伴读").map{display.frame.contains($0.frame) && $0.frame.minY>=bar.bubble.frame.maxY}==true,"floating W shows help above the bottom corner")
     moveOrb(bar.bubble,dx:0,dy:0)
-    check(bar.bar.isVisible && display.visibleFrame.contains(bar.bar.frame),"edge expansion remains on the visible display")
+    check(bar.bar.isVisible && display.frame.contains(bar.bar.frame) && bar.bar.frame.minY==display.frame.minY && hintWindow("展开伴读")==nil,"edge expansion stays at the display bottom and dismisses hover help")
+    moveOrb(bar.bar,dx:display.visibleFrame.maxX-display.frame.maxX-80,dy:display.visibleFrame.minY-display.frame.minY+20)
+    check(display.visibleFrame.contains(bar.bar.frame) && bar.bar.level.rawValue==NSWindow.Level.floating.rawValue+1,"dragging away from the Dock restores the normal window level")
     bar.ask();check(request?["cropPng"]==nil && (request?["lines"] as? [String])==[latex],"image-only formula allows a text follow-up with no further uploads")
     reply?(["kind":"annotation","style":"none","lines":[Int](),"message":"积分上限 x 从右侧趋近零。"],nil)
     check(!bar.layer.isVisible && bar.formula?.isHidden==false && bar.formula?.latex==latex && bar.canvas.answer?.message.hasPrefix("积分上限")==true,"keep the original equation visible during text follow-ups")
@@ -486,14 +515,14 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     remove.performClick(nil);try snapshot("cleared-answer")
     check(bar.current==nil && !bar.collapsed && bar.canvas.answer==nil && bar.bar.frame.height==50 && !bar.layer.isVisible && draft.string=="讲解屏幕内容" && remove.isHidden,"clear the whole turn and leave the new draft in place")
     check(bar.recentMenu() != nil && savedQuestion=="只在对话框回答" && stored?["text"] as? String==savedQuestion && sends==base+4,"clearing the answer does not delete history or send another question")
-    lessonButton.performClick(nil);until{lessonButton.attributedTitle.string=="确认发送文字"}
+    lessonButton.performClick(nil);until{lessonButton.accessibilityLabel()=="确认发送文字"}
     check(lesson==nil && !bar.generating,"direct lesson without a selection previews the scope before sending screen text")
     try snapshot("screen-confirm")
     lessonButton.performClick(nil)
     check(lesson?["quote"] as? String==[rows[0].text,rows[2].text].joined(separator:"\n") && lesson?["question"] as? String=="讲解屏幕内容" && lesson?["cropPng"]==nil,"confirmed screen lesson contains filtered text only")
     reply?(["saved":true],nil);bar.clear()
-    lesson=nil;bar.sendLesson();until{lessonButton.attributedTitle.string=="确认发送文字"}
-    bar.moved();bar.sendLesson();until{lessonButton.attributedTitle.string=="确认发送文字"}
+    lesson=nil;bar.sendLesson();until{lessonButton.accessibilityLabel()=="确认发送文字"}
+    bar.moved();bar.sendLesson();until{lessonButton.accessibilityLabel()=="确认发送文字"}
     check(lesson==nil && !bar.generating,"moving before confirmation requires a fresh screen and another explicit confirmation")
     bar.escape();bar.field.stringValue="这里说的是什么？";bar.ask();until{lesson?["op"] as? String=="model"}
     reply?(["kind":"annotation","style":"none","lines":[Int](),"message":"请指出要讲解的那一行。"],nil)
@@ -506,6 +535,35 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(((lesson?["request"] as? Object)?["history"] as? [Object])?.isEmpty==true,"the next question after clearing gets no prior conversation")
     reply?(short,nil);bar.checkMovement();remove.performClick(nil)
     check(!bar.layer.isVisible && !bar.canvas.holdPosition && bar.current==nil,"clear immediately dismisses held handwriting and cancels its timer")
+    let longSteps=[#"把条件 $\partial L/\partial q=0$ 代入欧拉–拉格朗日方程，得到 $$\frac{d}{dt}\left(\frac{\partial L}{\partial \dot q}\right)=0$$"#,
+                   #"括号里的量就是广义动量 $p=\partial L/\partial \dot q$，它的时间导数为零，所以沿运动轨迹保持不变。"#]
+    let detailed:Object=["kind":"annotation","style":"none","lines":[1],"message":"守恒量是从运动方程里读出来的。","steps":longSteps]
+    let conservation=ReadingScope(source:scope.source,location:"",lines:[.init(text:"L 不显含坐标 q，所以 p 是守恒量。",rect:bounds)])
+    bar.select(conservation,on:display);bar.field.stringValue="怎么突然冒出来一个守恒量";bar.ask();reply?(detailed,nil)
+    check(bar.showingAnswer && bar.canvas.answer?.steps==longSteps && !bar.layer.isVisible,"long conservation-law steps open intact in the answer panel")
+    until{bar.formula?.rendered==true};try saveFormula("conservation")
+    var typeset:Bool?
+    bar.formula?.evaluateJavaScript("document.querySelectorAll('li .katex').length===3 && document.querySelectorAll('.katex-error').length===0"){value,_ in typeset=value as? Bool}
+    until{typeset != nil};check(typeset==true,"typeset both long steps including the displayed derivative")
+    let full=bar.canvas.answer!.explanation
+    let note=root.subviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="记入笔记"}!
+    check(!note.isHidden && note.frame.maxY<bar.formula!.frame.minY,"save action stays below the answer")
+    let beforeNote=sends;bar.field.stringValue="下一问的草稿";note.performClick(nil);bar.saveNote()
+    check(sends==beforeNote+1 && lesson?["op"] as? String=="note" && lesson?["answer"] as? String==full && lesson?["question"] as? String=="怎么突然冒出来一个守恒量" && lesson?.count==5,"one click shares just the completed question and answer, never the draft, image or OCR")
+    reply?(nil,"网络断开");check(note.isEnabled && bar.field.stringValue=="下一问的草稿","failed save keeps the answer and can be retried")
+    note.performClick(nil);reply?(["saved":true,"title":"广义动量","created":true],nil)
+    check(!note.isEnabled && note.accessibilityLabel()=="已记入" && bar.field.stringValue=="下一问的草稿","saved note disables repeat clicks without changing the draft")
+    lesson=nil;bar.field.stringValue="为什么是广义动量？";bar.ask()
+    let followHistory=(lesson?["request"] as? Object)?["history"] as? [Object]
+    check(followHistory?.last?["content"] as? String==full && stored?["ai"] as? String==full,"follow-up and local history keep the whole formula")
+    reply?(detailed,nil);bar.toggleAnswer();check(note.isEnabled && !note.isHidden,"a new folded answer can be saved separately")
+    note.performClick(nil);let lateNote=reply
+    bar.clear();lesson=nil
+    lateNote?(["saved":true,"title":"旧主题"],nil);check(note.isHidden && bar.current==nil,"late note completion cannot restore a cleared answer")
+    var boundary=detailed;boundary["message"]=String(repeating:"推导",count:100);boundary["steps"]=[String(repeating:"📝",count:898)]
+    check(Annotation(boundary,scope:conservation)?.explanation.utf16.count==2000,"accept the complete 2000-unit history entry")
+    boundary["steps"]=[String(repeating:"📝",count:898)+"字"]
+    check(Annotation(boundary,scope:conservation)==nil,"reject a reply that would break the following turn")
     bar.prepareScope={_,_ in}
     bar.select(ordinary,on:display);bar.field.stringValue="解释这句话"
     bar.sendLesson()

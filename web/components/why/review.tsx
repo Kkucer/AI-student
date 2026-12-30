@@ -16,6 +16,7 @@ import { useAtlasExplorer } from "@/components/atlas/use-explorer";
 import { getAtlasTopic, getTopic } from "@/lib/knowledge-atlas/topics";
 import { memoryIsTemporary, statusLabel, type TopicMemory } from "@/lib/learning-agent/memory";
 import { reviewThreshold } from "@/lib/learning-agent/forgetting";
+import { readerOnly } from "@/lib/learning-agent/state";
 import { reviewTopic } from "@/lib/exam/plan";
 import { cancelExamPlan, useImportedExamPlan } from "@/lib/exam/plan-store";
 import { TopicMemoryPanel } from "./topic-memory";
@@ -44,11 +45,14 @@ export function Review({topicId,initialExam=false}:{topicId?:string;initialExam?
   const [examSelection,setExamSelection]=useState("");
   const initial=topicId ? getAtlasTopic(topicId,memory) : undefined;
   const initialMemory=initial && !memory.some(topic=>topic.topicId===initial.id) ? reviewTopic(initial) : undefined;
-  const dailyQueue=initialMemory ? [initialMemory,...memory] : [...memory];
+  const dailyQueue=memory.filter(row=>!readerOnly(row) || row.topicId===initial?.id || row.topicId===dailySelection);
+  if(initialMemory)dailyQueue.unshift(initialMemory);
+  const readerParents=new Set(memory.filter(readerOnly).flatMap(row=>row.parentIds));
+  for(const row of dailyQueue)for(const id of row.parentIds)readerParents.delete(id);
   const {daily,clips}=useCompanion();
   const byId=new Map(memory.map(topic=>[topic.topicId,topic]));
   for(const node of atlas.nodes){
-    if(!byId.has(node.id) && node.id!==initialMemory?.topicId)dailyQueue.push(reviewTopic(node));
+    if(!byId.has(node.id) && node.id!==initialMemory?.topicId && (!readerParents.has(node.id) || node.id===dailySelection))dailyQueue.push(reviewTopic(node));
   }
   const readingOnly=new Set<string>();
   const readingByTopic=new Map<string,string[]>();

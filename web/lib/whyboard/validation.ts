@@ -80,12 +80,21 @@ export function parseBoardRequest(input: unknown): BoardRequest {
     const {mode,selections,question,quote,draft,history}=input;
     const fields=(...keys:string[])=>hasOnly(input,["action","source","mode",...keys]);
     if(mode==="annotate"){
-      const {lines,cropPng,screen}=input;
+      const {lines,cropPng,screen,topics}=input;
+      if(topics!==undefined && (!Array.isArray(topics)||topics.length>150||!topics.every(s=>readable(s,220))||topics.join("").length>9000))return invalid();
       if(screen!==undefined && (screen!==true || cropPng!==undefined))return invalid();
       if(cropPng!==undefined && (typeof cropPng!=="string" || cropPng.length>760_000 || !cropPng.startsWith("iVBORw0KGgo")))return invalid();
-      if(!fields("question","lines","history","cropPng","screen") || !readable(question,6000) || !Array.isArray(lines) ||
+      if(!fields("question","lines","history","cropPng","screen","topics") || !readable(question,6000) || !Array.isArray(lines) ||
          (!lines.length && !cropPng) || lines.length>120 || !lines.every(line=>readable(line,12_000)) || lines.join("\n").length>12_000)return invalid();
-      return {action:"reading",source,mode,question,lines,history:readHistory(history),...(cropPng && {cropPng}),...(screen && {screen:true as const})};
+      return {action:"reading",source,mode,question,lines,history:readHistory(history),...(cropPng && {cropPng}),...(screen && {screen:true as const}),...(topics && {topics})};
+    }
+    if(mode==="note"){
+      const {answer,topic,recent}=input;
+      if(!fields("question","answer","topic","recent") || !readable(question,2000) || !readable(answer,2000) ||
+        !(topic==="" || readable(topic,180)) || !Array.isArray(recent) || recent.length>10 ||
+        !recent.every(item=>isRecord(item)&&hasOnly(item,["title","subject","excerpt"])&&readable(item.title,180)&&readable(item.subject,80)&&
+          (item.excerpt==="" || readable(item.excerpt,700))))return invalid();
+      return {action:"reading",source,mode,question,answer,topic,recent};
     }
     if(mode==="organize"){
       if(!fields("selections") || !Array.isArray(selections) || !selections.length || selections.length>32 ||

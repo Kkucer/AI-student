@@ -189,7 +189,7 @@ struct Annotation {
         guard let result=reply as? Object,result["kind"] as? String=="annotation",
               let style=Style(rawValue:result["style"] as? String ?? ""),
               let ids=result["lines"] as? [Int],ids.count<=3,ids.allSatisfy({$0>0 && $0<=scope.lines.count}),
-              Set(ids).count==ids.count,let message=(result["message"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),!message.isEmpty,message.count<=180 else {return nil}
+              Set(ids).count==ids.count,let message=(result["message"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),!message.isEmpty else {return nil}
         var marks=ids.map{scope.lines[$0-1].rect}
         if attached,let crop=scope.crop {
             let area=crop.area
@@ -206,7 +206,8 @@ struct Annotation {
             guard (style == .none || !ids.isEmpty),result["regions"]==nil,result["latex"]==nil else {return nil}
             latex=nil
         }
-        guard let steps=(result["steps"] ?? [String]()) as? [String],steps.count<=4,steps.allSatisfy({!$0.isEmpty && $0.count<=52}) else {return nil}
+        guard let steps=(result["steps"] ?? [String]()) as? [String],steps.count<=(style == .none ? 8 : 4),
+              steps.allSatisfy({!$0.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}) else {return nil}
         self.steps=steps
         if let value=result["diagram"] {
             guard let object=value as? Object,let data=try? JSONSerialization.data(withJSONObject:object),let drawing=try? JSONDecoder().decode(Diagram.self,from:data),drawing.valid else {return nil}
@@ -216,6 +217,8 @@ struct Annotation {
         let automatic:Ink=style == .highlight ? .gold : choices[(ids.first ?? 0)%choices.count]
         ink=Ink(rawValue:result["ink"] as? String ?? "") ?? automatic
         self.style=style;self.message=message;targets=marks;lineIDs=ids
+        // The complete formatted answer becomes one history item on the next request.
+        guard explanation.utf16.count<=2000 else {return nil}
     }
 
     func mark(_ rect:CGRect,dark:Bool) {
@@ -313,7 +316,7 @@ final class AnnotationView:NSView {
         var avoid=scope.lines.map{$0.rect.insetBy(dx:answer.style == .circle ? -32 : -20,dy:-10)}+[toolbar.insetBy(dx:-8,dy:-8)]
         if let crop=scope.crop {avoid.append(crop.area.insetBy(dx:-14,dy:-10))}
         for width:CGFloat in [310,242,178,364] {
-            let m=writing(answer,color:.black).boundingRect(with:CGSize(width:width,height:1200),options:[.usesLineFragmentOrigin,.usesFontLeading])
+            let m=writing(answer,color:.black).boundingRect(with:CGSize(width:width,height:CGFloat.greatestFiniteMagnitude),options:[.usesLineFragmentOrigin,.usesFontLeading])
             let diagram=answer.diagram != nil
             let size=CGSize(width:max(diagram ? 294 : 0,ceil(m.width)+4),height:ceil(m.height)+4+(diagram ? 164 : 0))
             guard size.width<=width+5,size.height<=writingFrame.height else {continue}

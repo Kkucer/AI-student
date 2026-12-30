@@ -1,6 +1,8 @@
 "use client";
 
 import { InlineMath } from "@/components/inline-math";
+import { useNotes } from "@/components/books/use-notes";
+import { noteHref } from "@/components/books/store";
 import Link from "next/link";
 import { ArrowRight, BookOpenText, ChevronRight, CornerLeftUp, MessageCircle, PencilLine, Trash2 } from "lucide-react";
 import { statusNames } from "@/lib/knowledge-atlas/graph";
@@ -45,6 +47,7 @@ export function Details({ topic, memory, byId, next, showRelated, onLocate, onRe
   }
   const detailKinds = Object.keys(topicDetailLabels) as TopicDetailKind[];
   const query = new URLSearchParams({ topic: topic.id }).toString();
+  const note=useNotes().rows.find(row=>row.topicId===topic.id || row.id==="note:"+topic.id);
   return <>
     <button type="button" className="ka-return" onClick={onReturn}><CornerLeftUp size={14} aria-hidden="true"/>返回图谱</button>
     <div className="ka-topic-meta">
@@ -57,7 +60,7 @@ export function Details({ topic, memory, byId, next, showRelated, onLocate, onRe
     <div className="ka-actions">
       <Link className="ka-learning" href={`/learn?${query}`}>学习这个知识点<ArrowRight size={15} aria-hidden="true"/></Link>
       <Link className="ka-review" href={`/map?view=review&${query}`}><MessageCircle size={15} aria-hidden="true"/>问答复习</Link>
-      <Link className="ka-note" href={`/library?note=${encodeURIComponent("note:"+topic.id)}`}><BookOpenText size={16}/>阅读笔记</Link>
+      {note && <Link className="ka-note" href={noteHref(note.id)}><BookOpenText size={16}/>阅读笔记</Link>}
     </div>
     {topicDetails.length > 0 && <div className="ka-topic-details-list" key={`details:${topic.id}`}>
       {detailKinds.map(kind => {

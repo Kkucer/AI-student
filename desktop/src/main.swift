@@ -35,6 +35,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         let item=NSMenuItem();menu.addItem(item);item.submenu=edit;NSApp.mainMenu=menu
         status=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         status.button?.image=NSImage(systemSymbolName:"book",accessibilityDescription:"Whyboard 伴读")
+        status.button?.toolTip="打开 Whyboard 伴读菜单"
         let controls=NSMenu()
         controls.delegate=self
         for (name,action) in [("展开或收起伴读　⌥⇧W",#selector(toggle)),("定位选中文字　⌥⇧Q",#selector(selectText)),("框选原文　⌥⇧S",#selector(selectArea)),("隐藏伴读",#selector(hide)),("断开连接",#selector(disconnect)),("退出伴读",#selector(quit))] {
@@ -233,6 +234,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         }catch{connecting=attempt;failed()}
     }
     @objc private func contextChanged(_ notification:Notification){
+        if notification.name==NSWorkspace.activeSpaceDidChangeNotification || notification.name==NSApplication.didChangeScreenParametersNotification {inline.displayChanged()}
         if notification.name==NSWorkspace.activeSpaceDidChangeNotification {requestVisibility()}
         if inline.permissionIssue && CGPreflightScreenCaptureAccess(){inline.captureAccessReady()}
         if notification.name==NSApplication.didChangeScreenParametersNotification,
