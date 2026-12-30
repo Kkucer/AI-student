@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import ts from "typescript";
+
+const require=createRequire(import.meta.url);
+require.extensions[".ts"]=(loaded,filename)=>{
+  const resolve=loaded.require.bind(loaded);
+  loaded.require=name=>name==="server-only" ? {} : name.startsWith("@/lib/") ? require("../"+name.slice(2)) : resolve(name);
+  loaded._compile(ts.transpileModule(readFileSync(filename,"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,filename);
+};
+const {POST}=require("../app/api/tutor/settings/chatgpt/route.ts");
+const {loadStudySession,getTutorSettings,saveTutorSettings,testTutorSettings}=require("../lib/tutor-credential-server.ts");
+const {requestStructuredModel,requestModelText}=require("../lib/tutor-provider-server.ts");
+const {withPlan,planAccess,permission,issuer,resource}=require("../lib/chatgpt-server.ts");
+const origin="http://127.0.0.1:3521";
+const request=(body,cookie="",source=origin)=>new Request(origin+"/api/tutor/settings/chatgpt",{method:"POST",headers:{origin:source,"content-type":"application/json",cookie},body:JSON.stringify(body)});
+
+test("ChatGPT 仅本机同源可用，未授权时拒绝模型列表",async()=>{
+  const local=request({action:"list"},"","http://localhost:3521");
+  assert.equal((await POST(local)).status,403);
+  const remote=request({action:"list"});remote.headers.set("x-forwarded-for","203.0.113.2");
+  assert.equal((await POST(remote)).status,403);
+  assert.equal((await POST(request({action:"models"}))).status,401);
+});
+
+test("本机 ChatGPT 登录、订阅授权、续期、断开及 API 隔离",async t=>{
+  const oldHome=process.env.HOME,home=mkdtempSync(join(tmpdir(),"whyboard-plan-"));
+  process.env.HOME=home;
+  const localFetch=globalThis.fetch;
+  t.after(()=>{process.env.HOME=oldHome;globalThis.fetch=localFetch;rmSync(home,{recursive:true,force:true});});
+  const {privateKey,publicKey}=await generateKeyPair("RS256");
+  const jwk={...await exportJWK(publicKey),kid:"local-fixture",alg:"RS256"};
+  const client="oaiapp_mock",token="test-only-"+"z".repeat(2200),apiKey="local-api-fixture";
+  let auth,grant=false,refresh=0,exchanges=0,revocations=0,requests=0,subject="test",badNonce=false,expired=false;
+  globalThis.fetch=async(url,options)=>{
+    const path=String(url);
+    if(path===issuer+"/.well-known/jwks.json")return Response.json({keys:[jwk]});
+    if(path===issuer+"/api/accounts/oauth/token"){
+      const body=options.body;
+      assert.equal(body.get("client_id"),client);assert.equal(body.get("resource"),resource);
+      if(body.get("grant_type")==="refresh_token"){
+        if(expired)return Response.json({error:"invalid_grant"},{status:400});
+        refresh++;assert.equal(body.get("refresh_token"),"refresh-mock");assert.equal(body.has("scope"),false);
+        return Response.json({access_token:token+"2",refresh_token:"rotated-mock",expires_in:3600,token_type:"Bearer"});
+      }
+      exchanges++;
+      assert.equal(body.get("redirect_uri"),auth.get("redirect_uri"));
+      assert.equal(createHash("sha256").update(body.get("code_verifier")).digest("base64url"),auth.get("code_challenge"));
+      const identity=await new SignJWT({nonce:badNonce?"wrong":auth.get("nonce"),email:"student@example.test"})
+        .setProtectedHeader({alg:"RS256",kid:jwk.kid}).setIssuer(issuer).setAudience(client).setSubject(subject).setIssuedAt().setExpirationTime("10m").sign(privateKey);
+      return Response.json({id_token:identity,access_token:token,refresh_token:"refresh-mock",expires_in:3600,token_type:"Bearer",scope:grant?auth.get("scope"):"openid email"});
+    }
+    if(path===resource+"/models"){
+      assert.equal(options.headers.Authorization,"Bearer "+token);
+      return Response.json({models:[{visibility:"hide",slug:"hidden",display_name:"Hide"},{visibility:"list",slug:"gpt-6-test",display_name:"Test"}]});
+    }
+    if(path===issuer+"/api/accounts/oauth/revoke"){
+      assert.equal(options.body.get("token"),"rotated-mock");revocations++;return new Response();
+    }
+    assert.equal(path,resource+"/responses");requests++;
+    assert.equal(options.headers.get("authorization"),"Bearer "+token+"2");
+    const body=JSON.parse(options.body);
+    assert.equal(body.stream,true);assert.equal(body.store,false);assert.ok(Array.isArray(body.input));
+    assert.equal(body.max_output_tokens,undefined);assert.equal(body.input[0].role,"user");
+    if(requests===2)return new Response(null,{status:429});
+    return new Response('data: {"type":"response.output_text.delta","delta":"{\\"ok\\":true}"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n',{headers:{"content-type":"text/event-stream"}});
+  };
+  const keyResponse=await saveTutorSettings(request({provider:"openai",model:"gpt-6-test",apiKey}));
+  const init=await POST(request({action:"list"}));
+  const cookie=[keyResponse,init].map(r=>r.headers.get("set-cookie").split(";")[0]).join("; ");
+  const access=planAccess(request({},cookie),origin);
+  const session=()=>loadStudySession(request({},cookie),{});
+  const settings=async()=> (await getTutorSettings(request({},cookie))).json();
+  async function run(action,id,model,status=200){
+    const response=await POST(request({action,id,model},cookie));
+    const data=await response.json();
+    assert.equal(response.status,status,data.error);assert.doesNotMatch(JSON.stringify(data),/refresh-mock|test-only-|id_token|oaiapp_mock/);
+    return data;
+  }
+  async function start(id){
+    const login=await run("prepare",id);
+    const redirect=await localFetch(login.url,{redirect:"manual"});
+    const location=new URL(redirect.headers.get("location"));assert.equal(location.origin,issuer);
+    auth=location.searchParams;
+    assert.ok(auth.get("scope").includes(permission));assert.equal(auth.get("code_challenge_method"),"S256");
+    return login.id;
+  }
+  const callback=(extra={code:"mock",client_id:client})=>localFetch(auth.get("redirect_uri")+"?"+new URLSearchParams({state:auth.get("state"),...extra}));
+  const attempt=await start();
+  assert.equal(auth.get("client_id"),"dynamic_agent_client");assert.equal(auth.get("agent_name_hint"),"Whyboard");
+  const host=auth.get("ext_agent_host_id");assert.match(host,/^urn:uuid:/);
+  assert.equal((await callback({state:"wrong"})).status,400);await callback({error:"access_denied"});
+  await run("status",attempt,undefined,400);assert.equal(exchanges,0);
+  badNonce=true;const wrong=await start();await callback();await run("status",wrong,undefined,400);badNonce=false;
+  assert.equal((await run("list")).accounts.length,0);
+  const identity=await start();await callback();const id=(await run("status",identity)).account;
+  assert.ok(id);assert.equal((await run("list")).accounts[0].enabled,false);
+  await run("models",id,undefined,403);assert.equal((await session()).credential.apiKey,apiKey);
+  grant=true;const consent=await start(id);assert.equal(auth.get("client_id"),client);assert.equal(auth.get("prompt"),"consent");
+  assert.equal(auth.get("ext_agent_host_id"),host);assert.equal(auth.has("agent_name_hint"),false);
+  await callback({code:"again"});assert.equal((await run("status",consent)).account,id);
+  assert.deepEqual((await run("models",id)).models,[{id:"gpt-6-test",name:"Test"}]);
+  await run("activate",id,"hidden",400);assert.equal((await session()).credential.apiKey,apiKey);
+  assert.equal((await run("activate",id,"gpt-6-test")).welcome,true);
+  await assert.rejects(testTutorSettings(request({},cookie),()=>assert.fail("不能测试旧 API 连接")),/切回原连接/);
+  assert.equal((await run("activate",id,"gpt-6-test")).welcome,false);
+  subject="other";const changed=await start(id);await callback();await run("status",changed,undefined,400);
+  assert.equal((await settings()).chatgpt,id);assert.doesNotMatch(JSON.stringify(await settings()),/test-only-|refresh-mock/);
+  const db=join(home,".whyboard","chatgpt",access.id+".sqlite");
+  assert.equal(statSync(db).mode&0o777,0o600);assert.doesNotMatch(readFileSync(db,"utf8"),/refresh-mock|test-only-|student@example/);
+  await withPlan(access,state=>{state.accounts[0].tokens.expires=0;});
+  const sessions=await Promise.all([session(),session(),session()]);assert.equal(refresh,1);
+  const credential=sessions[0].credential;
+  const query={instructions:"Return JSON",input:{task:"test"},timeoutMs:5000,maxOutputTokens:100};
+  assert.deepEqual(await requestStructuredModel(credential,{...query,name:"check",schema:{type:"object"}}),{ok:true});
+  await assert.rejects(requestModelText(credential,{...query,onText:()=>{}}),/ChatGPT 用量/);assert.equal(requests,2);
+  assert.equal((await run("disconnect",id)).revoked,true);assert.equal(revocations,1);
+  assert.equal((await settings()).configured,false);await assert.rejects(session(),/重新登录/);
+  const again=await start(id);assert.equal(auth.get("client_id"),client);assert.equal(auth.has("id_token_hint"),false);
+  subject="test";await callback();await run("status",again);
+  assert.equal((await settings()).configured,false);
+  await run("activate",id,"gpt-6-test");expired=true;
+  await withPlan(access,state=>{state.accounts[0].tokens.expires=0;});
+  await assert.rejects(session(),/重新登录/);assert.equal((await settings()).configured,false);
+  await run("api");assert.equal((await session()).credential.apiKey,apiKey);
+});

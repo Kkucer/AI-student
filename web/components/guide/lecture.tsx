@@ -31,7 +31,7 @@ export function Lecture({row,concept,onRecall,onPractice}:{row:LessonRow;concept
   const base=lessonBase(plan,sessionId);
   const save="steps" in plan ? saveGuideProgress : saveConceptProgress;
   useEffect(()=>()=>active.current?.abort(),[]);
-  useLayoutEffect(()=>restorePreview(sessionId),[sessionId]);
+  useLayoutEffect(()=>{if(!concept)restorePreview(sessionId);},[sessionId,concept]);
 
   function markRead(){
     if(notes.read)return;

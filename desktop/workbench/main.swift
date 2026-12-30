@@ -464,6 +464,8 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                     throw Error('Settings did not update: ' + predicate);
                 };
                 await waitFor(()=>document.querySelectorAll('[role=switch]:enabled').length===4);
+                await waitFor(()=>document.querySelector('.wb-settings-form option[value=chatgpt]'));
+                if (settings.basic || document.querySelector('.wb-settings-form option[value=basic]') || !document.querySelector('.wb-settings-form option[value=api]')) throw Error('Unexpected desktop model choices');
                 const [motion,reader,startup,automatic] = document.querySelectorAll('[role=switch]');
                 if (automatic.checked || !(await command('update:status')).current || !document.querySelector('.wb-updates')?.innerText.includes('检查更新')) throw Error('Missing update controls');
                 automatic.click(); await waitFor(()=>automatic.checked);

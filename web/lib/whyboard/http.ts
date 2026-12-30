@@ -9,7 +9,7 @@ import { isMaterialRecognitionPng } from "../material-upload-server";
 import { askLocal, checkLocal } from "./local";
 import { askLocalConcept, gradeLocal } from "./concepts";
 import { previewCollector } from "./preview-server";
-import { streamType, type OnPreview } from "./stream";
+import { streamType, type OnPreview, type OnProgress } from "./stream";
 import { failure, streamResponse } from "./stream-server";
 import { ModelBoard } from "./model";
 import { InvalidModelOutput } from "./model-protocol";
@@ -60,18 +60,22 @@ export async function handleBoardPost(request: Request, dependencies = services)
     const { owner, credential } = session;
     if ("materials" in turn && turn.materials?.some(item=>item.image)) requireVision(credential);
     if(crop && !supportsModelImages(credential.provider,credential.model))return json({message:"当前模型不支持看图。请在设置中切换视觉模型，或取消附图。"},409);
-    const execute=(signal:AbortSignal,preview?:OnPreview)=>{
+    const execute=(signal:AbortSignal,preview?:OnPreview,progress?:OnProgress)=>{
       let started=false;
+      let attempts=0;
       const secrets=[credential.apiKey];
       if(turn.memory && turn.memory.length>=20)secrets.push(turn.memory);
       return dependencies.board.run(turn,{owner,provider:targetIdentity(credential),model:credential.model},async call=>{
         let onText;
-        if(preview && ["whyboard_start","whyboard_ask","whyboard_concept_ask"].includes(call.name)){
+        const lesson=turn.action==="start" && call.name==="whyboard_start";
+        if(lesson && attempts++>0)progress?.("retry");
+        if(preview && ((lesson && !turn.hidePreview) || call.name==="whyboard_ask" || call.name==="whyboard_concept_ask")){
           // A format retry is a new document. Never concatenate it with the old draft.
           if(started)preview({title:"",body:""});
-          onText=previewCollector(call.name==="whyboard_start",secrets,value=>{started=true;preview(value);});
+          onText=previewCollector(lesson,secrets,value=>{started=true;preview(value);},
+            lesson && turn.autoFlow ? {onPractice:()=>progress?.("practice")} : undefined);
         }
-        const raw=await dependencies.invoke(credential,onText ? {...call,onText} : call);
+        const raw=await dependencies.invoke(credential,onText ? {...call,onText,onDelivery:lesson ? progress : undefined} : call);
         const encodedKey=JSON.stringify(credential.apiKey).slice(1,-1);
         if(JSON.stringify(raw)?.includes(encodedKey))throw new BoardError(502,"模型返回了无法显示的内容，请重新提交。");
         return raw;

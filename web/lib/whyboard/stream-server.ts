@@ -1,7 +1,7 @@
 import "server-only";
 import { ModelProviderError } from "../tutor-provider-server";
 import { BoardError } from "./validation";
-import { streamType, type OnPreview, type StudyEvent } from "./stream";
+import { streamType, type OnPreview, type OnProgress, type StudyEvent } from "./stream";
 
 export function failure(error:unknown):Extract<StudyEvent,{type:"error"}> {
   if (error instanceof BoardError) return {type:"error",status:error.status,message:error.message,code:error.code};
@@ -12,7 +12,7 @@ export function failure(error:unknown):Extract<StudyEvent,{type:"error"}> {
   return {type:"error",status:503,message:"暂时无法完成模型请求，请检查设置或稍后重试。"};
 }
 
-export function streamResponse(request:Request,execute:(signal:AbortSignal,preview:OnPreview)=>Promise<object>){
+export function streamResponse(request:Request,execute:(signal:AbortSignal,preview:OnPreview,progress:OnProgress)=>Promise<object>){
   const cancel=new AbortController();
   const signal=AbortSignal.any([request.signal,cancel.signal]);
   const encoder=new TextEncoder();
@@ -32,7 +32,7 @@ export function streamResponse(request:Request,execute:(signal:AbortSignal,previ
         }
         controller.enqueue(encoder.encode(JSON.stringify(event)+"\n"));
       }
-      void execute(signal,value=>send({type:"preview",value}))
+      void execute(signal,value=>send({type:"preview",value}),phase=>send({type:"progress",phase}))
         .then(value=>send({type:"result",value}),error=>send(failure(error)))
         .finally(()=>{if(!cancel.signal.aborted)controller.close();});
     },

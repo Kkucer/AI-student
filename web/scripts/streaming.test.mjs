@@ -35,6 +35,98 @@ const bytes=string=>new ReadableStream({start(controller){
 }});
 const sse=data=>": ping\r\nevent: test\r\ndata: "+JSON.stringify(data)+"\r\n\r\n";
 
+test("直接讲解先发速览，智能引导先确认阅读页；首段无需等到标题、正文和图谱完成",{timeout:3500},async()=>{
+  for(const first of [undefined,"derivation","concept"]){
+    const gate=Promise.withResolvers();
+    const pages=first ? [first,"quiz"] : undefined;
+    const plan=first==="concept" ? {...lesson,pages,kind:first,answer:"",sections:[{title:"定义",body:"循环坐标的含义。"},{title:"结论",body:lesson.answer}]} : pages ? {...lesson,pages} : lesson;
+    let requests=0;
+    const response=await post(async(_,query)=>{
+      requests++;
+      const prefix=first ? ["pages","kind","message"] : ["message"];
+      assert.deepEqual(query.schema.required.slice(0,prefix.length),prefix);
+      assert.ok(query.instructions.includes(prefix.join("、")));
+      query.onText((first ? `{"pages":["${first}","quiz"],"kind":"${first}",` : "{")+'"message":"坐标没有');
+      await gate.promise;
+      return plan;
+    },{...start,autoFlow:!!first});
+    const result=await readStudyResponse(response,preview=>{
+      assert.deepEqual(preview,{title:"",body:"坐标没有"});
+      gate.resolve();
+    });
+    assert.equal(result.earlyPreview,true);
+    assert.equal(result.data.plan.title,lesson.title);
+    assert.equal(requests,1);
+  }
+});
+
+test("中转将讲解再次编码为字符串时，跨分片转义仍能先读速览，保留引导选页与内容过滤",()=>{
+  const wrapped=first=>JSON.stringify(JSON.stringify({pages:[first],kind:"derivation",message:'坐标“q”与 $\\theta$ 的关系',title:lesson.title}));
+  for(const split of ['“q”','\\\\\\\\theta']){
+    const text=wrapped("derivation");
+    const cut=text.indexOf(split)+1;
+    assert.ok(cut>1);
+    const previews=[];
+    const collect=previewCollector(true,[],value=>previews.push(value),{onPractice:()=>assert.fail()});
+    collect(text.slice(0,cut));
+    assert.match(previews[0].body,/^坐标/);
+    collect(text.slice(cut));
+    assert.equal(previews.at(-1).body,'坐标“q”与 $\\theta$ 的关系');
+  }
+  const unicode=wrapped("derivation").replace("坐标","坐\\u6807");
+  const cut=unicode.indexOf("6807")+2;
+  const drafts=[];
+  const collect=previewCollector(true,[],value=>drafts.push(value));
+  collect(unicode.slice(0,cut));
+  assert.equal(drafts[0].body,"坐");
+  collect(unicode.slice(cut));
+  assert.match(drafts.at(-1).body,/^坐标/);
+  let practice=false;
+  previewCollector(true,[],()=>assert.fail(),{onPractice:()=>{practice=true;}})(wrapped("quiz").slice(0,-2));
+  assert.equal(practice,true);
+  previewCollector(true,["坐标"],()=>assert.fail())(wrapped("derivation"));
+});
+
+test("引导选页未完成、选页冲突、练习在前和独立演算时不发标题或解答预览",async()=>{
+  for(const pages of [["nodes"],["quiz","derivation"],["recall"],["concept"],["derivation","derivation"],undefined]){
+    const raw={...lesson,pages};
+    const response=await post(async(_,query)=>{
+      query.onText(JSON.stringify(lesson).slice(0,-1));
+      if(pages){
+        query.onText(',"pages":["'+pages[0]+'"');
+        query.onText(JSON.stringify(pages).slice(JSON.stringify(pages[0]).length+1)+'}');
+      }
+      return raw;
+    },{...start,autoFlow:true});
+    const progress=[];
+    const result=await readStudyResponse(response,()=>assert.fail("提前展示了解答"),phase=>progress.push(phase));
+    assert.equal(result.status,200);
+    if(["nodes","quiz","recall"].includes(pages?.[0]))assert.deepEqual(progress,["practice"]);
+  }
+  const response=await post(async(_,query)=>{
+    assert.equal(query.onText,undefined);
+    assert.equal(query.input.hidePreview,undefined);
+    return lesson;
+  },{...start,mode:"derivation",hidePreview:true});
+  assert.equal((await readStudyResponse(response,()=>assert.fail())).status,200);
+  assert.equal((await post(()=>assert.fail(),{...start,hidePreview:"yes"})).status,400);
+});
+
+test("只传递推理状态，区分流式接口最后一次返回与收到多段正文",async()=>{
+  const output_text=JSON.stringify(lesson);
+  const frames=[{type:"response.reasoning_text.delta",delta:"不显示的推理"},{type:"response.reasoning_text.delta",delta:"其他"},
+    {type:"response.completed",response:{status:"completed",output_text}}];
+  const response=await post((config,query)=>requestStructuredModel(config,query,async()=>new Response(bytes(frames.map(sse).join("")),{headers:{"Content-Type":"text/event-stream"}})));
+  const stages=[];
+  const result=await readStudyResponse(response,()=>assert.fail(),stage=>stages.push(stage));
+  assert.deepEqual(stages,["stream","reasoning"]);
+  assert.equal(result.earlyPreview,false);
+  assert.equal(result.data.plan.answer,lesson.answer);
+  assert.doesNotMatch(JSON.stringify(result),/不显示的推理/);
+  const combined=[{type:"preview",value:{title:"",body:"刚收到"}},{type:"result",value:lesson}].map(v=>JSON.stringify(v)+"\n").join("");
+  assert.equal((await readStudyResponse(new Response(combined,{headers:{"Content-Type":streamType}}))).earlyPreview,false);
+});
+
 test("正文比模型结束信号先到达，三种学习请求仍然只提交各自的最终结构", {timeout:3500},async()=>{
   const board=new ModelBoard();
   for(const kind of ["derivation","concept"]){
@@ -107,7 +199,9 @@ test("格式重试重新开始，密钥片段、错误详情和未完成的内�
     call.onText('port-key"}');
     return {...lesson,answer:credential.apiKey};
   });
-  const result=await readStudyResponse(blocked,draft=>previews.push(draft.body));
+  const stages=[];
+  const result=await readStudyResponse(blocked,draft=>previews.push(draft.body),stage=>stages.push(stage));
+  assert.deepEqual(stages,["retry"]);
   assert.deepEqual(previews,["错误版本","","一段话 "]);
   assert.equal(result.status,502);
   assert.ok(!JSON.stringify(result).includes("private"));
@@ -163,7 +257,9 @@ test("不支持流式的网关只在开启流式被拒时回退，拒答或输�
     if(flags.length===1)return new Response(null,{status:415});
     return Response.json({status:"completed",output:[{content:[{type:"output_text",text:JSON.stringify(lesson)}]}]});
   }));
-  assert.equal((await readStudyResponse(response)).status,200);
+  const stages=[];
+  assert.equal((await readStudyResponse(response,undefined,stage=>stages.push(stage))).status,200);
+  assert.deepEqual(stages,["batch"]);
   assert.deepEqual(flags,[true,false]);
   for(const [protocol,part,reason] of [
     ["chat",{choices:[{delta:{content:"{}"}}]},"interrupted"],

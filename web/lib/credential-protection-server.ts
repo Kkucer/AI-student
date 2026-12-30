@@ -16,8 +16,8 @@ export function protectCredential(key: Buffer, associatedData: Buffer, secret: s
   return ["v1", nonce.toString("base64url"), cipher.getAuthTag().toString("base64url"), encrypted.toString("base64url")].join(".");
 }
 
-export function recoverCredential(key: Buffer, associatedData: Buffer, encrypted: unknown) {
-  if (typeof encrypted !== "string" || !/^v1\.[a-zA-Z0-9_-]{16}\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{11,1366}$/.test(encrypted)) throw new Error();
+export function recoverCredential(key: Buffer, associatedData: Buffer, encrypted: unknown, maxPayload=1366) {
+  if (typeof encrypted !== "string" || encrypted.length>maxPayload+43 || !/^v1\.[a-zA-Z0-9_-]{16}\.[a-zA-Z0-9_-]{22}\.[a-zA-Z0-9_-]{11,}$/.test(encrypted)) throw new Error();
   const [, nonce, tag, payload] = encrypted.split(".");
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(nonce, "base64url"), { authTagLength: 16 });
   decipher.setAAD(associatedData);

@@ -187,6 +187,9 @@ try{
     assert.ok(Math.abs(box.x-initial.x)<1 && Math.abs(box.y-initial.y)<1,`${selector}: ${JSON.stringify({initial,box})}`);
   }
   const menu=page.getByLabel("讲解深度");
+  await page.getByText("生成用时",{exact:true}).click();
+  assert.match(await page.locator(".wg-generation-time").innerText(),/正文分段到达.*收到首段/);
+  await page.getByText("生成用时",{exact:true}).click();
   await menu.selectOption("1");
   await page.getByText("这里要找的是一个时间导数为零的量。",{exact:true}).waitFor();
   assert.equal(askCount(),0);

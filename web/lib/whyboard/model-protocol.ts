@@ -15,7 +15,10 @@ const array = (items:object) => ({type:"array",items});
 const select = (...values:string[]) => ({type:"string",enum:values});
 const pair = object({title:string,body:string});
 const draftSchema = object({title:string,hint:string,result:string,conclusion:string});
-export const startSchema = object({kind:select("derivation","concept"),title:string,message:string,subject:select(...subjectChoices),answer:string,sections:array(pair),prerequisites:array(pair),suggestions:array(string),links:array(string)});
+// Structured-output providers typically emit properties in schema order.
+const lessonKind=select("derivation","concept");
+const lessonFields={title:string,answer:string,sections:array(pair),subject:select(...subjectChoices),prerequisites:array(pair),suggestions:array(string),links:array(string)};
+export const startSchema = object({message:string,kind:lessonKind,...lessonFields});
 export const findingsSchema=object({conclusions:array(string),complete:{type:"boolean"}});
 export const reviewProofSchema=object({...findingsSchema.properties,feedback:string,hasMistake:{type:"boolean"},prerequisiteMistakes:prerequisiteMistakeSchema});
 const exerciseSchema = object({prompt:string, choices:array(string), correct:select("A","B","C"), hint:string, explanation:string});
@@ -25,7 +28,7 @@ export const guideSchema = object({
   practice:exerciseSchema,
 });
 export const guidedStartSchema = object({...startSchema.properties, guide:guideSchema});
-export const autoFlowSchema = object({...startSchema.properties, pages:array(select(...pageKinds))});
+export const autoFlowSchema = object({pages:array(select(...pageKinds)),kind:lessonKind,message:string,...lessonFields});
 export const nodesSchema = object({nodes:array(object({
   title:string,lead:string,prompt:string,choices:array(object({label:string,reason:string})),correct:select("A","B","C"),
 }))});

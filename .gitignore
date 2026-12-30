@@ -1,4 +1,5 @@
 /web/.next/
+/web/.official-service/
 /web/.venv-markitdown/
 /web/node_modules/
 /web/.pnpm-store/

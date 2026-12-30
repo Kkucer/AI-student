@@ -14,7 +14,7 @@ bash desktop/test-workbench.sh
 bash desktop/workbench/install.sh
 ```
 
-新 Mac 首次正式打包前运行一次 `bash desktop/sign.sh --setup`，为工作台和伴读保留固定的本机代码签名身份，详见[本机签名说明](../README.md#从源码打包)。未配置时使用临时签名。应用生成在 `desktop/build`。安装脚本会校验签名并拒绝覆盖桌面同名应用。若 `web/.env.local` 配置了共享模型，首次安装会将共享密钥和配额另存到 `~/Library/Application Support/Whyboard/shared-model.json`，明文，仅当前用户可读写。不会把此配置复制到应用包。可删除该文件并重启以取消共享配置。
+新 Mac 首次正式打包前运行一次 `bash desktop/sign.sh --setup`，为工作台和伴读保留固定的本机代码签名身份，详见[本机签名说明](../README.md#从源码打包)。未配置时使用临时签名。应用生成在 `desktop/build`。安装脚本会校验签名并拒绝覆盖桌面同名应用。1.1.5 的安装脚本不导入共享密钥，桌面应用也不会读取或删除旧版的 `shared-model.json`。
 
 服务仅监听 `127.0.0.1:3188`。学习记录保存在桌面应用的 WebKit 存储里，与普通浏览器分开。「文件 → 在浏览器中打开」可查看原浏览器在同一地址的记录。更新时退出并移走旧应用即可，无需删除用户数据。
 
@@ -30,7 +30,7 @@ desktop/build/update-test desktop/build/Whyboard.app "$v" "desktop/build/release
 bash desktop/workbench/publish.sh
 ```
 
-`publish.sh` 只将 DMG、SHA-256 校验值、源码提交号和发布工作流推到独立的版本分支。GitHub Actions 以源码提交为目标创建 `v版本号` Release，并附上安装包和校验值。确认 Release 后可用 `desktop/build/update-test desktop/build/Whyboard.app "$v" --remote` 测试在线检查、下载、签名验证和临时目录中的替换。发布脚本拒绝覆盖既有版本。
+`publish.sh` 将 DMG、SHA-256 校验值、源码提交号、可选的 `desktop/releases/版本号.md` 更新说明和发布工作流推到独立的版本分支。GitHub Actions 以源码提交为目标创建 `v版本号` Release，并附上安装包和校验值。确认 Release 后可用 `desktop/build/update-test desktop/build/Whyboard.app "$v" --remote` 测试在线检查、下载、签名验证和临时目录中的替换。发布脚本拒绝覆盖既有版本。
 
 ## 窗口和阅读测试
 

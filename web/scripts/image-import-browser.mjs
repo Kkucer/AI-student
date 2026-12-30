@@ -109,6 +109,7 @@ try {
   const gate=hold={sent:Promise.withResolvers(),release:Promise.withResolvers()};
   await button("开始学习").click();
   await gate.sent.promise;
+  await page.getByText(/正在核对识别出的文字/).waitFor();
   await button("停止生成").click();gate.release.resolve();
   await page.locator(".wb-attachment-preview").nth(1).waitFor();
   await button("开始学习").click();

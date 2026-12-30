@@ -1,6 +1,7 @@
 "use client";
 
 import { InlineMath } from "@/components/inline-math";
+import { generationSummary } from "@/components/why/generation";
 import { useMemo, useState, type ReactNode, type SyntheticEvent } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
@@ -53,6 +54,7 @@ function retainReadingPosition(event:SyntheticEvent<HTMLDivElement>){
 /** Use one reading surface before, during and after exercise generation. */
 export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=false,embedded=false,mode}:Props) {
   const steps=mode?.kind==="nodes" ? mode : undefined;
+  const timing=!steps && generationSummary(sessionId);
   const sections=steps?.sections;
   const hasToolbar=!!toolbar || !!mode;
   const reading=useMemo(()=>({
@@ -98,6 +100,10 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
             </details>}
             {!steps && <Illustration plan={plan}/>}
             {!steps && revisionHistory}
+            {timing && <details className="wg-source">
+              <summary>生成用时</summary>
+              <p className="wg-generation-time">{timing}</p>
+            </details>}
           </div>
           {!steps && terms.length>0 && <div className="wl-prerequisites">
             <span>前置知识</span>

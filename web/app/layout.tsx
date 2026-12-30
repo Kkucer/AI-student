@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   icons: { icon: "/whyboard.svg" },
   other: { "page-type": "software", "site-kind": "software" },
 };
-export const viewport: Viewport = { themeColor: "#10232c", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = { themeColor: "#fff8f6", width: "device-width", initialScale: 1 };
 
 export default function Layout({ children }: Readonly<{ children: React.ReactNode }>) {
   return <html lang="zh-CN" data-type="software" data-desktop={process.env.NEXT_PUBLIC_WHYBOARD_DESKTOP} data-motion="" data-radius="soft" suppressHydrationWarning>

@@ -505,6 +505,9 @@ try {
   await start("教我用变分法推导最速降线");
   await active("derivation");
   await page.getByRole("article",{name:"参考推导"}).waitFor();
+  await page.getByText("生成用时",{exact:true}).click();
+  assert.match(await page.locator(".wg-generation-time").innerText(),/模型服务一次返回了完整内容/);
+  await page.getByText("生成用时",{exact:true}).click();
   assert.equal(await page.locator(".wd-findings,#wd-draft").count(),0);
   await page.locator(".wd-answer [data-equation-start]").first().click();
   await button("收起公式追问").click();

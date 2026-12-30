@@ -1,12 +1,17 @@
 export type Preset = "openai" | "deepseek" | "anthropic";
 export type ModelProvider = Preset | "custom";
+export const officialModels = {"deepseek-flash":"DeepSeek Flash", "gpt-6.2-sol":"GPT-6.2 Sol"} as const;
+export function isOfficialModel(id:unknown):id is keyof typeof officialModels {
+  return typeof id==="string" && Object.hasOwn(officialModels,id);
+}
 export const apiPaths = { chat: "/chat/completions", responses: "/responses", messages: "/messages" } as const;
 export type ApiProtocol = keyof typeof apiPaths;
 export type CustomTarget = {providerName:string; baseUrl:string; protocol:ApiProtocol};
 export type ModelConfig = {model:string} & ({provider:Preset} | ({provider:"custom"} & CustomTarget));
 export type ModelCredential = ModelConfig & {
   apiKey: string;
-  sharedQuota?: { owner: string; perUser: number; total: number };
+  chatgpt?: string;
+  sharedQuota?: { owner: string; perUser: number };
 };
 
 type ProviderInfo = {
@@ -86,7 +91,9 @@ export function readTarget(value: Partial<Record<keyof CustomTarget, unknown>>, 
   } catch { return; }
 }
 
-export function targetIdentity(config: ModelConfig) {
+export function targetIdentity(config: ModelConfig & {chatgpt?:string;sharedQuota?:ModelCredential["sharedQuota"]}) {
+  if(config.sharedQuota)return "whyboard:official";
+  if(config.chatgpt)return `chatgpt:${config.chatgpt}`;
   return config.provider === "custom" ? JSON.stringify([config.providerName,config.baseUrl,config.protocol]) : config.provider;
 }
 

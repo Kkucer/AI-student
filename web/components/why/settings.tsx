@@ -7,6 +7,8 @@ import { apiPaths, apiProtocolFromUrl, gatewayBaseUrl, isModelId, modelProviders
 import { announceConnectionChange, getConnection, useConnection, readConnection, settingsEndpoint, settingsFailure, settingsJson, type Connection } from "./connection";
 import { clearDrafts } from "./drafts";
 import { Preferences } from "./preferences";
+import { ChatGPTSettings } from "./chatgpt-settings";
+import { OfficialSettings } from "./official-settings";
 
 type Operation = "save" | "test" | "remove" | "models";
 const presets = Object.keys(modelProviders) as Preset[];
@@ -17,6 +19,7 @@ function presetFields(id:Preset):FormFields {
   return {providerName:preset.label,baseUrl:preset.baseUrl,protocol:presetProtocol(id),model:preset.defaultModel};
 }
 function initialFields(saved:Connection):FormFields {
+  if(saved.shared || saved.chatgpt)return {providerName:"",model:"",baseUrl:"",protocol:"chat"};
   if (saved.provider && saved.provider!=="custom") return {...presetFields(saved.provider),model:saved.model ?? modelProviders[saved.provider].defaultModel};
   return {providerName:saved.providerName ?? "",model:saved.model ?? "",baseUrl:saved.baseUrl ?? "",protocol:saved.protocol ?? "chat"};
 }
@@ -24,7 +27,12 @@ function sameTarget(a:CustomTarget,b:CustomTarget) {
   return a.providerName===b.providerName && a.baseUrl===b.baseUrl && a.protocol===b.protocol;
 }
 function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connection)=>void}) {
+  const [mode,setMode]=useState(saved.chatgpt ? "chatgpt" : saved.shared || (!saved.configured && saved.basic) ? "basic" : "api");
+  const [switching,setSwitching]=useState(false);
+  const [switchError,setSwitchError]=useState("");
+  const [authorizing,setAuthorizing]=useState(false);
   const [fields,setFields] = useState(()=>initialFields(saved));
+  const [apiBaseline,setApiBaseline]=useState(()=>initialFields(saved));
   const {providerName,baseUrl,protocol,model}=fields;
   const [operation,setOperation] = useState<Operation | null>(null);
   const [catalog,setCatalog] = useState<{url:string;models:string[]} | null>(null);
@@ -42,9 +50,9 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
   const changedUrl=!!(keyUrl && url && keyUrl!==url);
   const models=catalog?.url===url ? catalog.models : [];
   const preset=presets.find(id=>modelProviders[id].label.toLowerCase()===providerName.trim().toLowerCase());
-  const stored = saved.configured && !saved.shared;
+  const stored = saved.configured && !saved.shared && !saved.chatgpt;
   const editingOwn = stored && !saved.localDefault;
-  const fallback = saved.shared || (saved.localDefault && !deviceDefault);
+  const fallback = saved.localDefault && !deviceDefault;
   const retain = stored && deviceDefault===!!saved.localDefault && !!target && sameTarget(initialFields(saved),target);
   const unchanged=retain && saved.model===model.trim() && !hasDraftKey;
   function change(values:Partial<FormFields>) {
@@ -108,11 +116,12 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
         setApprovedUrl("");
         if (action==="remove") setCatalog(null);
         setFields(initialFields(updated));
+        setApiBaseline(initialFields(updated));
         setDeviceDefault(false);
         onSaved(updated);
         announceConnectionChange();
         setFeedback({error:false,text:action==="save" ? (updated.localDefault ? "已设为本机默认，允许本机其他浏览器使用。" : "个人连接已保存，下次打开会自动使用。")
-          : updated.shared ? "个人连接已移除，已切回公共模型。" : updated.localDefault ? "已移除当前连接，已恢复本机默认。" : saved.localDefault ? "本机默认连接和密钥已移除。" : "连接已移除。"});
+          : updated.localDefault ? "已移除当前连接，已恢复本机默认。" : saved.localDefault ? "本机默认连接和密钥已移除。" : "连接已移除。"});
       }
     } catch (error) {
       if (!request.signal.aborted || request.signal.reason === "timeout") {
@@ -123,16 +132,49 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
     } finally { clearTimeout(timeout);controller.current=null;setOperation(null); }
   }
 
-  const busy = operation !== null;
-  const initial=initialFields(saved);
-  return <form className="wb-settings-form" data-edited={!sameTarget(fields,initial) || model!==initial.model || hasDraftKey || deviceDefault || busy} onSubmit={e=>{e.preventDefault();void perform("save");}}>
-    <div className="wb-form-head"><h2><KeyRound size={21} strokeWidth={1.6} aria-hidden="true"/>{saved.shared ? "公共模型 · DeepSeek Flash" : saved.localDefault ? "本机默认连接" : "个人 API"}</h2>
+  const busy = operation !== null || switching;
+  const apiEdited=!sameTarget(fields,apiBaseline) || model!==apiBaseline.model || hasDraftKey || deviceDefault;
+  const confirmApi=!!saved.chatgpt || !!saved.shared;
+  const showApi=mode==="api" && !confirmApi;
+  async function switchSource(modelId?:string){
+    const request=new AbortController();
+    controller.current=request;
+    const signal=AbortSignal.any([request.signal,AbortSignal.timeout(15000)]);
+    setSwitching(true);setSwitchError("");setFeedback(null);
+    try {
+      await settingsJson(await fetch(settingsEndpoint,{method:"POST",cache:"no-store",signal,headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(modelId ? {source:"basic",model:modelId} : {source:"api"})}));
+      const updated=await getConnection(signal);
+      if(modelId ? !updated.shared || !updated.configured || updated.model!==modelId : updated.shared || updated.chatgpt){
+        throw new Error("未能确认接入方式，请允许 Cookie 后重试。");
+      }
+      if(!modelId){
+        if(!apiEdited)setFields(initialFields(updated));
+        setApiBaseline(initialFields(updated));
+      }
+      onSaved(updated);announceConnectionChange();
+    }catch(error){
+      if(!request.signal.aborted)setSwitchError(error instanceof Error && !(error instanceof TypeError) && !signal.aborted ? error.message : "暂时无法确认接入方式，请重试。");
+    }finally{controller.current=null;setSwitching(false);}
+  }
+  return <form className="wb-settings-form" noValidate={!showApi} data-edited={apiEdited || busy || authorizing} onSubmit={e=>{e.preventDefault();if(showApi)void perform("save");}}>
+    {saved.scope!=="unavailable" && <label>接入方式<select value={mode} disabled={busy || authorizing}
+      onChange={event=>{setMode(event.target.value);setSwitchError("");}}>
+      {(saved.basic || saved.shared) && <option value="basic">Whyboard 官方 · 基础模型{!saved.basic ? "（暂未开放）" : ""}</option>}
+      {saved.scope==="local" && <option value="chatgpt">ChatGPT · 订阅授权</option>}
+      <option value="api">模型服务商 · API Key</option>
+    </select></label>}
+    {mode==="basic" && <OfficialSettings saved={saved} busy={switching} activate={switchSource}/>}
+    {mode==="chatgpt" && <ChatGPTSettings saved={saved} onSaved={onSaved} onBusy={setAuthorizing}/>}
+    {mode==="api" && confirmApi && <>
+      <p className="wb-field-note">切换后会恢复已保存的 API 连接，后续请求可能产生费用。若尚未配置，可以在下一步填写。已授权的 ChatGPT 账号会保留在本机。</p>
+      <button type="button" className="wb-quiet-button" disabled={switching} onClick={()=>void switchSource()}>切回原连接</button>
+    </>}
+    {switchError && <p className="wb-form-feedback error" role="alert">{switchError}</p>}
+    <div hidden={!showApi} inert={!showApi}>
+    <div className="wb-form-head"><h2><KeyRound size={21} strokeWidth={1.6} aria-hidden="true"/>{saved.localDefault ? "本机默认连接" : "个人 API"}</h2>
       <span className="wb-connection-state" data-configured={unchanged || !!fallback}><i/>{fallback ? "使用中" : unchanged ? (saved.temporary ? "临时使用中" : "已保存") : stored ? "修改未保存" : "未保存"}</span></div>
-    {saved.shared && <p className="wb-field-note">{saved.sharedSite ? `学习请求经 ${saved.sharedSite} 转发至 DeepSeek。` : "由本站提供，无需填写密钥。"}
-      {saved.sharedDailyLimit && <>每天最多调用 {saved.sharedDailyLimit} 次，受全站额度限制。一次学习可能调用多次，北京时间零点恢复。</>}
-    </p>}
     {fallback && saved.scope!=="unavailable" && <h3 className="wb-personal-heading">{deviceDefault ? "设置本机默认" : "使用个人 API"}</h3>}
-    {(!saved.shared || saved.scope!=="unavailable") &&
     <fieldset disabled={busy || saved.scope==="unavailable"}>
       <div className="wb-presets">
         <span>快速填入</span>
@@ -188,8 +230,9 @@ function ConnectionForm({saved, onSaved}:{saved:Connection;onSaved:(state:Connec
         <button className="wb-quiet-button" type="button" onClick={()=>void perform("test")}>{operation === "test" ? "正在测试…" : "测试连接"}</button>
         {stored && <button className="wb-remove-connection" type="button" onClick={()=>void perform("remove")}>{operation === "remove" ? "正在移除…" : saved.localDefault ? "移除本机默认" : saved.temporary ? "移除临时连接" : "移除个人连接"}</button>}
       </div>
-    </fieldset>}
+    </fieldset>
     {feedback && <p className={`wb-form-feedback ${feedback.error ? "error" : "success"}`} role={feedback.error?"alert":"status"}>{feedback.text}</p>}
+    </div>
   </form>;
 }
 

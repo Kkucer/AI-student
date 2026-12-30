@@ -71,6 +71,7 @@
 .wg-references details[open] { flex:1 0 100%; min-width:0; margin-bottom:8px; }
 .wg-references:empty { display:none; }
 .wg-source .markdown-view { font-size:16px; line-height:1.8; color:var(--muted); }
+.wg-generation-time { margin:0; color:var(--muted); font-size:14px; line-height:1.7; }
 .wg-prerequisites .cx-pre { margin:0; }
 .wg-prerequisites .cx-pre h2 { display:none; }
 .wg-prerequisites .cx-pre ul { display:flex; flex-wrap:wrap; gap:8px; }

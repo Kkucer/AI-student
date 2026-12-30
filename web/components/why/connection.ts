@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { isModelProvider, readTarget, type CustomTarget, type ModelProvider } from "@/lib/tutor-provider";
+import { isModelProvider, isOfficialModel, officialModels, readTarget, type CustomTarget, type ModelProvider } from "@/lib/tutor-provider";
 
 export type Connection = {
   configured: boolean; scope: "local" | "browser" | "account" | "unavailable";
   localDefault?: boolean; temporary?: boolean; shared?: boolean; sharedSite?: string; sharedDailyLimit?: number;
-  provider?: ModelProvider; model?: string; reason?: string;
+  basic?:{site?:string;models?:string[];dailyLimits?:Record<string,number>};
+  provider?: ModelProvider; model?: string; reason?: string; chatgpt?:string;
 } & Partial<CustomTarget>;
 export const settingsEndpoint = "/api/tutor/settings";
+export function officialName(id?:string){
+  return isOfficialModel(id) ? officialModels[id] : "官方模型";
+}
 export function settingsFailure(local:boolean,timeout=false) {
   const problem=timeout ? "设置服务响应超时。" : "浏览器连不上设置服务。";
   return problem+(local ? "请重新双击「启动.command」，在打开的页面重试。" : "请检查网络和站点服务后重试。");
@@ -34,7 +38,9 @@ export function readConnection(data: unknown): Connection {
   return {...target,configured:value.configured,scope:value.scope as Connection["scope"],provider:isModelProvider(value.provider)?value.provider:undefined,
     localDefault:value.scope==="local" && value.localDefault===true,
     temporary:value.scope==="local" && value.temporary===true,
+    chatgpt:value.scope==="local" && typeof value.chatgpt==="string" ? value.chatgpt : undefined,
     shared:value.shared===true,sharedSite:typeof value.sharedSite==="string" ? value.sharedSite : undefined,
+    basic:value.basic && typeof value.basic==="object" ? value.basic as Connection["basic"] : undefined,
     sharedDailyLimit:typeof value.sharedDailyLimit==="number" ? value.sharedDailyLimit : undefined,
     model:typeof value.model === "string" ? value.model : undefined,reason:typeof value.reason === "string" ? value.reason : undefined};
 }

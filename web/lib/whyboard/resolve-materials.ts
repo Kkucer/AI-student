@@ -16,10 +16,11 @@ async function prepareImage(file:File, signal:AbortSignal) {
 }
 
 export class PhotoCheckError extends Error {}
+type MaterialProgress=(phase:"ocr"|"checking"|"image")=>void;
 const recognitionCache=new WeakMap<File,string>();
 
 // Direct photos never enter OCR or the transcript inspection request. Cache only completed reads.
-async function readPhotos(items:StudyMaterial[],signal:AbortSignal) {
+async function readPhotos(items:StudyMaterial[],signal:AbortSignal,progress?:MaterialProgress) {
   const result:StudyMaterial[]=[];
   for(const item of items){
     signal.throwIfAborted();
@@ -28,6 +29,7 @@ async function readPhotos(items:StudyMaterial[],signal:AbortSignal) {
     if(item.photoMode==="direct"){result.push({...item,text:""});continue;}
     let text=recognitionCache.get(file);
     if(text===undefined){
+      progress?.("ocr");
       const {importStudyMaterial}=await import("./import-material");
       try {
         text=(await importStudyMaterial(file,signal,()=>{})).text;
@@ -44,12 +46,13 @@ async function readPhotos(items:StudyMaterial[],signal:AbortSignal) {
 }
 
 // Missing decisions, cancellations and network errors cannot authorize an upload.
-export async function resolveStudyMaterials(selected:StudyMaterial[], signal:AbortSignal):Promise<StudyMaterial[]> {
+export async function resolveStudyMaterials(selected:StudyMaterial[], signal:AbortSignal,progress?:MaterialProgress):Promise<StudyMaterial[]> {
   signal.throwIfAborted();
-  const items=await readPhotos(selected,signal);
+  const items=await readPhotos(selected,signal,progress);
   const transcripts=items.filter(item=>item.ocrFile && item.text);
   const failed=new Set<StudyMaterial>();
   if (transcripts.length) {
+    progress?.("checking");
     let response:Response;
     try {
       response=await fetch("/api/whyboard",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},
@@ -76,7 +79,10 @@ export async function resolveStudyMaterials(selected:StudyMaterial[], signal:Abo
   for (const item of items) {
     signal.throwIfAborted();
     const {name,text,ocrFile}=item;
-    result.push(ocrFile && (item.photoMode==="direct" || !text || failed.has(item)) ? {name,text:"",image:await prepareImage(ocrFile,signal)} : {name,text});
+    if(ocrFile && (item.photoMode==="direct" || !text || failed.has(item))){
+      progress?.("image");
+      result.push({name,text:"",image:await prepareImage(ocrFile,signal)});
+    }else result.push({name,text});
   }
   return result;
 }

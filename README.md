@@ -32,7 +32,7 @@ pnpm dev --hostname 127.0.0.1
 
 ### macOS 桌面版
 
-[下载最新版本](https://github.com/Kkucer/AI-student/releases/latest) · [Whyboard 1.1.4 安装包及校验值](https://github.com/Kkucer/AI-student/tree/macos-arm64-1.1.4)
+[下载最新版本](https://github.com/Kkucer/AI-student/releases/latest) · [Whyboard 1.1.5 安装包及校验值](https://github.com/Kkucer/AI-student/tree/macos-arm64-1.1.5)
 
 适用于 **Apple Silicon（M 系列）及 macOS 13.5 以上**。登录有仓库访问权限的 GitHub 账号，下载 `.dmg`，打开后将 `Whyboard.app` 拖到「应用程序」。安装包使用固定的本机代码签名，未经 Apple 公证。请核对 `SHA256SUMS` 和下载来源，按 macOS 的提示确认。如果已有旧版，请先保存草稿、退出应用，再替换原位置上的副本。
 
@@ -51,7 +51,10 @@ open desktop/build/Whyboard.app
 
 ### 连接模型
 
-打开「设置」，选择接口协议，填写 API 地址、API Key 和模型 ID。点「测试连接」确认模型能回复，再点「保存连接」。内置伴读沿用工作台的模型设置。
+在 macOS 工作台按 `⌘,`，打开「设置 → 模型设置 → 接入方式」。内置伴读沿用工作台的选择。1.1.5 不提供 Whyboard 公共额度。
+
+- **ChatGPT · 订阅授权**：点「Continue with ChatGPT」，在系统浏览器登录并授权，返回 Whyboard 选择模型，再点「使用 ChatGPT 订阅」。无需填写 API Key。可用模型、权限和额度取决于账号与工作区。
+- **模型服务商 · API Key**：选择接口协议，填写 API 地址、API Key 和模型 ID。点「测试连接」确认模型能回复，再点「保存连接」。切换到订阅会保留原连接，切回时需确认。
 
 支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 协议。测试连接和在线生成都可能产生费用。请勿将密钥提交到仓库。
 

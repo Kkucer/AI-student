@@ -3,7 +3,8 @@ import { apiPaths, gatewayBaseUrl, isModelId, isModelProvider, modelProviders, p
 import { readModelStream, StreamFailure } from "./provider-sse";
 import { requestGateway } from "./custom-model-server";
 import { IncompleteModelJson, parseModelJson } from "./model-json";
-import { reserveSharedCall, sharedModel } from "./shared-model-server";
+import { reserveSharedCall, allowedSharedCredential } from "./shared-model-server";
+import { planFailure } from "./chatgpt-server";
 
 type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
 
@@ -39,6 +40,7 @@ type TextModelRequest = {
   /** A domain validator is already handling recovery for this request. */
   singleAttempt?:boolean;
   onText?:(delta:string)=>void;
+  onDelivery?:(phase:"batch"|"stream"|"reasoning")=>void;
 };
 
 export type ModelRequest = TextModelRequest & { name:string; schema:object };
@@ -82,7 +84,8 @@ function failureCode(status: number): ProviderErrorCode {
 }
 
 function gatewayOptions(credential:ModelCredential) {
-  if (credential.sharedQuota && (credential.provider !== sharedModel.provider || credential.model !== sharedModel.model)) {
+  if(credential.chatgpt && (credential.provider!=="openai" || credential.sharedQuota))throw new ModelProviderError(credential.provider,"request");
+  if (credential.sharedQuota && !allowedSharedCredential(credential)) {
     throw new ModelProviderError(credential.provider, "request");
   }
   const custom=credential.provider==="custom";
@@ -97,6 +100,7 @@ function gatewayOptions(credential:ModelCredential) {
 }
 
 export async function listModelIds(credential:ModelCredential,send:typeof requestGateway=requestGateway,cancel?:AbortSignal):Promise<string[]> {
+  if(credential.chatgpt || credential.sharedQuota)throw new ModelProviderError(credential.provider,"request");
   const {baseUrl,headers}=gatewayOptions(credential);
   const timeout=AbortSignal.timeout(12_000);
   const signal=cancel ? AbortSignal.any([cancel,timeout]) : timeout;
@@ -134,7 +138,8 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   const pngPrefix = "data:image/png;base64,";
   const images = request.imageDataUrls ?? (pngDataUrl ? [pngDataUrl] : []);
   if (!isModelProvider(provider)) throw new TypeError("Unknown model provider");
-  if (!isModelId(model) || typeof apiKey !== "string" || !/^[!-~]{8,1024}$/.test(apiKey) ||
+  const plan=!!credential.chatgpt;
+  if (!isModelId(model) || typeof apiKey !== "string" || !(plan ? /^[!-~]{8,32768}$/ : /^[!-~]{8,1024}$/).test(apiKey) ||
     (pngDataUrl !== undefined && (!pngDataUrl.startsWith(pngPrefix) || request.imageDataUrls)) ||
     images.some(url=>!/^data:image\/(png|jpeg);base64,/.test(url))) throw new ModelProviderError(provider, "request");
   const {custom,protocol,baseUrl,headers}=gatewayOptions(credential);
@@ -159,9 +164,9 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     ] : payload }],
     ...(!custom && format && {output_config:{format:{type:"json_schema",schema:format.schema}}}),
   } : {
-    model, instructions:system, max_output_tokens: maxOutputTokens,
+    model, instructions:system, ...(!plan && {max_output_tokens: maxOutputTokens}),
     ...(isOpenAI || custom ? { store: false } : { reasoning: { effort: "none" } }),
-    input: images.length || custom ? [{ role: "user", content: [
+    input: images.length || custom || plan ? [{ role: "user", content: [
       { type: "input_text", text: payload }, ...images.map(url=>({ type: "input_image", image_url: url, detail: imageDetail })),
     ] }] : payload,
     ...(!custom && format && {text:{format:{type:"json_schema",name:format.name,schema:format.schema,...(isOpenAI && {strict:true})}}}),
@@ -170,32 +175,38 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   const timeout=AbortSignal.timeout(timeoutMs);
   const signal=request.signal ? AbortSignal.any([request.signal,timeout]) : timeout;
   let response: Response;
+  let buffered=false;
+  const onBuffered=()=>{
+    if(!buffered && request.onText)request.onDelivery?.("batch");
+    buffered=true;
+  };
   try {
     const send=async(stream:boolean)=>{
       const serialized=JSON.stringify(stream ? {...body,stream:true} : body);
       if (credential.sharedQuota) {
         if (Buffer.byteLength(serialized) > 65_536) {
           const error = new ModelProviderError(provider, "request", 413);
-          error.message = "内容超过公共模型单次限制，请分段提交或在设置里使用自己的连接。";
+          error.message = "内容超过官方基础模型单次限制，请分段提交、改用文字或切换接入方式。";
           throw error;
         }
-        const { owner, perUser, total } = credential.sharedQuota;
-        if (!await reserveSharedCall(owner, perUser, total)) {
+        const { owner, perUser } = credential.sharedQuota;
+        if (!await reserveSharedCall(owner, perUser)) {
           const error = new ModelProviderError(provider, "rate-limit", 429);
-          error.message = "今日公共模型额度已用完，北京时间零点恢复。也可以在设置里使用自己的连接。";
+          error.message = "这个模型今天的额度已用完，北京时间零点恢复。你可以在设置里选择其他模型。";
           throw error;
         }
         signal.throwIfAborted();
       }
       headers.set("Accept",stream ? "text/event-stream, application/json" : "application/json");
-      if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized);
+      if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized,onBuffered);
       return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
     };
-    response=await send(!!request.onText);
+    response=await send(plan || !!request.onText);
     // Some compatible gateways reject the stream option before generation starts.
-    if(request.onText && [400,406,415,422,501].includes(response.status)){
+    if(!plan && request.onText && [400,406,415,422,501].includes(response.status)){
       await response.body?.cancel().catch(()=>{});
       signal.throwIfAborted();
+      onBuffered();
       response=await send(false);
     }
   } catch (error) {
@@ -205,6 +216,8 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   }
   if (!response.ok) {
     const error=new ModelProviderError(provider, failureCode(response.status), response.status);
+    if(plan)error.message=planFailure(response.status);
+    if(credential.sharedQuota)error.message="官方基础模型暂时不可用，请稍后重试或在设置里切换接入方式。";
     if (request.imageDataUrls?.length && [400,413,415,422].includes(response.status)) {
       error.message=response.status===413 ? "服务商限制了图片大小，请缩小图片或分次提交。" : "服务商未接受带图请求，请确认模型和接口支持图片，或移除图片后重试。";
     }
@@ -213,9 +226,11 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
   if (response.headers.get("content-type")?.toLowerCase().includes("text/html")) throw new ModelProviderError(provider,"request");
 
   try {
-    if(request.onText && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
-      return await readModelStream(response.body,protocol,request.onText,signal);
+    if((plan || request.onText) && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
+      request.onDelivery?.("stream");
+      return await readModelStream(response.body,protocol,request.onText ?? (()=>{}),signal,()=>request.onDelivery?.("reasoning"));
     }
+    onBuffered();
     const result = await response.json() as ModelOutput | null;
     request.signal?.throwIfAborted();
     // Some compatible gateways report provider errors in a successful HTTP envelope.

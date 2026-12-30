@@ -32,7 +32,7 @@ export function StreamingLecture({draft,stop}:{draft:Preview;stop?:()=>void}){
       {stop && <StopGeneration stop={stop}/>}
     </div>
     <article>
-      {draft.title && <h1><InlineMath text={streamingMarkdown(draft.title)}/></h1>}
+      {draft.title ? <h1><InlineMath text={streamingMarkdown(draft.title)}/></h1> : <div className="wb-title-space" aria-hidden="true"/>}
       <StreamingText source={draft.body}/>
     </article>
   </section>;
@@ -50,10 +50,11 @@ export function rememberPreview(id:string){
   if(block)anchor={id,text:block.textContent??"",top:block.getBoundingClientRect().top,scroll:window.scrollY};
 }
 export function restorePreview(id:string){
-  if(anchor?.id!==id)return;
+  if(anchor?.id!==id)return false;
   const saved=anchor;
   anchor=undefined;
   const block=[...document.querySelectorAll<HTMLElement>(".wl-lecture .cx-prose .markdown-view > *")]
     .find(node=>node.textContent===saved.text);
   window.scrollTo({top:block ? window.scrollY+block.getBoundingClientRect().top-saved.top : saved.scroll,behavior:"instant"});
+  return true;
 }

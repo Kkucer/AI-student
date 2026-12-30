@@ -38,6 +38,9 @@ export type FlowChange = Partial<FlowSession>;
 export function isPageKind(value: unknown): value is PageKind {
   return typeof value === "string" && Object.hasOwn(pageNames,value);
 }
+export function validPageOrder(value:unknown):value is PageKind[] {
+  return Array.isArray(value) && value.length>0 && value.length<=pageKinds.length && value.every(isPageKind) && new Set(value).size===value.length;
+}
 export function presetFlow(kind: PageKind): StudyFlow {
   const other = kind === "concept" ? "recall" : kind === "recall" ? "concept" : null;
   return {name:pageNames[kind],pages:other ? [{kind},{kind:other,links:[kind]}] : [{kind}]};

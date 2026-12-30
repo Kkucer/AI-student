@@ -9,14 +9,18 @@ export const themes = [
   { id: "newyear", name: "新年", tone: "light" },
 ] as const;
 export type Palette = typeof themes[number]["id"];
+export const defaultTheme = themes.find(t=>t.id==="newyear")!;
 export const themeKey = "whyboard:theme";
 export const motionKey = "whyboard:pause-motion";
 
 // Apply these before first paint, including on full reloads in the desktop WebView.
-export const appearanceScript = `try {
+export const appearanceScript = `{
   const root=document.documentElement, list=${JSON.stringify(themes)};
-  const saved=localStorage.getItem('${themeKey}');
-  const theme=list.find(t=>t.id===saved)||list[0];
+  let saved;
+  try {
+    saved=localStorage.getItem('${themeKey}');
+    if(localStorage.getItem('${motionKey}')==='1')root.dataset.motion='paused';
+  } catch {}
+  const theme=list.find(t=>t.id===saved)||${JSON.stringify(defaultTheme)};
   root.dataset.palette=theme.id;root.dataset.theme=theme.tone;
-  if(localStorage.getItem('${motionKey}')==='1')root.dataset.motion='paused';
-} catch {}`;
+}`;

@@ -1,0 +1,31 @@
+# For the hosted desktop relay only. Applying this blueprint creates paid resources.
+services:
+  - type: web
+    name: whyboard-study
+    runtime: node
+    region: singapore
+    plan: 0.5c-512mb
+    rootDir: web
+    autoDeployTrigger: 'off'
+    buildCommand: npm exec --yes --package=pnpm@11.25.0 -- pnpm install --frozen-lockfile && node scripts/build-official.mjs
+    startCommand: bash scripts/start-official.sh
+    healthCheckPath: /api/tutor/settings/official
+    disk:
+      name: whyboard-usage
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: '24'
+      - key: SKIP_INSTALL_DEPS
+        value: 'true'
+      - key: NEXT_TELEMETRY_DISABLED
+        value: '1'
+      - key: WHYBOARD_SHARED_PER_USER
+        value: '40'
+      - key: WHYBOARD_XHY_GPT_PER_USER
+        value: '20'
+      - key: WHYBOARD_SHARED_DEEPSEEK_KEY
+        sync: false
+      - key: WHYBOARD_XHY_GPT_KEY
+        sync: false

@@ -4,19 +4,21 @@ import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import { applicationOrigin, authClient, privateResponse } from "./account-server";
+import { planAccess, PlanError, selectedPlan, signInAgain, withPlan } from "./chatgpt-server";
+import { ModelProviderError } from "./tutor-provider-server";
 import { BodyReadError, readBoundedJson } from "./bounded-body";
 import { credentialKey, credentialLoopback, protectCredential, recoverCredential } from "./credential-protection-server";
 import { isModelId, isModelProvider, readTarget, targetIdentity, type ModelConfig, type ModelCredential } from "./tutor-provider";
 import { allowedModelHost } from "./custom-model-server";
 import { readLocalDefault, removeLocalDefault, saveLocalDefault } from "./local-model-default-server";
 import { personalAccess, personalCookie, readPersonal, removePersonal, savePersonal, type PersonalAccess } from "./personal-model-server";
-import { relayHeader, relayStudy, sharedModel, sharedOwner, sharedSettings, sharedSource } from "./shared-model-server";
+import { basicInfo, basicPreference, officialCatalog, relayHeader, relayedModel, relayStudy, sharedOwner, sharedSettings, sharedSource } from "./shared-model-server";
 
 type Settings = { scope: Vault["scope"]; configured: boolean; localDefault?: boolean; temporary?: boolean; reason?: string }
   & Partial<ModelConfig>;
 type SettingInput = ModelConfig & {apiKey?:string};
 type AccountVault = { scope: "account"; owner: string; key: Buffer; client: ReturnType<typeof databaseClient> };
-type LocalVault = { scope: "local"; origin: string; personal: PersonalAccess; cookieName: string; legacyName: string; token?: string; legacyToken?: string };
+type LocalVault = { scope: "local"; origin: string; personal: PersonalAccess; plan:PersonalAccess; cookieName: string; legacyName: string; token?: string; legacyToken?: string };
 type BrowserVault = { scope: "browser"; personal: PersonalAccess; owner?: string; origin: string };
 type AvailableVault = AccountVault | LocalVault | BrowserVault;
 type Vault = AvailableVault | { scope: "unavailable"; reason: string; owner?: string };
@@ -78,7 +80,7 @@ async function selectVault(request: Request, requireOrigin = false): Promise<Vau
       return token && tokenPattern.test(token) ? token : undefined;
     }
     const legacyToken = tokenFor(legacyName);
-    return { scope: "local", origin, personal: personalAccess(request, origin, true), cookieName, legacyName, token: tokenFor(cookieName) ?? legacyToken, legacyToken };
+    return { scope: "local", origin, personal: personalAccess(request, origin, true), plan:planAccess(request,origin), cookieName, legacyName, token: tokenFor(cookieName) ?? legacyToken, legacyToken };
   }
   if (new URL(origin).protocol !== "https:") return { scope: "unavailable", reason: "账户模型配置需要通过 HTTPS 访问。" };
   const browser = (owner?: string): BrowserVault => ({
@@ -204,11 +206,30 @@ async function readCredential(vault: Vault) {
 }
 
 export async function loadTutorCredentialSession(request: Request) {
-  return personalSession(await selectVault(request));
+  const vault=await selectVault(request);
+  if (basicModel(request,vault)!==undefined) throw new SettingsError(409,"此功能需要个人模型连接。");
+  return personalSession(vault);
+}
+
+function basicModel(request:Request,vault:Vault){
+  return basicPreference(request,vault.scope==="local",vault.scope==="local" ? undefined : vault.owner).model;
 }
 
 async function personalSession(vault: Vault): Promise<{ owner: string; credential: ModelCredential } | null> {
   if (vault.scope === "unavailable") return null;
+  if(vault.scope==="local" && vault.plan.id){
+    try {
+      const plan=await selectedPlan(vault.plan,true);
+      if(plan){
+        if(!plan.model || !plan.apiKey)throw new PlanError(signInAgain,401);
+        return {owner:`chatgpt:${vault.plan.id}:${plan.chatgpt}`,credential:{provider:"openai",model:plan.model,apiKey:plan.apiKey,chatgpt:plan.chatgpt}};
+      }
+    }catch(error){
+      const failure=new ModelProviderError("openai",error instanceof PlanError && error.status<500 ? "authentication" : "unavailable");
+      failure.message=error instanceof PlanError ? error.message : "暂时无法读取或续期 ChatGPT 授权，请稍后重试。";
+      throw failure;
+    }
+  }
   const saved = await readSaved(vault);
   if (!saved) return null;
   const {credential} = saved;
@@ -228,23 +249,29 @@ async function personalSession(vault: Vault): Promise<{ owner: string; credentia
 // Only the five validated study routes may use the sponsored model. Never
 // expose it to settings writes, custom endpoint tests or model enumeration.
 export async function loadStudySession(request: Request, input: unknown) {
+  const relay=request.headers.has(relayHeader);
+  if(process.env.WHYBOARD_RELAY_ONLY==="1" && !relay)return privateResponse({message:"请通过 Whyboard 客户端使用官方模型。"},403);
   const vault = await selectVault(request, true);
-  if (!request.headers.has(relayHeader)) {
-    const personal = await personalSession(vault);
-    if (personal) return personal;
-  }
+  const model=relay ? relayedModel(request) : basicModel(request,vault);
+  if (model===undefined) return relay ? null : personalSession(vault);
   const source = sharedSource(request, vault.scope === "local");
-  if (!source) return null;
+  if (!source) return privateResponse({message:"Whyboard 基础模型暂未开放，请在设置里切换接入方式。"},503);
+  if(!model || (source.kind==="host" && !source.models.includes(model)))return privateResponse({message:"此官方模型已不可用，请到设置中重新选择。"},409);
   const owner = await sharedOwner(request, vault.scope === "local" ? undefined : vault.owner);
   if (!owner) return null;
-  if (source.kind === "download") return relayStudy(request, source.site, owner, input);
-  const credential: ModelCredential = { ...sharedModel, apiKey: source.apiKey,
-    sharedQuota: { owner, perUser: source.perUser, total: source.total } };
-  return { owner, credential };
+  if (source.kind === "download") return relayStudy(request, source.site, owner, input,model);
+  const selectedConnection=source.connections.find(c=>c.model===model);
+  if(!selectedConnection)return null;
+  // Existing counters belong to DeepSeek. Scope new models separately without resetting today's usage.
+  const quotaOwner=selectedConnection.provider==="deepseek" ? owner : model+":"+owner;
+  const credential: ModelCredential = { ...selectedConnection,
+    sharedQuota: { owner:quotaOwner, perUser:source.dailyLimits[model] } };
+  return { owner:"basic:"+owner, credential };
 }
 
-function settings(vault: Vault, credential?: ModelCredential | null, storage?: Saved["storage"], reason?: string): Settings {
+function settings(request:Request, vault: Vault, credential?: ModelCredential | null, storage?: Saved["storage"], reason?: string): Settings {
   return {
+    ...basicInfo(sharedSource(request,vault.scope==="local")),
     scope: vault.scope, configured: !!credential,
     ...(storage === "device" && { localDefault: true }),
     ...(storage === "temporary" && { temporary: true }),
@@ -256,17 +283,23 @@ function settings(vault: Vault, credential?: ModelCredential | null, storage?: S
 
 export async function getTutorSettings(request: Request) {
   const vault = await selectVault(request);
+  const source=sharedSource(request,vault.scope==="local");
+  const selected=basicModel(request,vault);
+  if(selected!==undefined)return sharedSettings(request,vault.scope,source,selected);
   try {
+    if(vault.scope==="local"){
+      const plan=await selectedPlan(vault.plan);
+      if(plan)return privateResponse({...basicInfo(source),scope:"local",provider:"openai",chatgpt:plan.chatgpt,model:plan.model,configured:plan.configured,
+        reason:plan.configured ? "正在使用 ChatGPT 订阅" : signInAgain});
+    }
     const saved = await readSaved(vault);
-    const shared = !saved && sharedSource(request, vault.scope === "local");
-    if (shared) return sharedSettings(request, vault.scope, shared);
-    const response = privateResponse(settings(vault, saved?.credential, saved?.storage));
+    const response = privateResponse(settings(request,vault, saved?.credential, saved?.storage));
     if (vault.scope === "local" && (vault.legacyToken || (saved?.storage === "device" && !vault.token))) {
       writeCookie(response, vault, saved ? vault.token ?? randomBytes(32).toString("base64url") : undefined);
     }
     return response;
   } catch (error) {
-    if (error instanceof SettingsError && error.status === 409) return privateResponse(settings(vault, null, undefined, error.message));
+    if (error instanceof SettingsError && error.status === 409) return privateResponse(settings(request,vault, null, undefined, error.message));
     throw error;
   }
 }
@@ -300,6 +333,38 @@ function available(vault: Vault): asserts vault is AvailableVault {
   if (vault.scope === "unavailable") throw new SettingsError(403, vault.reason);
 }
 
+export async function getOfficialCatalog(request:Request){
+  const origin=trustedOrigin(request);
+  const source=sharedSource(request,credentialLoopback(request,origin,true));
+  if(!source)throw new SettingsError(409,"Whyboard 官方线路暂未开放。");
+  try {return await officialCatalog(source,request.signal);}
+  catch {throw new SettingsError(503,"暂时无法获取官方模型列表，请稍后重试。");}
+}
+
+export async function switchTutorSource(request: Request){
+  const vault=await selectVault(request,true);
+  available(vault);
+  if(request.headers.get("content-type")?.split(";")[0].trim()!=="application/json")throw new SettingsError(415,"请提交 JSON 格式的接入方式。");
+  const input=await readBoundedJson(request,1024).catch(()=>null);
+  const value=input?.value;
+  if(!value || typeof value!=="object" || !("source" in value) || Object.keys(value).length!==(value.source==="basic" ? 2 : 1) ||
+    (value.source!=="basic" && value.source!=="api"))throw new SettingsError(400,"请选择有效的接入方式。");
+  const local=vault.scope==="local";
+  const basic=value.source==="basic";
+  const model="model" in value && isModelId(value.model) ? value.model : undefined;
+  if(basic && (!model || !(await getOfficialCatalog(request)).models.includes(model)))throw new SettingsError(409,"请选择当前开放的官方模型，原连接已保留。");
+  const preference=basicPreference(request,local,local ? undefined : vault.owner);
+  if(!basic && local && vault.plan.id)await withPlan(vault.plan,state=>{delete state.active;});
+  const response=privateResponse({ok:true});
+  personalCookie(response,preference,basic ? model : undefined);
+  return response;
+}
+
+async function requireApiMode(request:Request,vault:AvailableVault){
+  if(basicModel(request,vault)!==undefined)throw new SettingsError(409,"当前已选择基础模型。请先在设置里切回原连接。");
+  if(vault.scope==="local" && await selectedPlan(vault.plan))throw new SettingsError(409,"当前已选择 ChatGPT 订阅。请先在设置里切回原连接。");
+}
+
 function wantsLocalDefault(request: Request, vault: AvailableVault) {
   if (new URL(request.url).searchParams.get("default") !== "1") return false;
   if (vault.scope !== "local") throw new SettingsError(403, "请在本机工作台设置默认连接。");
@@ -315,6 +380,7 @@ function completeCredential(input: SettingInput, previous: ModelCredential | nul
 export async function saveTutorSettings(request: Request) {
   const vault = await selectVault(request, true);
   available(vault);
+  await requireApiMode(request,vault);
   const device = wantsLocalDefault(request, vault);
   const input = await readInput(request, false, vault.scope==="local");
   if (!input) throw new SettingsError(400, "请填写服务商和模型。");
@@ -329,18 +395,18 @@ export async function saveTutorSettings(request: Request) {
     if (vault.scope === "local" && device) {
       await saveLocalDefault(credential);
       clearLocal(vault);
-      const response = privateResponse(settings(vault, credential, "device"));
+      const response = privateResponse(settings(request,vault, credential, "device"));
       writeCookie(response, vault, vault.token ?? randomBytes(32).toString("base64url"));
       return response;
     }
     if (vault.scope === "local" && new URL(request.url).searchParams.get("temporary") === "1") {
-      const response = privateResponse(settings(vault, credential, "temporary"));
+      const response = privateResponse(settings(request,vault, credential, "temporary"));
       writeCookie(response, vault, writeLocal(vault, credential));
       return response;
     }
     const { apiKey, ...config } = credential;
     const token = await savePersonal(vault.personal, config, apiKey);
-    const response = privateResponse(settings(vault, credential, "browser"));
+    const response = privateResponse(settings(request,vault, credential, "browser"));
     personalCookie(response, vault.personal, token);
     if (vault.scope === "local" && vault.token) {
       clearLocal(vault);
@@ -356,12 +422,13 @@ export async function saveTutorSettings(request: Request) {
   if (error) throw new SettingsError(503, "暂时无法保存账户模型配置。");
   const credential = recover(vault, data);
   if (!credential) throw new SettingsError(400, "请填写该服务商的 API 密钥。");
-  return privateResponse(settings(vault, credential));
+  return privateResponse(settings(request,vault, credential));
 }
 
 export async function deleteTutorSettings(request: Request) {
   const vault = await selectVault(request, true);
   available(vault);
+  await requireApiMode(request,vault);
   const device = wantsLocalDefault(request, vault);
   if (vault.scope !== "account") {
     const temporary = vault.scope === "local" && !!getLocal(vault);
@@ -369,9 +436,7 @@ export async function deleteTutorSettings(request: Request) {
     else if (temporary) clearLocal(vault);
     else await removePersonal(vault.personal);
     const fallback = await readSaved(vault);
-    const shared = !fallback && sharedSource(request, vault.scope === "local");
-    const response = shared ? sharedSettings(request, vault.scope, shared) :
-      privateResponse(settings(vault, fallback?.credential, fallback?.storage));
+    const response = privateResponse(settings(request,vault, fallback?.credential, fallback?.storage));
     if (!device && !temporary) personalCookie(response, vault.personal);
     if (vault.scope === "local" && (device || temporary)) {
       writeCookie(response, vault, fallback?.storage === "device" ? randomBytes(32).toString("base64url") : undefined);
@@ -380,13 +445,13 @@ export async function deleteTutorSettings(request: Request) {
   }
   const { error } = await vault.client.rpc("delete_tutor_credentials", { p_owner: vault.owner });
   if (error) throw new SettingsError(503, "暂时无法删除账户模型配置。");
-  const shared = sharedSource(request, false);
-  return shared ? sharedSettings(request, vault.scope, shared) : privateResponse(settings(vault));
+  return privateResponse(settings(request,vault));
 }
 
 export async function testTutorSettings(request: Request, run: (credential: ModelCredential) => Promise<void | string[]>, listOnly=false) {
   const vault = await selectVault(request, true);
   available(vault);
+  await requireApiMode(request,vault);
   const input = await readInput(request, true, vault.scope==="local",listOnly);
   const identity = vault.scope === "account" ? "account:" + vault.owner :
     "browser:" + (vault.personal.id ?? (vault.scope === "local" && vault.token && getLocal(vault) ? vault.token : vault.origin));

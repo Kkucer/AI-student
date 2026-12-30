@@ -28,9 +28,10 @@ import { ModePicker, useModes } from "@/components/flow/modes";
 import { createConceptSession, isConceptPlan, isNotebookTemporary, saveConceptProgress, savePreparedConceptPlan, useConceptSessions } from "@/components/concept/store";
 import { isPlan } from "@/components/derivation/state";
 import { modelProviders } from "@/lib/tutor-provider";
-import { useConnection } from "./connection";
+import { officialName, useConnection } from "./connection";
 import { readStudyResponse, streamType, type Preview } from "@/lib/whyboard/stream";
 import { StopGeneration, StreamingLecture, rememberPreview } from "./streaming";
+import { generationLabels, trackGeneration, type GenerationStage } from "./generation";
 import { LessonAccess, useLessonRequest } from "./lesson-request";
 import { readDraft, saveDraft } from "./drafts";
 import { dismissLesson, readyLessonUrl } from "./reader-notice";
@@ -63,6 +64,7 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
   const initialQuestion = topic && focus ? studyQuestion(topic, focus) : topic?.title ?? readingTitle;
   const question = edited ?? initialQuestion ?? (hydrated ? readDraft() : "");
   const [busy,setBusy] = useState(false);
+  const [stage,setStage]=useState<GenerationStage>("waiting");
   const [preview,setPreview]=useState<Preview>();
   const [waitingLong,setWaitingLong] = useState(false);
   const [error,setError] = useState<string | PhotoCheckError>("");
@@ -75,7 +77,7 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
   const photoCount = attachments.materials.filter(item=>item.ocrFile).length;
   const request = useRef<AbortController | null>(null);
   const {connection,error:connectionError,reload} = useConnection();
-  const providerName = connection?.provider==="custom" ? connection.providerName : connection?.provider ? modelProviders[connection.provider].label : "模型";
+  const providerName = connection?.shared ? "官方 · "+officialName(connection.model) : connection?.chatgpt ? "ChatGPT 订阅" : connection?.provider==="custom" ? connection.providerName : connection?.provider ? modelProviders[connection.provider].label : "模型";
 
   useEffect(() => () => request.current?.abort(),[]);
   // Only returning to an idle composer can open a lecture automatically.
@@ -120,28 +122,35 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
     request.current=controller;
     setError("");setWaitingLong(false);setBusy(true);setPreview(undefined);
     const lecture=modes.selected==="auto";
+    const guided=modes.selected==="guided";
     const options=lessonOptions(flow);
-    // Hide the solution when starting with a test, recall, or independent proof.
-    const showPreview=lecture || (flow?.pages[0]?.kind==="concept" && options.mode==="concept");
+    // For automatic routes the server waits for a confirmed reading page before sending text.
+    const showPreview=lecture || guided || (flow?.pages[0]?.kind==="concept" && options.mode==="concept");
+    const active=()=>!controller.signal.aborted && request.current===controller;
+    const update=(stage:GenerationStage)=>{if(active())setStage(stage);};
+    const timing=trackGeneration(update);
     const timer = window.setTimeout(()=>controller.abort("timeout"),205_000);
     try {
-      const materials=await resolveStudyMaterials(selectedFiles,controller.signal);
+      const materials=await resolveStudyMaterials(selectedFiles,controller.signal,update);
+      controller.signal.throwIfAborted();
       const selected = topic && (prompt === initialQuestion || prompt.includes(topic.title)) ? topic : undefined;
       const memory = memoryContext(selected?.id, prompt);
-      const atlasTopics = atlasContext();
-      const useSelected = !!selected && atlasTopics.some(item => item.id === selected.id);
-      const response = await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",...(showPreview && {Accept:streamType})},signal:controller.signal,
-        body:JSON.stringify({action:"start",question:prompt,...options,...(modes.selected==="guided" && {autoFlow:true}),source:"model",...(memory ? {memory} : {}),
+      timing.sent(guided ? "planning" : showPreview ? "waiting" : "practice");
+      const response = await fetch("/api/whyboard",{method:"POST",headers:{"Content-Type":"application/json",Accept:streamType},signal:controller.signal,
+        body:JSON.stringify({action:"start",question:prompt,...options,...(guided && {autoFlow:true}),...(!showPreview && {hidePreview:true}),source:"model",...(memory ? {memory} : {}),
           ...(materials.length ? {materials} : {}), ...(selected && materialReference && {materialReference})})});
-      const {data:payload,status}=await readStudyResponse(response,value=>{
-        if(!controller.signal.aborted && request.current===controller)setPreview(value);
-      });
+      const {data:payload,status,earlyPreview}=await readStudyResponse(response,value=>{
+        if(!active() || !showPreview)return;
+        if(value.body)timing.preview();
+        setPreview(value);
+      },timing.progress);
       controller.signal.throwIfAborted();
       if (status>=400) throw new Error(typeof payload?.message === "string" ? payload.message : "暂时无法准备学习内容，请重试。");
       const data: StartReply=payload;
       let sessionId: string;
       let destination: string;
       if (data?.plan?.source!=="model") throw new Error("没有收到完整的学习内容。题目已保留，可以重试。");
+      const useSelected = !!selected && atlasContext().some(item => item.id === selected.id);
       data.plan.atlas={topicId:"pending-"+data.plan.id,
         title:useSelected && selected ? selected.title : data.plan.title,parentIds:[],dependentIds:[],relatedIds:[],
         mergedIds:useSelected && selected ? [selected.id] : [],
@@ -161,8 +170,12 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
         sessionId=createSession(data.plan,workflow,lecture);
         destination=`/learn?session=${encodeURIComponent(sessionId)}`;
       } else { throw new Error("没有收到完整的学习内容，请补充问题后重试。"); }
-      if(lecture)rememberPreview(sessionId);
-      saveDraft("");router.push(workflow || lecture ? destination : destination+"&prepare=1",{scroll:!lecture});
+      const reading=showPreview && (lecture || workflow?.current===data.kind);
+      if(reading){
+        timing.finish(sessionId,!!earlyPreview);
+        rememberPreview(sessionId);
+      }
+      saveDraft("");router.push(workflow || lecture ? destination : destination+"&prepare=1",{scroll:!reading});
     } catch (error) {
       if(request.current===controller)setPreview(undefined);
       if (!controller.signal.aborted || controller.signal.reason === "timeout") {
@@ -225,7 +238,8 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
           <History size={18} aria-hidden="true"/><span>学习记录</span>
         </button>}
         <span className="wb-source-picker"><span className="wb-status-dot" data-active={!!connection?.configured}/>
-          <Link href="/settings" title={connection?.configured ? providerName+" · "+connection.model : undefined}>{connection?.shared ? "公共模型" : connection?.configured ? providerName : "连接模型"}</Link>
+          <Link href="/settings" title={connection?.configured ? providerName+" · "+connection.model : undefined}>{connection?.configured ? providerName : connection?.basic ? "选择模型" : "连接模型"}</Link>
+          {connection?.chatgpt && connection.configured && <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a>}
         </span>
         <button className="wb-send" type="submit" disabled={busy || attachments.importing || (!connection && !connectionError)} aria-label="开始学习" title="开始学习（Enter 发送，Shift + Enter 换行）">{busy ? <LoaderCircle size={19} className="wb-spin" aria-hidden="true"/> : <ArrowUp size={20} aria-hidden="true"/>}</button>
       </div>
@@ -237,8 +251,9 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
     </>}
     </ModePicker>
     {!teaching && <>
-    {busy ? <p className="wb-composer-note" role="status">{waitingLong ? "模型还在生成，问题已保留，请再等一会儿。" : "正在准备讲解…"} <StopGeneration stop={stop}/></p> :
-      !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及相关资料" : ""}会{connection.sharedSite ? `经 ${connection.sharedSite} 转发` : "发送"}至 {providerName}。</p>
+    {busy ? <p className="wb-composer-note" role="status">{generationLabels[stage]}{waitingLong && " 问题已保留。"} <StopGeneration stop={stop}/></p> :
+      !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及相关资料" : ""}会{connection.shared ? `经 ${[connection.sharedSite,connection.model==="gpt-6.2-sol" && "xhyapi.com"].filter(Boolean).join("、") || "Whyboard 官方线路"} 转发至 ${officialName(connection.model)}` : `发送至 ${providerName}`}。</p>
+      : !error && connection?.basic ? <p className="wb-composer-note"><Link href="/settings#model">选择官方基础模型</Link>，无需填写 API Key。</p>
       : !error && connectionError ? <p className="wb-composer-note">{connectionError} <button className="wb-inline-action" type="button" onClick={reload}>重试</button></p> : null}
     {error && <div className="wb-question-feedback error" role="alert"><p>{error instanceof PhotoCheckError ? error.message : error}</p>
       {error instanceof PhotoCheckError && photoCount>0 && <div className="wb-feedback-actions">

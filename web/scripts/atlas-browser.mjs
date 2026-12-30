@@ -142,6 +142,10 @@ try {
     }
     return [main,secondary];
   };
+  assert.equal(await page.locator("html").getAttribute("data-palette"),"newyear");
+  assert.equal((await verifyWires())[0],.3);
+  await shot("atlas-overview-newyear");
+  await chooseTheme(page,"青墨");
   const dark=await verifyWires();
   assert.equal(dark[0],.56);
   await page.locator('.ka-node[data-topic="angular-momentum"]').click();

@@ -19,6 +19,11 @@ git read-tree --empty
 add() { git update-index --add --cacheinfo "100644,$(git hash-object -w "$1"),$2"; }
 add "$dir/$name" "$name"
 add "$dir/SHA256SUMS" SHA256SUMS
+notes="desktop/releases/$version.md"
+if git cat-file -e "HEAD:$notes" 2>/dev/null; then
+  git show "HEAD:$notes" > "$stage/notes.md"
+  add "$stage/notes.md" NOTES.md
+fi
 workflow=.github/workflows/macos-release.yml
 git show "HEAD:$workflow" > "$stage/workflow.yml"
 add "$stage/workflow.yml" "$workflow"

@@ -46,7 +46,7 @@ export type ConceptPlan = Pick<Plan, "id" | "question" | "title" | "subject" | "
 };
 export type Example = Pick<Plan, "id" | "title" | "subject" | "question"> & { formula: string };
 type StudyContext = { source?: PlanSource; memory?: string };
-export type StartRequest = StudyContext & { action: "start"; question: string; guided?: boolean; autoFlow?: boolean; mode?: StudyMode; withConcept?: boolean; materials?: StudyMaterial[]; materialReference?: string; atlasTopics?: AtlasCandidate[]; atlasTarget?: string; studyFocus?: StudyFocus };
+export type StartRequest = StudyContext & { action: "start"; question: string; guided?: boolean; autoFlow?: boolean; hidePreview?:true; mode?: StudyMode; withConcept?: boolean; materials?: StudyMaterial[]; materialReference?: string; atlasTopics?: AtlasCandidate[]; atlasTarget?: string; studyFocus?: StudyFocus };
 export type StartReply = ({ kind: "derivation"; plan: Plan } | { kind: "concept"; message: string; plan: ConceptPlan }) & { pages?: import("./flow").PageKind[] };
 export type ResumeRequest = StudyContext & { action:"resume"; source:"model"; lesson:Record<string,unknown>; target:string; model:string };
 export type ResumeReply = { kind:"resumed"; planId:string };

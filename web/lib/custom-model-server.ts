@@ -34,7 +34,7 @@ export function allowedModelHost(hostname:string, local:boolean) {
   return name.includes(".") && !/(?:^|\.)(?:localhost|local|internal)\.?$/i.test(name);
 }
 
-export async function requestGateway(endpoint:string, headers:Headers, signal:AbortSignal, body?:string):Promise<Response> {
+export async function requestGateway(endpoint:string, headers:Headers, signal:AbortSignal, body?:string,onBuffered?:()=>void):Promise<Response> {
   const url=new URL(endpoint);
   const local=isLoopbackHost(url.hostname);
   const host=url.hostname.replace(/^\[|\]$/g,"");
@@ -66,6 +66,7 @@ export async function requestGateway(endpoint:string, headers:Headers, signal:Ab
         resolve(new Response(stream,{headers:{"Content-Type":"text/event-stream"}}));
         return;
       }
+      onBuffered?.();
       const chunks: Buffer[]=[];
       let bytes=0;
       response.on("error",reject);

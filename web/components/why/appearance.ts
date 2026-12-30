@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { motionKey, themeKey, themes, type Palette } from "./themes";
+import { defaultTheme, motionKey, themeKey, themes, type Palette } from "./themes";
 
 const eventName = "whyboard-appearance";
-const getPalette = () => themes.find(t=>t.id===document.documentElement.dataset.palette)?.id ?? themes[0].id;
+const getPalette = () => themes.find(t=>t.id===document.documentElement.dataset.palette)?.id ?? defaultTheme.id;
 const getPaused = () => document.documentElement.dataset.motion === "paused";
 const reducedMedia = "(prefers-reduced-motion: reduce)";
 export const prefersReduced = () => window.matchMedia(reducedMedia).matches;
@@ -25,7 +25,7 @@ function subscribe(notify:()=>void) {
 function apply(key:string, value:string|null) {
   const root=document.documentElement;
   if(key===themeKey) {
-    const theme=themes.find(t=>t.id===value) ?? themes[0];
+    const theme=themes.find(t=>t.id===value) ?? defaultTheme;
     root.dataset.palette=theme.id;
     root.dataset.theme=theme.tone;
   } else if(key===motionKey) root.dataset.motion=value==="1" ? "paused" : "";
@@ -39,7 +39,7 @@ export function changeAppearance(...[key,value]:[typeof themeKey,Palette]|[typeo
 }
 
 export function useAppearance() {
-  const palette=useSyncExternalStore(subscribe,getPalette,()=>themes[0].id);
+  const palette=useSyncExternalStore(subscribe,getPalette,()=>defaultTheme.id);
   const paused=useSyncExternalStore(subscribe,getPaused,()=>false);
   return {palette,paused};
 }

@@ -5,5 +5,5 @@ import nextTypescript from "eslint-config-next/typescript";
 export default defineConfig([
   ...nextVitals,
   ...nextTypescript,
-  globalIgnores([".next/**", "out/**", ".venv-docling/**", ".pnpm-store/**", ".taste-skill/**", "next-env.d.ts"]),
+  globalIgnores([".next/**", ".official-service/**", "out/**", ".venv-docling/**", ".pnpm-store/**", ".taste-skill/**", "next-env.d.ts"]),
 ]);

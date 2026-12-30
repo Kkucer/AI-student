@@ -121,8 +121,11 @@ export function LessonAccess({plan,children}:{plan:Plan|ConceptPlan;children:Rea
 }
 
 function selectedTarget(connection:Connection|null):Target|undefined {
-  if (!connection?.configured || !connection.model || !connection.provider) return;
+  if (!connection?.configured || !connection.model) return;
   const {provider,model}=connection;
+  if(connection.shared)return {target:"whyboard:official",model};
+  if(!provider)return;
+  if(connection.chatgpt)return {target:`chatgpt:${connection.chatgpt}`,model};
   if (provider!=="custom") return {target:provider,model};
   const config=readTarget(connection,connection.scope==="local");
   if (config) return {target:targetIdentity({provider,model,...config}),model};
@@ -131,7 +134,7 @@ function ResumeDialog({prompt,title}:{prompt:Prompt;title:string}) {
   const {connection,error,reload}=useConnection();
   const target=selectedTarget(connection);
   const provider=connection?.provider;
-  const name=provider==="custom" ? connection?.providerName : provider && modelProviders[provider].label;
+  const name=connection?.shared ? "Whyboard 官方" : connection?.chatgpt ? "ChatGPT 订阅" : provider==="custom" ? connection?.providerName : provider && modelProviders[provider].label;
   return <dialog className="wf-editor wb-resume" ref={showModal} aria-labelledby="wb-resume-heading"
     onCancel={event=>{event.preventDefault();prompt.finish();}}>
     <div className="wf-editor-body">
@@ -140,7 +143,7 @@ function ResumeDialog({prompt,title}:{prompt:Prompt;title:string}) {
       <strong><InlineMath text={title}/></strong>
       {target && !error ? <>
         <p>将用本地保存的题目、讲解和已有练习恢复教案，保留原进度。不会重新上传原题附件。</p>
-        <p>确认后会用 <b>{name} · {target.model}</b> 重试刚才的操作，可能产生模型费用。</p>
+        <p>确认后会用 <b>{name} · {target.model}</b> 重试刚才的操作，{connection?.shared ? "会占用官方额度" : "可能产生模型费用"}。</p>
         {provider==="custom" && <p className="wb-resume-host">{connection?.baseUrl}</p>}
       </> : error || connection ? <>
         <p role="alert">{error || "请在新标签页保存模型连接，然后回到这里重新检查。"}</p>

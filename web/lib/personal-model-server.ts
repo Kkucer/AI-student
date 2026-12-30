@@ -12,14 +12,14 @@ const digest = (text: string) => createHash("sha256").update(text).digest("hex")
 
 // The browser holds a random secret. Only its site-bound digest and the
 // authenticated, encrypted provider key are kept on the server.
-export function personalAccess(request: Request, origin: string, local: boolean, account?: string) {
+export function personalAccess(request: Request, origin: string, local: boolean, account?: string, purpose="personal", create=false) {
   const site = local ? [new URL(origin).hostname, process.env.WHYBOARD_DESKTOP_ID || process.cwd()] : [origin, account ?? "guest"];
-  const namespace = digest(JSON.stringify(["whyboard-personal-v1", ...site]));
+  const namespace = digest(JSON.stringify([`whyboard-${purpose}-v1`, ...site]));
   const secure = origin.startsWith("https:");
-  const name = (secure ? "__Secure-" : "") + "whyboard_personal_" + namespace.slice(0, 16);
+  const name = (secure ? "__Secure-" : "") + `whyboard_${purpose}_` + namespace.slice(0, 16);
   const raw = request.headers.get("cookie")?.split(";").map(value => value.trim())
     .find(value => value.startsWith(name + "="))?.slice(name.length + 1);
-  const token = raw && /^[\w-]{43}$/.test(raw) ? raw : undefined;
+  const token = raw && /^[\w-]{43}$/.test(raw) ? raw : create ? randomBytes(32).toString("base64url") : undefined;
   return { name, namespace, secure, token, id: token ? digest(namespace + token) : undefined };
 }
 

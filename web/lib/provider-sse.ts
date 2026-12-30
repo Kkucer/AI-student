@@ -40,7 +40,7 @@ async function* events(body:ReadableStream<Uint8Array>,signal:AbortSignal) {
 type Block={type?:string;text?:string};
 type Frame={
   type?:string; error?:unknown;
-  choices?:Array<{index?:number;finish_reason?:string;delta?:{content?:string;refusal?:string}}>;
+  choices?:Array<{index?:number;finish_reason?:string;delta?:{content?:string;refusal?:string;reasoning_content?:string}}>;
   delta?:string|{type?:string;text?:string;stop_reason?:string};
   content_block?:Block;
   response?:{
@@ -51,7 +51,7 @@ type Frame={
 
 /** Emit just the model's visible text, ignoring reasoning, usage and tool events. */
 export async function readModelStream(body:ReadableStream<Uint8Array>,protocol:ApiProtocol,
-  onText:(part:string)=>void,signal:AbortSignal){
+  onText:(part:string)=>void,signal:AbortSignal,onReasoning?:()=>void){
   let output="";
   let finished=false;
   let messageEnd=false;
@@ -68,6 +68,12 @@ export async function readModelStream(body:ReadableStream<Uint8Array>,protocol:A
     }
     const frame:Frame=JSON.parse(data);
     if(frame.error || frame.type==="error" || frame.type==="response.failed")throw new StreamFailure("failed");
+    // At most one status change. Reasoning itself never reaches the preview.
+    if(!output && onReasoning && (frame.type==="response.reasoning_text.delta" || frame.type==="response.reasoning_summary_text.delta" ||
+      frame.choices?.[0]?.delta?.reasoning_content || (frame.type==="content_block_delta" && typeof frame.delta==="object" && frame.delta?.type==="thinking_delta"))){
+      onReasoning();
+      onReasoning=undefined;
+    }
     if(protocol==="chat"){
       const choice=frame.choices?.find(item=>(item.index??0)===0);
       if(!choice)continue;

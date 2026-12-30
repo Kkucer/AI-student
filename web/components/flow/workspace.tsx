@@ -1,10 +1,11 @@
 "use client";
 
 import { StudySheet } from "@/components/why/study-sheet";
+import { restorePreview } from "@/components/why/streaming";
 import { LessonAccess, useLessonRequest } from "@/components/why/lesson-request";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, LoaderCircle, RotateCcw, Route } from "lucide-react";
 import { ConceptWorkspace } from "@/components/concept/workspace";
 import { StudyDiscussion } from "@/components/concept/discussion";
@@ -46,10 +47,10 @@ export function FlowWorkspace({row,flow}:Props) {
   const notes="steps" in plan ? isConceptPlan(plan.concept) ? plan.concept : isConceptPlan(extra) ? extra : undefined : plan;
   const reading=current==="concept" || current==="recall";
   const stage=useRef<HTMLDivElement>(null);
-  useEffect(()=>{
-    window.scrollTo({top:0,behavior:"instant"});
+  useLayoutEffect(()=>{
+    if(!restorePreview(sessionId))window.scrollTo({top:0,behavior:"instant"});
     stage.current?.focus({preventScroll:true});
-  },[current]);
+  },[current,sessionId]);
   function apply(nextPages:FlowSession["pages"],kind:PageKind,name?:string) {
     if (!nextPages.some(page=>page.kind===kind)) return;
     setOpened(previous=>nextPages.map(page=>page.kind).filter(item=>previous.includes(item) || item===kind));
