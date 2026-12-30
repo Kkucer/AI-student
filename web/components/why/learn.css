@@ -49,6 +49,9 @@
 .wb-attachment-preview { flex:none; width:44px; height:40px; border-radius:5px; background:white center/contain no-repeat; }
 .wb-attachment-file { display: grid; gap: 1px; min-width: 0; padding-block: 4px; }
 .wb-attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13px; }
+.wb-direct-image { display:flex;align-items:center;gap:6px;min-height:25px;cursor:pointer;color:var(--muted);font-size:13px; }
+.wb-direct-image input { margin:0;accent-color:var(--scene-accent);width:15px;height:15px;cursor:inherit; }
+.wb-direct-image:has(:checked) { color:var(--ink);font-weight:550; }
 .wb-attachment-detail, .wb-attachment-error { color: light-dark(var(--muted), #d2dfe1); font-size: 12px; overflow-wrap: anywhere; }
 .wb-attachment-error { color: light-dark(#a43c2c, #ffd2bd); margin: 0; }
 .wb-attachment-remove { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; }

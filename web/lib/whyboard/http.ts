@@ -12,6 +12,8 @@ import { previewCollector } from "./preview-server";
 import { streamType, type OnPreview } from "./stream";
 import { failure, streamResponse } from "./stream-server";
 import { ModelBoard } from "./model";
+import { InvalidModelOutput } from "./model-protocol";
+import { ModelProviderError } from "../tutor-provider-server";
 import { BoardError, parseBoardRequest } from "./validation";
 
 const cache = globalThis as typeof globalThis & { whyboardTeachingBoardV2?: ModelBoard };
@@ -81,6 +83,10 @@ export async function handleBoardPost(request: Request, dependencies = services)
     return json(await execute(request.signal));
   } catch(error){
     const {message,code,status}=failure(error);
+    if ((input as {action?:unknown} | null)?.action==="inspectOcr" && (error instanceof InvalidModelOutput ||
+        (error instanceof ModelProviderError && ["invalid-output","truncated"].includes(error.code)))) {
+      return json({message,code:"ocr-check-invalid"},status);
+    }
     return json({message,code},status);
   }
 }

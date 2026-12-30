@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { createPortal } from "react-dom";
 import { TeachMini } from "@/components/teach/mini";
 import { attachmentAccept } from "@/lib/whyboard/attachments";
-import { resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
+import { PhotoCheckError, resolveStudyMaterials } from "@/lib/whyboard/resolve-materials";
 import type { ConceptPlan, Plan, StartReply } from "@/lib/whyboard/types";
 import { learningEntry, readGuide } from "@/lib/whyboard/guide";
 import { hasIndependentPass, lessonBase, progressLabel, restoreProgress } from "@/lib/whyboard/progress";
@@ -65,13 +65,14 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
   const [busy,setBusy] = useState(false);
   const [preview,setPreview]=useState<Preview>();
   const [waitingLong,setWaitingLong] = useState(false);
-  const [error,setError] = useState("");
+  const [error,setError] = useState<string | PhotoCheckError>("");
   const input = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const [dragging,setDragging] = useState(false);
-  const attachments = useStudyAttachments();
+  const attachments = useStudyAttachments([],true);
+  const photoCount = attachments.materials.filter(item=>item.ocrFile).length;
   const request = useRef<AbortController | null>(null);
   const {connection,error:connectionError,reload} = useConnection();
   const providerName = connection?.provider==="custom" ? connection.providerName : connection?.provider ? modelProviders[connection.provider].label : "模型";
@@ -98,10 +99,10 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
     setError("");
     void attachments.add(files);
   }
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent | React.MouseEvent, directAll=false) {
     event.preventDefault();
     if (request.current || attachments.importing) return;
-    const selectedFiles = attachments.materials;
+    const selectedFiles = directAll ? attachments.materials.map(item=>item.ocrFile ? {...item,photoMode:"direct" as const} : item) : attachments.materials;
     if (attachments.items.some(item=>item.status==="failed")) {
       setError("有文件未能导入。请先移除失败的文件，再重新添加或提交。"); return;
     }
@@ -165,7 +166,7 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
     } catch (error) {
       if(request.current===controller)setPreview(undefined);
       if (!controller.signal.aborted || controller.signal.reason === "timeout") {
-        setError(controller.signal.aborted ? "准备内容超时。题目已保留，可以再试一次。" : error instanceof Error && error.name!=="TypeError" ? error.message : "无法连接学习服务，请检查连接后重试。");
+        setError(controller.signal.aborted ? "准备内容超时。题目已保留，可以再试一次。" : error instanceof PhotoCheckError ? error : error instanceof Error && error.name!=="TypeError" ? error.message : "无法连接学习服务，请检查连接后重试。");
       }
     } finally {clearTimeout(timer);if (request.current===controller) {request.current=null;setWaitingLong(false);setBusy(false);} }
   }
@@ -231,6 +232,7 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
     </form>
     <MathPreview value={question}/>
     <StudyAttachmentList items={attachments.items} error={attachments.error} disabled={busy}
+      onDirect={(id,selected)=>{attachments.direct(id,selected);setError("");}}
       onRemove={id=>{attachments.remove(id);setError("");}}/>
     </>}
     </ModePicker>
@@ -238,7 +240,11 @@ function QuestionComposer({ topic, readingTitle, materialReference, focus, sessi
     {busy ? <p className="wb-composer-note" role="status">{waitingLong ? "模型还在生成，问题已保留，请再等一会儿。" : "正在准备讲解…"} <StopGeneration stop={stop}/></p> :
       !error && connection?.configured ? <p className="wb-composer-note">开始后，问题、相关学习记录摘要、已有知识点的名称和简述{attachments.materials.length || materialReference ? "及相关资料" : ""}会{connection.sharedSite ? `经 ${connection.sharedSite} 转发` : "发送"}至 {providerName}。</p>
       : !error && connectionError ? <p className="wb-composer-note">{connectionError} <button className="wb-inline-action" type="button" onClick={reload}>重试</button></p> : null}
-    {error && <div className="wb-question-feedback error" role="alert"><p>{error}</p>
+    {error && <div className="wb-question-feedback error" role="alert"><p>{error instanceof PhotoCheckError ? error.message : error}</p>
+      {error instanceof PhotoCheckError && photoCount>0 && <div className="wb-feedback-actions">
+        <button type="button" className="wb-inline-action" onClick={event=>void submit(event,true)}>{photoCount===1 ? "直接发送这张图" : `直接发送全部 ${photoCount} 张图`}</button>
+        <button type="button" className="wb-inline-action" onClick={()=>form.current?.requestSubmit()}>重试识别</button>
+      </div>}
       {!connection?.configured && <Link href="/settings">模型设置</Link>}
     </div>}
     {history && <div id="wb-history" hidden={!showHistory}>{showHistory && <LearningHistory sessions={sessions} concepts={concepts}

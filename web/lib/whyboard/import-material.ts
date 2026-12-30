@@ -1,9 +1,10 @@
 import { extractMaterial } from "../material-extract";
+import { openMaterialImage } from "../material-image";
 import { recognizeMaterialPages, type RecognitionInput } from "../material-recognition";
 import { locationLabel, materialFileLimit, type MaterialBlock } from "../material-types";
 import { attachmentTextLimit, attachmentTextLimitForName, cleanAttachmentText, fileExtension, importKind } from "./attachments";
 
-export type ImportedStudyMaterial = { text: string; ocrFile?: File; notice?: string };
+export type ImportedStudyMaterial = { text: string; ocrFile?: File; notice?: string; photoMode?: "auto" };
 
 async function recognizePhoto(file:File,signal:AbortSignal,full:boolean):Promise<ImportedStudyMaterial> {
   const source:MaterialBlock={id:"image",title:file.name,location:{kind:"page",number:1},text:"",formulas:[]};
@@ -75,7 +76,7 @@ async function recognize(file: File, blocks: MaterialBlock[], kind: "pdf" | "sli
 }
 
 export async function importStudyMaterial(file: File, signal: AbortSignal, onProgress: (label: string) => void,
-  { full = false }: { full?: boolean } = {}) {
+  { full = false, deferPhoto = false }: { full?: boolean; deferPhoto?:boolean } = {}): Promise<ImportedStudyMaterial> {
   if (!file.size) throw new Error("文件为空。");
   const extension = fileExtension(file.name);
   const kind = importKind(extension);
@@ -95,6 +96,12 @@ export async function importStudyMaterial(file: File, signal: AbortSignal, onPro
     return finish(text);
   }
   if (kind === "image") {
+    if (deferPhoto) {
+      // Validate locally so choosing direct delivery never depends on the OCR service.
+      (await openMaterialImage(file)).close();
+      signal.throwIfAborted();
+      return {text:"",ocrFile:file,photoMode:"auto"};
+    }
     onProgress("正在识别图片…");
     return recognizePhoto(file,signal,full);
   }

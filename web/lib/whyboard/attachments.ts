@@ -10,7 +10,7 @@ const images = ["png", "jpg", "jpeg", "webp"] as const;
 export const attachmentAccept = [...plain, ...convertible, ...images].map(ext => "." + ext).join(",");
 
 // The original file stays in the form. Only resolveStudyMaterials may turn it into a model image.
-export type StudyMaterial = { name: string; text: string; ocrFile?: File; image?: string };
+export type StudyMaterial = { name: string; text: string; ocrFile?: File; image?: string; photoMode?: "auto" | "direct" };
 export type ReadyStudyAttachment = StudyMaterial & { id: string; scope?: string; status: "ready"; notice?: string };
 
 export function studyEvidence(text: string, materials: readonly StudyMaterial[] = []) {

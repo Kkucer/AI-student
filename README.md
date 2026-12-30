@@ -31,7 +31,7 @@ pnpm dev --hostname 127.0.0.1
 
 ### macOS 桌面版
 
-[下载最新版本](https://github.com/Kkucer/AI-student/releases/latest) · [Whyboard 1.1.0 安装包及校验值](https://github.com/Kkucer/AI-student/tree/macos-arm64-1.1.0)
+[下载最新版本](https://github.com/Kkucer/AI-student/releases/latest) · [Whyboard 1.1.1 安装包及校验值](https://github.com/Kkucer/AI-student/tree/macos-arm64-1.1.1)
 
 适用于 **Apple Silicon（M 系列）及 macOS 13.5 以上**。登录有仓库访问权限的 GitHub 账号，下载 `.dmg`，打开后将 `Whyboard.app` 拖到「应用程序」。安装包使用固定的本机代码签名，未经 Apple 公证。请核对 `SHA256SUMS` 和下载来源，按 macOS 的提示确认。如果已有旧版，请先保存草稿、退出应用，再替换原位置上的副本。
 
@@ -75,6 +75,7 @@ open desktop/build/Whyboard.app
 
 ## 数据与隐私
 
+- **学习页图片**：遇到图论连线、几何图或手写公式，可以在对应图片下勾选「直接发图给模型」。提交时这张图跳过 OCR 和文字核对，随问题发给支持看图的模型。未勾选的图片仍优先识别文字。核对失败时保留问题和附件，由你决定是否改发图片。
 - **读屏**：伴读在本机识别屏幕文字，提问时会将识别文字和问题发给所选模型。其他窗口的文字也可能被识别，涉及敏感内容时请先框选。整屏原图不会上传，框选图仅在勾选「附框选图」并发送时上传。
 - **权限**：读取外部应用画面需要 macOS 屏幕录制权限；直接读取外部选文可能需要辅助功能权限。使用内置 PDF 阅读器选文或框选无需这两项权限。
 - **知识点与笔记**：识别知识点时最多附上 150 个已有知识点的名称和学科。整理笔记时，模型会收到本轮问答、知识点提示和近期候选笔记的标题、学科及每篇最多 700 个字符的片段。
