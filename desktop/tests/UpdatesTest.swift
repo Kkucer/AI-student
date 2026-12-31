@@ -20,7 +20,8 @@ import Foundation
             package = try UpdatePackage.stage(URL(fileURLWithPath:args[3]),current:"1.0.0",expected:version,host:source)
         }
         defer { try? fm.removeItem(at:package.app.deletingLastPathComponent()) }
-        precondition(package.hot && package.version == version)
+        let restart = args.dropFirst(4).contains("--restart")
+        precondition(package.hot == !restart && package.version == version)
         print("PASS read-only DMG, signed app, reader and compatibility")
         do {
             _ = try UpdatePackage.verify(package.app,current:version,host:source)

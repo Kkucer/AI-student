@@ -156,16 +156,53 @@ struct LocalStore {
         let timestamp:Double
         var latex=""
         var annotation:Object=[:]
+        var id=UUID().uuidString,session="",parent=""
+        var documentKey="",location=""
+
+        var turns:[Object] {
+            let prompt=question.trimmingCharacters(in:.whitespacesAndNewlines)
+            let response=explanation.isEmpty ? (annotation["message"] as? String ?? "") : explanation
+            let reply=response.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard !prompt.isEmpty,!reply.isEmpty else {return []}
+            return [["role":"user","content":String(decoding:prompt.utf16.prefix(2000),as:UTF16.self)],
+                    ["role":"assistant","content":String(decoding:reply.utf16.prefix(2000),as:UTF16.self)]]
+        }
+
+        // Walk only retained ancestors. A follow-up to an older turn starts a
+        // branch, so later replies and other selections must not leak into it.
+        func conversation(in entries:[Entry])->[Object] {
+            var history=[Object](),seen=Set<String>(),item=self
+            while history.count<8,seen.insert(item.id).inserted {
+                let pair=item.turns
+                guard !pair.isEmpty else {break}
+                history.insert(contentsOf:pair,at:0)
+                guard !session.isEmpty,!item.parent.isEmpty,let prior=entries.first(where:{
+                    $0.id==item.parent && ($0.session.isEmpty ? $0.id : $0.session)==session && $0.documentKey==documentKey && $0.timestamp<=item.timestamp
+                }) else {break}
+                item=prior
+            }
+            return history
+        }
     }
     func entries()throws->[Entry] {
         let documents=try read()["documents"] as? [Object] ?? []
         var result=[Entry]()
         for doc in documents {
             let title=doc["title"] as? String ?? "屏幕摘录"
-            for item in (doc["entries"] as? [Object] ?? []).reversed() {
+            var previous=[String:String]()
+            for item in doc["entries"] as? [Object] ?? [] {
                 let location=item["loc"] as? String ?? ""
                 let annotation=item["annotation"] as? Object ?? [:]
-                result.append(Entry(source:[title,location].filter{!$0.isEmpty}.joined(separator:" · "),question:item["text"] as? String ?? "",quote:item["quote"] as? String ?? "",answer:item["answer"] as? String ?? "",explanation:item["ai"] as? String ?? "",timestamp:item["created"] as? Double ?? 0,latex:item["latex"] as? String ?? annotation["latex"] as? String ?? "",annotation:annotation))
+                let id=item["id"] as? String ?? UUID().uuidString
+                let session=item["kind"] as? String=="chat" ? item["session"] as? String ?? "" : ""
+                // Before 1.1.13 each selection had a linear session, without parent IDs.
+                let parent=item["parent"] as? String ?? previous[session] ?? ""
+                if !session.isEmpty {previous[session]=id}
+                result.append(Entry(source:[title,location].filter{!$0.isEmpty}.joined(separator:" · "),
+                    question:item["text"] as? String ?? "",quote:item["quote"] as? String ?? "",
+                    answer:item["answer"] as? String ?? "",explanation:item["ai"] as? String ?? "",
+                    timestamp:item["created"] as? Double ?? 0,latex:item["latex"] as? String ?? annotation["latex"] as? String ?? "",
+                    annotation:annotation,id:id,session:session,parent:parent,documentKey:doc["key"] as? String ?? "",location:location))
             }
         }
         return Array(result.sorted{$0.timestamp>$1.timestamp}.prefix(Self.limit))
@@ -209,8 +246,8 @@ struct LocalStore {
             documents.insert(["id":UUID().uuidString,"title":info["title"] as? String ?? "屏幕摘录","key":key,"url":info["url"] as? String ?? "","entries":[Object](),"draft":"","quote":"","loc":""],at:0)
         }
         guard let i=documents.firstIndex(where:{$0["key"] as? String==key}),var entries=documents[i]["entries"] as? [Object] else {throw CocoaError(.fileReadCorruptFile)}
-        var entry:Object=["id":UUID().uuidString,"kind":"chat","session":session,"text":question,"ai":answer,"answer":"","resolved":false,"created":Date().timeIntervalSince1970]
-        for field in ["quote","loc","annotation","latex"] {entry[field]=info[field]}
+        var entry:Object=["id":info["id"] as? String ?? UUID().uuidString,"kind":"chat","session":session,"text":question,"ai":answer,"answer":"","resolved":false,"created":Date().timeIntervalSince1970]
+        for field in ["quote","loc","annotation","latex","parent"] {entry[field]=info[field]}
         entries.append(entry);documents[i]["entries"]=entries;state["documents"]=trimmed(documents)
         try save(state)
     }

@@ -2,12 +2,100 @@ import AppKit
 import PDFKit
 import WebKit
 
+private final class DocumentWindow:NSWindow {
+    var received:NSEvent?
+    override func sendEvent(_ event:NSEvent){if event.type == .leftMouseDown {received=event}else{super.sendEvent(event)}}
+}
+
+private func testDocumentClick(on display:NSScreen){
+    let bar=ReadingBar()
+    bar.show(on:display,focus:false)
+    bar.recall={ [LocalStore.Entry(source:"PDF",question:"例题",quote:"",answer:"",explanation:"解答",timestamp:1)] }
+    bar.browse(1)
+    check(bar.recallIndex==0,"document click test starts with expanded history")
+    let rect=CGRect(x:display.visibleFrame.midX-50,y:display.visibleFrame.minY+20,width:100,height:60)
+    let document=DocumentWindow(contentRect:rect,styleMask:.borderless,backing:.buffered,defer:false)
+    document.orderFrontRegardless()
+    defer {document.orderOut(nil);bar.hide()}
+    let click=NSEvent.mouseEvent(with:.leftMouseDown,location:CGPoint(x:30,y:20),modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:document.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+    NSApp.sendEvent(click)
+    check(!bar.bubble.isVisible && bar.bar.isVisible && bar.recallIndex==0 && bar.historyView?.isHidden==true && bar.bar.frame.height==78 && document.received === click,"the local monitor collapses history, keeps the follow-up input and delivers the original document click")
+}
+
+private func testHistoryFollowUp(on display:NSScreen,live:ReadingScope)throws {
+    let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let journal=LocalStore(directory:directory)
+    let bar=ReadingBar(monitorMovement:false)
+    defer {bar.hide();try? FileManager.default.removeItem(at:directory)}
+    let key="https://example.org/private.pdf"
+    for (session,q,a) in [("math","顶点在哪？","顶点在原点。"),("other","不相关的问题","另一段的内容"),("math","为什么？","平方非负。"),("math","后来的问题","另一个分支")] {
+        try journal.record(["key":key,"title":"测试","loc":"第 1 页","session":session,"text":q,"ai":a,"quote":"y=x²","latex":"y=x²"])
+    }
+    bar.recall={try journal.entries()};bar.save={try! journal.record($0);$1(true)}
+    bar.connected=true;bar.embedded=true
+    bar.prepareScope={_,_ in fatalError("Historical follow-up tried to read the screen")}
+    var requests=[Object](),reply:Reply?
+    bar.send={requests.append($0["request"] as! Object);reply=$1}
+    bar.select(live,on:display);bar.attachment.performClick(nil);bar.field.stringValue="正在看的材料草稿"
+    bar.browse(1);bar.browse(1)
+    let editor=bar.field.currentEditor() as! NSTextView
+    check(bar.recallIndex==1 && editor.string.isEmpty && requests.isEmpty,"opening an older question isolates the live draft and sends nothing")
+    editor.insertText("那最小值呢？",replacementRange:NSRange(location:0,length:0))
+    bar.browse(1);check(bar.field.stringValue.isEmpty,"each history record has its own draft")
+    bar.browse(-1);check(bar.field.stringValue=="那最小值呢？","browsing back restores the unsent follow-up")
+    bar.collapseIfOutside(CGPoint(x:bar.bar.frame.minX-2,y:bar.bar.frame.midY))
+    editor.doCommand(by:#selector(NSResponder.insertNewline(_:)));bar.ask()
+    let first=requests.first ?? [:]
+    check(requests.count==1 && first["question"] as? String=="那最小值呢？" && first["lines"] as? [String]==["y=x²"] && Set(first.keys)==["mode","question","lines","history"],"Return sends just the historical text once without the live attachment or URL")
+    let turns=first["history"] as! [[String:String]]
+    check(turns.compactMap{$0["content"]}==["顶点在哪？","顶点在原点。","为什么？","平方非负。"] && turns.compactMap{$0["role"]}==["user","assistant","user","assistant"],"legacy sessions resume at the selected turn without future or unrelated messages")
+    reply?(nil,"连接失败")
+    check(bar.recallIndex==1 && bar.field.stringValue=="那最小值呢？" && !bar.processing,"failed follow-up keeps the selected turn and draft for manual retry")
+    bar.ask()
+    let result:Object=["kind":"annotation","style":"none","lines":[Int](),"message":"最小值为零。","steps":["令 x=0。"]]
+    reply?(result,nil)
+    check(bar.field.stringValue.isEmpty && bar.historyView?.isHidden==false && bar.recallIndex==0 && !bar.layer.isVisible,"the follow-up becomes the active record without drawing on today's screen")
+    bar.field.stringValue="再解释一次";bar.ask()
+    let second=(requests.last?["history"] as? [[String:String]])?.compactMap{$0["content"]}
+    check(second?.count==6 && second?.last=="最小值为零。\n1. 令 x=0。","next follow-up includes the answer and all its steps")
+    bar.field.stringValue="正在输入的新追问";reply?(result,nil)
+    check(bar.field.stringValue=="正在输入的新追问","a late reply preserves the next unsent follow-up")
+    bar.escape()
+    check(bar.current?.id==live.id && bar.attachment.state == .on && bar.field.stringValue=="正在看的材料草稿","Escape restores the original selection, consent and draft")
+    let saved=try LocalStore(directory:directory).entries()
+    let restored=saved[0].conversation(in:saved).compactMap{$0["content"] as? String}
+    check(saved.count==6 && restored.count==8 && restored.first=="顶点在哪？" && !restored.contains("后来的问题") && saved[0].latex=="y=x²","reloading from disk follows the selected branch with its original formula")
+    bar.browse(1);check(bar.field.stringValue=="正在输入的新追问","a historical draft survives returning to the live conversation")
+    bar.field.stringValue="第五问";bar.ask();bar.escape();reply?(result,nil)
+    let latest=try journal.entries(),recent=latest[0].conversation(in:latest)
+    check(recent.count==8 && recent.first?["content"] as? String=="为什么？" && bar.recallIndex==nil && bar.field.stringValue=="正在看的材料草稿","four-turn limit and late history reply cannot overwrite the live session")
+    try journal.record(["session":"screen","title":"当前屏幕","text":"上一步呢？","ai":"先求导。","quote":""])
+    bar.browse(1);bar.field.stringValue="然后呢？";bar.ask()
+    let screen=requests.last!
+    check(screen["screen"]==nil && screen["cropPng"]==nil && (screen["history"] as? [Object])?.count==2 && (screen["lines"] as? [String])?.first?.contains("未保存原文")==true,"screen history uses just the saved exchange, without OCR or recapture")
+    reply?(result,nil)
+    let afterScreen=try journal.entries()
+    check(afterScreen.first?.quote=="","a screen follow-up never persists a desktop transcript or a synthetic excerpt")
+    bar.escape()
+    try journal.record(["session":"other","text":"第十条","ai":"独立记录"])
+    bar.browse(LocalStore.limit)
+    check(bar.recallIndex==9,"the oldest retained exchange can be selected")
+    bar.field.stringValue="追问最早一条";bar.ask()
+    bar.collapseIfOutside(CGPoint(x:bar.bar.frame.minX-2,y:bar.bar.frame.midY));reply?(result,nil)
+    check(bar.historyView?.isHidden==true && bar.recallIndex==0,"a late history reply respects an outside click while waiting")
+    bar.toggleAnswer();bar.field.stringValue="再接着问";bar.ask()
+    let context=requests.last?["history"] as? [Object],pruned=try journal.entries()
+    check(pruned.count==10 && !pruned.contains{$0.question=="顶点在哪？"} && context?.first?["content"] as? String=="顶点在哪？" && context?.count==4,"the active conversation remembers an evicted parent without increasing disk retention")
+    reply?(result,nil)
+}
+
 func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(Handwriting.pen(20).fontName==(NSFont(name:"HanziPenSC-W3",size:20)?.fontName ?? "STKaitiSC-Regular"),"use fourth handwriting sample, HanziPen SC W3")
     check(Annotation.requestsInk("画出下划线") && !Annotation.requestsInk("不要标注，只解释") && !Annotation.requestsInk("解释这个式子") && !Annotation.requestsInk("解释高亮部分"),"only explicit mark requests draw on the original")
     check(Annotation.requestsWriting("别弹窗，直接在屏幕上写") && !Annotation.requestsInk("在原文旁边写下解释") && Annotation.prefersPanel("不要在屏幕上写") && Annotation.prefersPanel("只在对话框解释"),"handwriting, marking and a request to stay in the panel are distinct")
     check(Annotation.requestsWriting("在屏幕上加注释") && !Annotation.requestsWriting("不要加注释"),"recognize explicit screen notes and negation")
     let bar=ReadingBar(monitorMovement:false),display=NSScreen.main!
+    func clickOutside(){bar.collapseIfOutside(CGPoint(x:bar.bar.frame.midX,y:bar.bar.frame.minY-1))}
     check(!bar.processing && !bar.hasUnsentContent,"idle reader can exit for an update")
     bar.field.stringValue="未发送"
     check(bar.hasUnsentContent,"unsent reader text prevents update exit")
@@ -23,6 +111,8 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(Annotation(mock.merging(["lines":[1,1]]){_,new in new},scope:scope)==nil,"reject duplicate marks")
     var picked:CGRect?
     bar.choose(on:display){picked=$0}
+    clickOutside()
+    check(!bar.bubble.isVisible && bar.canvas.pick != nil,"outside clicks leave the region picker active")
     check(bar.hasUnsentContent,"region selection prevents update exit")
     check(!bar.layer.ignoresMouseEvents && !bar.bar.isVisible,"region selection alone intercepts pointer events")
     check(bar.layer.frame==display.frame && bar.canvas.bounds.size==display.frame.size && bar.layer.level == .screenSaver,"selection covers the entire display including the Dock strip")
@@ -78,7 +168,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     markPinyin("wei shen me",in:ime)
     try snapshot("pinyin")
     check(ime.hasMarkedText() && ime.string=="wei shen me" && bar.field.placeholderAttributedString?.string=="直接问当前屏幕","AppKit owns marked pinyin and the empty-field hint")
-    bar.ask();bar.sendLesson();bar.escape()
+    bar.ask();bar.sendLesson();bar.escape();clickOutside()
     check(!pair && sends==0 && bar.bar.isVisible && ime.hasMarkedText(),"candidate composition cannot send, pair or fold the bar")
     ime.insertText("为什么",replacementRange:ime.markedRange())
     check(bar.field.stringValue=="为什么" && !ime.hasMarkedText() && sends==0,"committing Chinese candidates does not submit")
@@ -156,10 +246,14 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     bar.bar.appearance=NSAppearance(named:.darkAqua);try snapshot("dark");bar.bar.appearance=nil
     bar.toggleReview();try snapshot("proofread")
     bar.corrections[0].stringValue="f′(x) = 2x²"
+    clickOutside()
+    check(bar.corrections.first?.stringValue=="f′(x) = 2x²" && bar.bar.isVisible,"outside click preserves uncommitted corrections")
     bar.ask()
     check(bar.current?.lines.first?.text=="f′(x) = 2x²" && bar.current?.lines.first?.rect==lines[0].rect && request==nil,"formula correction preserves coordinates without sending")
     bar.toggleReview();bar.corrections[0].stringValue="old";bar.escape()
     check(bar.current?.lines.first?.text=="f′(x) = 2x²" && bar.bar.frame.height==78+bar.field.frame.height-23,"cancel edit restores preview")
+    clickOutside();clickOutside()
+    check(bar.bar.isVisible && !bar.bubble.isVisible && !bar.collapsed,"clicks outside the compact reader never switch to the floating W")
     bar.toggleBubble();try snapshot("bubble")
     check(bar.bubble.isVisible && !bar.bar.isVisible && bar.bubble.frame.width==38 && bar.current != nil,"fold to bubble without clearing source")
     (bar.bubble.contentView as! NSButton).performClick(nil)
@@ -173,14 +267,19 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(sends==1 && bar.field.currentEditor()===editor,"Return submits with keyboard focus retained")
     bar.ask();check(sends==1,"repeated Enter does not double submit")
     check(Set(request!.keys)==["mode","question","lines","history"] && request?["lines"] as? [String]==lines.map(\.text),"AI receives only selected text and question context, no pixels, path or geometry")
+    clickOutside()
+    check(bar.processing && bar.bar.isVisible && !bar.bubble.isVisible,"outside click while waiting keeps the question in flight")
     reply?(mock,nil)
+    check(!bar.bubble.isVisible && bar.bar.isVisible && bar.collapsed && !bar.showingAnswer && !bar.layer.isVisible && bar.canvas.answer != nil,"late answer stays collapsed with the input visible")
+    bar.toggleAnswer()
     try snapshot("followup")
     bar.toggleBubble();check(bar.canvas.answer != nil && !bar.layer.isVisible,"folding the reader also hides the annotation")
     bar.toggleBubble();check(bar.canvas.answer != nil && bar.layer.isVisible && sends==1,"expand without resending")
     bar.recall={ [LocalStore.Entry(source:"阅读示例 · 第 1 页",question:"二次函数的顶点在哪里？",quote:"y = a(x − h)² + k",answer:"",explanation:"令 x = h，平方项为零，顶点为 (h, k)。",timestamp:1)] }
-    bar.browse(1);try snapshot("recall")
-    check(bar.recallIndex==0 && bar.field.stringValue.isEmpty,"recall is read-only and never prefills a question")
-    bar.ask();check(bar.recallIndex==nil && sends==1 && bar.canvas.answer != nil && bar.showingAnswer && bar.layer.isVisible,"without free space show the explanation in the bar and only the requested mark on the page, including after recall")
+    bar.browse(1);until{bar.historyView?.rendered==true};try snapshot("recall")
+    check(bar.recallIndex==0 && bar.field.stringValue.isEmpty,"recall never prefills a question")
+    bar.ask();check(bar.recallIndex==0 && sends==1,"empty Return in history does not submit or change context")
+    bar.escape();check(bar.recallIndex==nil && sends==1 && bar.canvas.answer != nil && bar.showingAnswer && bar.layer.isVisible,"without free space show the explanation in the bar and only the requested mark on the page, including after recall")
     check(bar.canvas.answer?.targets==[lines[index].rect] && stored?["ai"] as? String==mock["message"] as? String && bar.layer.ignoresMouseEvents,"mock model picks the actual Vision text row, draws a click-through annotation and saves answer")
     let view=AnnotationView(frame:CGRect(x:0,y:0,width:1120,height:area.height+160))
     view.scope=scope
@@ -263,10 +362,15 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
     let input=bar.field.currentEditor() as! NSTextView
     markPinyin("zhe",in:input);try snapshot("crop-composing")
-    bar.ask();bar.sendLesson();bar.escape()
-    check(input.hasMarkedText() && bar.current?.id==picture.id && sends==prior,"marked pinyin protects a crop from Escape and both send actions")
+    bar.ask();bar.sendLesson();bar.escape();clickOutside()
+    check(input.hasMarkedText() && bar.showingExcerpt && bar.current?.id==picture.id && sends==prior,"marked pinyin protects a crop from outside clicks, Escape and both send actions")
     input.insertText("这一步为什么成立？",replacementRange:input.markedRange())
     bar.attachment.performClick(nil);try snapshot("wrong-crop")
+    clickOutside()
+    let restoreCrop=root.subviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="展开原图" && !$0.isHidden}
+    check(restoreCrop != nil && !bar.showingExcerpt && bar.bar.frame.height==78 && bar.current?.id==picture.id && bar.attachment.state == .on && input.string=="这一步为什么成立？","outside click leaves the input, draft and crop consent available")
+    restoreCrop?.performClick(nil)
+    check(bar.showingExcerpt && sends==prior,"restore the crop preview without submitting")
     let removePoint=CGPoint(x:remove.frame.midX,y:remove.frame.midY)
     check(!remove.isHidden && root.hitTest(removePoint)===remove && !remove.frame.intersects(bar.attachment.frame),"the remove icon receives clicks next to the attachment checkbox")
     remove.performClick(nil)
@@ -303,7 +407,10 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     }
     try saveFormula("formula-bar")
     let savedCount=sends
-    bar.field.stringValue="追问草稿";bar.toggleAnswer();try snapshot("collapsed")
+    bar.field.stringValue="追问草稿"
+    bar.collapseIfOutside(CGPoint(x:bar.bar.frame.midX,y:bar.bar.frame.minY+20))
+    check(bar.showingAnswer,"click inside formula keeps the answer expanded")
+    clickOutside();clickOutside();try snapshot("collapsed")
     let details=root.subviews.compactMap{$0 as? NSControl}.filter{!$0.isHidden}
     let movedLabel=details.first{($0 as? NSTextField)?.stringValue=="原文已移动"}
     check(movedLabel != nil && details.allSatisfy{$0.frame.midY==movedLabel?.frame.midY},"status, disclosure, save, attachment and copy actions share one center line")
@@ -591,4 +698,6 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     bar.setWorkspaceHidden(true)
     check(notice?.isVisible==false,"fullscreen also hides the completion message")
     bar.hide()
+    testDocumentClick(on:display)
+    try testHistoryFollowUp(on:display,live:ordinary)
 }

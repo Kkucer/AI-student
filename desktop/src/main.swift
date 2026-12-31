@@ -3,6 +3,8 @@ import Carbon
 import PDFKit
 import ScreenCaptureKit
 
+private let testing=CommandLine.arguments.contains("--smoke-test")
+
 final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
     private lazy var inline=ReadingBar()
     private let link=LocalLink()
@@ -29,6 +31,31 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         if status==nil {pendingPDF=url}else{openPDF(url)}
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
+        if !testing {installMenus()}
+        if let workbench {
+            let host=workbench.appendingPathComponent("Contents/MacOS/Whyboard")
+            if !updateChannel.listenForUpdates(host:host,check:{ [weak self] automatic in
+                guard let self else {return .unavailable}
+                if self.inline.processing || self.link.hasPendingRequests {return .busy}
+                if self.inline.hasUnsentContent {return .draft}
+                if automatic && (self.pdfReader != nil || self.inline.reading) {return .reading}
+                return .closing
+            }) {NSLog("Whyboard: update channel unavailable")}
+            DistributedNotificationCenter.default().addObserver(self,selector:#selector(applyAppearance),name:WorkspaceAppearance.changed,object:nil,suspensionBehavior:.deliverImmediately)
+            DistributedNotificationCenter.default().addObserver(self,selector:#selector(workspaceChanged(_:)),name:ReaderChannel.visibility,object:nil,suspensionBehavior:.deliverImmediately)
+            requestVisibility()
+            applyAppearance()
+        }
+        configureBar();connectEmbedded()
+        guard !testing else {return}
+        installKeys()
+        if let pendingPDF {self.pendingPDF=nil;openPDF(pendingPDF)}else{inline.show()}
+        if CommandLine.arguments.contains("--request-screen-access") {checkCapture()}
+        if CommandLine.arguments.contains("--after-screen-access"),CGPreflightScreenCaptureAccess(){
+            inline.message("已允许录屏。按回车提问，或按 ⌥⇧S 框选。")
+        }
+    }
+    private func installMenus(){
         let menu=NSMenu(),edit=NSMenu()
         for (title,action,key) in [("撤销","undo:","z"),("重做","redo:","Z"),("剪切","cut:","x"),("拷贝","copy:","c"),("粘贴","paste:","v"),("全选","selectAll:","a")] {
             edit.addItem(withTitle:title,action:NSSelectorFromString(action),keyEquivalent:key)
@@ -45,26 +72,6 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         permissionItem=NSMenuItem(title:"屏幕录制权限…",action:#selector(checkCapture),keyEquivalent:"")
         permissionItem.target=self;controls.insertItem(permissionItem,at:3)
         status.menu=controls
-        if let workbench {
-            let host=workbench.appendingPathComponent("Contents/MacOS/Whyboard")
-            if !updateChannel.listenForUpdates(host:host,check:{ [weak self] automatic in
-                guard let self else {return .unavailable}
-                if self.inline.processing || self.link.hasPendingRequests {return .busy}
-                if self.inline.hasUnsentContent {return .draft}
-                if automatic && (self.pdfReader != nil || self.inline.reading) {return .reading}
-                return .closing
-            }) {NSLog("Whyboard: update channel unavailable")}
-            DistributedNotificationCenter.default().addObserver(self,selector:#selector(applyAppearance),name:WorkspaceAppearance.changed,object:nil,suspensionBehavior:.deliverImmediately)
-            DistributedNotificationCenter.default().addObserver(self,selector:#selector(workspaceChanged(_:)),name:ReaderChannel.visibility,object:nil,suspensionBehavior:.deliverImmediately)
-            requestVisibility()
-            applyAppearance()
-        }
-        configureBar();installKeys();connectEmbedded()
-        if let pendingPDF {self.pendingPDF=nil;openPDF(pendingPDF)}else{inline.show()}
-        if CommandLine.arguments.contains("--request-screen-access") {checkCapture()}
-        if CommandLine.arguments.contains("--after-screen-access"),CGPreflightScreenCaptureAccess(){
-            inline.message("已允许录屏。按回车提问，或按 ⌥⇧S 框选。")
-        }
     }
     func applicationWillTerminate(_ notification:Notification){updateChannel.stop()}
     func menuWillOpen(_ menu:NSMenu){
@@ -100,7 +107,11 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         NSApp.appearance=theme.style
         inline.apply(theme)
     }
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {connectEmbedded();inline.show();return true}
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
+        connectEmbedded()
+        if !testing,inline.canvas.pick==nil {inline.show()}
+        return true
+    }
     private func installKeys(){
         var event=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(),{ _,event,context in
@@ -136,7 +147,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         if let front=NSWorkspace.shared.frontmostApplication,front.processIdentifier != getpid(){lastApp=front;readingPDF=false}
     }
     private func configureBar(){
-        if !CommandLine.arguments.contains("--smoke-test") {
+        if !testing {
             do {try store.pruneHistory()}catch{inline.message("无法整理本机历史，请检查记录文件。")}
         }
         inline.embedded=workbench != nil
@@ -372,6 +383,16 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
 if CommandLine.arguments.contains("--check-access") {
     print("Reader: accessibility=\(AXIsProcessTrusted()) screenCapture=\(CGPreflightScreenCaptureAccess())")
     exit(0)
+}
+// Launch Services can race a second launch or a separate copy of the app.
+// Acquire before registering windows, shortcuts or a session. Keep the same
+// inode across launches: the kernel releases the lock even after a crash.
+private let lockRoot = testing ? FileManager.default.temporaryDirectory : try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+private let lockFile = lockRoot.appendingPathComponent("app.whyboard.reader.lock")
+private let readerLock = open(lockFile.path,O_CREAT|O_RDWR|O_EXLOCK|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW,0o600)
+if readerLock<0 {
+    if errno==EWOULDBLOCK {exit(0)}
+    NSLog("Whyboard: could not acquire reader lock");exit(1)
 }
 let app=NSApplication.shared
 let reader=Reader()

@@ -12,13 +12,16 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
     private var session: String?
     private var pendingPage: URL?
     private let readerURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Whyboard 伴读.app")
+    private lazy var readerExecutable = readerURL.appendingPathComponent("Contents/MacOS/Reader").resolvingSymlinksInPath()
+    private lazy var readerID = testing ? Bundle(url:readerURL)?.bundleIdentifier ?? "app.whyboard.reader" : "app.whyboard.reader"
     private let spinner = NSProgressIndicator()
     private let testing = CommandLine.arguments.contains("--smoke-test")
     private lazy var store: WKWebsiteDataStore = testing ? .nonPersistent() : .default()
     private var failed = false
     private var testStartup = false
     private var testRefreshed = false
-    private var launchingReader = false
+    private var readerLaunchCallbacks: [(Bool) -> Void] = []
+    private var launchingReader: Bool { !readerLaunchCallbacks.isEmpty }
     private var closingForUpdate = false
     private var quitting = false
     private var readerStartup: Bool {
@@ -29,8 +32,8 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
     }
     private var readers: [NSRunningApplication] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: "app.whyboard.reader").filter {
-            !$0.isTerminated && $0.executableURL?.path == readerURL.appendingPathComponent("Contents/MacOS/Reader").path
+        NSRunningApplication.runningApplications(withBundleIdentifier: readerID).filter {
+            !$0.isTerminated && $0.executableURL?.resolvingSymlinksInPath().path == readerExecutable.path
         }
     }
     private var runningReader: NSRunningApplication? { readers.first }
@@ -272,24 +275,37 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
             if !success { let alert = NSAlert(); alert.messageText = "未能打开桌面伴读"; alert.runModal() }
         }
     }
-    private func launchReader(afterPermission: Bool = false, _ done: @escaping (Bool) -> Void) {
-        guard !launchingReader, !quitting, !switching, !closingForUpdate else { done(false); return }
-        launchingReader = true
+    private func launchReader(afterPermission: Bool = false, pdf: URL? = nil, _ done: @escaping (Bool) -> Void) {
+        guard !quitting, !switching, !closingForUpdate else { done(false); return }
+        if launchingReader, pdf == nil { readerLaunchCallbacks.append(done); return }
+        // Never route a document or a termination request to a different installation.
+        guard !launchingReader, !NSRunningApplication.runningApplications(withBundleIdentifier: readerID).contains(where: {
+            !$0.isTerminated && $0.executableURL?.resolvingSymlinksInPath().path != readerExecutable.path
+        }) else { done(false); return }
+        readerLaunchCallbacks = [done]
         let options = NSWorkspace.OpenConfiguration()
-        options.createsNewApplicationInstance = runningReader == nil
-        if testing { options.arguments = ["--smoke-test"] }
+        options.createsNewApplicationInstance = false
+        if testing { options.arguments = ["--smoke-test"]; options.activates = false }
         if afterPermission { options.arguments = ["--after-screen-access"] }
-        NSWorkspace.shared.openApplication(at: readerURL, configuration: options) { app, error in
+        let opened: (NSRunningApplication?, Error?) -> Void = { app, error in
             DispatchQueue.main.async {
-                self.launchingReader = false
-                if self.quitting { app?.terminate(); return }
-                done(error == nil && app != nil && self.runningReader?.processIdentifier == app?.processIdentifier)
+                let callbacks = self.readerLaunchCallbacks
+                self.readerLaunchCallbacks = []
+                let ours = app?.executableURL?.resolvingSymlinksInPath().path == self.readerExecutable.path
+                if self.quitting { if ours { app?.terminate() }; return }
+                let success = error == nil && ours && app?.isTerminated == false
+                for callback in callbacks { callback(success) }
             }
+        }
+        if let pdf {
+            NSWorkspace.shared.open([pdf], withApplicationAt: readerURL, configuration: options, completionHandler: opened)
+        } else {
+            NSWorkspace.shared.openApplication(at: readerURL, configuration: options, completionHandler: opened)
         }
     }
     @objc private func readerChanged(_ notice: Notification) {
         guard let app = notice.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              app.bundleIdentifier == "app.whyboard.reader" else { return }
+              app.bundleIdentifier == readerID else { return }
         if notice.name == NSWorkspace.didTerminateApplicationNotification && runningReader == nil {
             readerPage = nil; session = nil
         }
@@ -301,13 +317,8 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         picker.allowedContentTypes = [.pdf]
         picker.beginSheetModal(for: main) { result in
             guard result == .OK, let url = picker.url, !self.quitting, !self.launchingReader else { return }
-            self.launchingReader = true
-            NSWorkspace.shared.open([url], withApplicationAt: self.readerURL, configuration: .init()) { app, error in
-                DispatchQueue.main.async {
-                    self.launchingReader = false
-                    if self.quitting { app?.terminate(); return }
-                    if let error { NSAlert(error: error).runModal() }
-                }
+            self.launchReader(pdf:url) { opened in
+                if !opened { let alert = NSAlert(); alert.messageText = "无法用当前伴读打开 PDF，请检查是否已打开其他版本的伴读。"; alert.runModal() }
             }
         }
     }
@@ -558,8 +569,12 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                         if let data = image?.tiffRepresentation, let png = NSBitmapImageRep(data:data)?.representation(using:.png,properties:[:]) {
                             try? png.write(to:Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("settings-test.png"))
                         }
+                        var firstLaunch: pid_t?
                         self.launchReader { opened in
-                            guard opened else { self.fail("Reader launch before update failed"); return }
+                            if opened { firstLaunch = self.runningReader?.processIdentifier }
+                        }
+                        self.launchReader { opened in
+                            guard opened, let firstLaunch else { self.fail("Concurrent reader launches failed"); return }
                             func checkExit(_ retries:Int) {
                                 if self.readerPage == nil && retries > 0 {
                                     DispatchQueue.main.asyncAfter(deadline:.now()+0.05) { checkExit(retries-1) }; return
@@ -575,7 +590,13 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                                     }
                                 }
                             }
-                            checkExit(100)
+                            self.launchReader { reopened in
+                                guard reopened, self.readers.count == 1, self.runningReader?.processIdentifier == firstLaunch else {
+                                    self.fail("Reopening created another reader"); return
+                                }
+                                print("PASS concurrent requests and reopening reuse the same reader process")
+                                checkExit(100)
+                            }
                         }
                     }
                 } else { NSApp.terminate(nil) }

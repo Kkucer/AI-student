@@ -32,6 +32,8 @@ desktop/build/update-test desktop/build/Whyboard.app "$v" "desktop/build/release
 bash desktop/workbench/publish.sh
 ```
 
+涉及原生伴读或工作台改动时，还要用上一版签名应用的隔离副本验证安装。将上面的 `update-test` 第一个参数替换为旧版副本路径，在 DMG 路径后加 `--restart`，确认更新器要求重启并能保留备份。
+
 `publish.sh` 将 DMG、SHA-256 校验值、源码提交号、可选的 `desktop/releases/版本号.md` 更新说明和发布工作流推到独立的版本分支。GitHub Actions 以源码提交为目标创建 `v版本号` Release，并附上安装包和校验值。确认 Release 后可用 `desktop/build/update-test desktop/build/Whyboard.app "$v" --remote` 测试在线检查、下载、签名验证和临时目录中的替换。发布脚本拒绝覆盖既有版本。
 
 ## 窗口和阅读测试

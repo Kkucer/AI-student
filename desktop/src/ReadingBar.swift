@@ -307,10 +307,14 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     private var manuallyPlaced=false
     private var placing=false
     private var history=[Object]()
+    private var lastTurn:(id:String,session:String)?
     var recall:()throws->[LocalStore.Entry] = {[]}
     private var entries=[LocalStore.Entry]()
     private(set) var recallIndex:Int?
     private var beforeRecall:CGRect?
+    private var liveDraft="",recallDrafts=[String:String]()
+    private var recallHistory=[Object]()
+    private var recallCollapsed=false
     private var generation=0
     private var busy=false {didSet{refreshAction()}}
     private var monitors=[Any]()
@@ -337,7 +341,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     private var savedLessonScope:String?
     var processing:Bool { busy || generating || savingNote || pairing }
     var hasUnsentContent:Bool {
-        composing || editing || canvas.pick != nil || attaching || !(field.currentEditor()?.string ?? field.stringValue).isEmpty ||
+        composing || editing || canvas.pick != nil || attaching || !liveDraft.isEmpty || !recallDrafts.isEmpty || !(field.currentEditor()?.string ?? field.stringValue).isEmpty ||
             (current != nil && canvas.answer == nil && current?.id != savedLessonScope)
     }
     var reading:Bool { current != nil || recallIndex != nil || bar.isKeyWindow || permissionIssue }
@@ -426,6 +430,19 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         scroll.drawsBackground=false;scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.isHidden=true;root.addSubview(scroll)
         hint()
         guard monitorMovement else {return}
+        // A nonactivating panel can stay open while another app is already key.
+        // Global events cover other apps; local events cover our own PDF window.
+        let clicks:NSEvent.EventTypeMask=[.leftMouseDown,.rightMouseDown,.otherMouseDown]
+        if let monitor=NSEvent.addGlobalMonitorForEvents(matching:clicks,handler:{[weak self] event in
+            self?.collapseIfOutside(event.cgEvent?.unflippedLocation ?? event.locationInWindow)
+        }) {monitors.append(monitor)}
+        if let monitor=NSEvent.addLocalMonitorForEvents(matching:clicks,handler:{[weak self] event in
+            if let self,let window=event.window,window !== self.bar,window !== self.bubble,window !== self.layer,
+               window.parent !== self.bar,window.level.rawValue<NSWindow.Level.statusBar.rawValue {
+                self.collapseIfOutside(window.convertPoint(toScreen:event.locationInWindow))
+            }
+            return event
+        }) {monitors.append(monitor)}
         if let monitor=NSEvent.addGlobalMonitorForEvents(matching:[.scrollWheel,.leftMouseDragged,.otherMouseDragged,.magnify],handler:{[weak self] event in
             self?.movementEvent(event)
         }) {monitors.append(monitor)}
@@ -454,7 +471,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     }
     private func refreshAction(){
         let waiting=busy || pairing
-        submit.isEnabled = !waiting && (editing || permissionIssue || recallIndex != nil || !field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty);submit.isHidden=waiting
+        submit.isEnabled = !waiting && (editing || permissionIssue || !field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty);submit.isHidden=waiting
         unfold.processing=waiting || generating
         lesson.isHidden=editing || recallIndex != nil || permissionIssue
         lesson.isEnabled = !waiting && !generating
@@ -467,10 +484,10 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         let width=max(60,(lesson.isHidden ? recentButton : lesson).frame.minX-field.frame.minX-8)
         if field.frame.width != width {field.frame.size.width=width}
         if waiting && !canvas.paused {spinner.startAnimation(nil)}else{spinner.stopAnimation(nil)}
-        let needsPair=current != nil && !connected && !embedded
+        let needsPair=(current != nil || recallIndex != nil) && !connected && !embedded
         recentButton.isEnabled = !waiting && !editing && !permissionIssue
-        let icon=recallIndex != nil ? "xmark" : editing ? "checkmark" : permissionIssue ? "gearshape" : needsPair ? "link" : "arrow.up"
-        let label=recallIndex != nil ? "返回当前问答  Esc" : editing ? "应用文字修改，暂不发送" : permissionIssue ? "打开屏幕录制设置" : needsPair ? "核对配对码，暂不发送原文" : current==nil || current?.wholeScreen==true ? "识别当前屏幕并发送文字  ↩" : "发送你的问题  ↩"
+        let icon=editing ? "checkmark" : permissionIssue ? "gearshape" : needsPair ? "link" : "arrow.up"
+        let label=editing ? "应用文字修改，暂不发送" : permissionIssue ? "打开屏幕录制设置" : needsPair ? "核对配对码，暂不发送原文" : recallIndex != nil ? "追问这条记录，不读屏  ↩" : current==nil || current?.wholeScreen==true ? "识别当前屏幕并发送文字  ↩" : "发送你的问题  ↩"
         let copy=transcription != nil
         review.isHidden=waiting || current==nil || current?.wholeScreen==true || (!copy && !editing && (canvas.answer != nil || current?.lines.isEmpty==true || attaching)) || recallIndex != nil
         review.title=copy ? " 复制 LaTeX" : editing ? " 取消修改" : " 校对文字"
@@ -487,7 +504,6 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     }
     func controlTextDidChange(_ obj:Notification){
         guard obj.object as? NSControl === field else {return}
-        if recallIndex != nil {endRecall()}
         refreshAction()
         resizeDraft()
     }
@@ -502,7 +518,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
             if event.keyCode==125,recallIndex != nil {browse(-1);return true}
         }
         if control===field,commandSelector == #selector(NSResponder.deleteBackward(_:)),textView.string.isEmpty,
-           !removeSelection.isHidden,canvas.answer==nil,!busy,!pairing,!editing {
+           recallIndex==nil,!removeSelection.isHidden,canvas.answer==nil,!busy,!pairing,!editing {
             if let event=NSApp.currentEvent,event.type == .keyDown,event.isARepeat {return true}
             discardSelection();return true
         }
@@ -523,9 +539,10 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         return view
     }
     private func loadRecent()->Bool {
-        guard !busy,!pairing,!editing,!permissionIssue else {return false}
+        guard !busy,!pairing,!editing,!permissionIssue,!composing else {return false}
         if recallIndex != nil {return true}
         do {entries=Array(try recall().prefix(LocalStore.limit))}catch{message("无法读取本机记录。");return false}
+        recallDrafts=recallDrafts.filter{ id,_ in entries.contains{$0.id==id} }
         guard !entries.isEmpty else {message("还没有伴读记录。");return false}
         return true
     }
@@ -538,7 +555,8 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         for (index,item) in entries.enumerated(){
             let time=date.string(from:Date(timeIntervalSince1970:item.timestamp))
             let title=item.question.isEmpty ? item.source : item.question.components(separatedBy:.newlines).joined(separator:" ")
-            let row=menu.addItem(withTitle:"\(time)   \(title.prefix(24))"+(title.count>24 ? "…" : ""),action:#selector(openRecent(_:)),keyEquivalent:"")
+            let draft=recallDrafts[item.id]==nil ? "" : " · 草稿"
+            let row=menu.addItem(withTitle:"\(time)   \(title.prefix(24))"+(title.count>24 ? "…" : "")+draft,action:#selector(openRecent(_:)),keyEquivalent:"")
             row.target=self;row.tag=index;row.toolTip=item.source+"\n"+item.question
             if recallIndex==index {row.state = .on}
         }
@@ -552,27 +570,40 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         guard loadRecent() else {return}
         showEntry(min((recallIndex ?? -1)+delta,entries.count-1))
     }
+    private func storeRecallDraft(){
+        guard let index=recallIndex else {return}
+        let text=field.currentEditor()?.string ?? field.stringValue
+        recallDrafts[entries[index].id]=text.isEmpty ? nil : text
+    }
     private func showEntry(_ index:Int){
         guard entries.indices.contains(index) else {endRecall();return}
-        if recallIndex==nil {beforeRecall=bar.frame}
-        recallIndex=index;refreshAction()
+        if recallIndex==nil {beforeRecall=bar.frame;liveDraft=field.currentEditor()?.string ?? field.stringValue}
+        else {storeRecallDraft()}
+        recallIndex=index;recallCollapsed=false
+        recallHistory=entries[index].conversation(in:entries)
+        field.stringValue=recallDrafts.removeValue(forKey:entries[index].id) ?? ""
+        hint();displayEntry();focusDraft()
+    }
+    private func displayEntry(){
+        guard let index=recallIndex else {return}
         let item=entries[index],data=item.annotation
         let drawing=(data["diagram"] as? Object).flatMap{try? JSONSerialization.data(withJSONObject:$0)}.flatMap{try? JSONDecoder().decode(Annotation.Diagram.self,from:$0)}
         let quote=item.latex.isEmpty ? item.quote : item.quote.replacingOccurrences(of:item.latex,with:"").trimmingCharacters(in:.whitespacesAndNewlines)
         if historyView==nil {historyView=makePage()}
         historyView?.display(item.latex,message:data["message"] as? String ?? item.explanation,steps:data["steps"] as? [String] ?? [],diagram:drawing,question:item.question,answer:item.answer,quote:quote)
-        message("\(index+1) / \(entries.count)   ·   ⌥↑↓ 翻看   Esc 返回   ·   \(item.source)",sticky:true)
-        focusDraft()
+        preview()
     }
     private func endRecall(){
         guard recallIndex != nil else {return}
-        recallIndex=nil;entries=[];historyView?.isHidden=true;historyView?.display("")
+        storeRecallDraft()
+        recallIndex=nil;recallCollapsed=false;recallHistory=[];entries=[];historyView?.isHidden=true;historyView?.display("")
+        field.stringValue=liveDraft;liveDraft=""
         if let beforeRecall {placing=true;bar.setFrame(beforeRecall,display:true);placing=false}
-        beforeRecall=nil;refreshAction()
+        beforeRecall=nil;hint()
         preview()
     }
     private func hint(){
-        let text=current==nil || (current?.wholeScreen==true && canvas.answer==nil) ? "直接问当前屏幕" : current?.wholeScreen==true ? "继续问当前屏幕" : current?.automatic==true ? "继续问当前页" : canvas.answer==nil ? "想了解这段里的什么？" : "继续问 · Esc 清除选区"
+        let text=recallIndex != nil ? "继续追问这条记录" : current==nil || (current?.wholeScreen==true && canvas.answer==nil) ? "直接问当前屏幕" : current?.wholeScreen==true ? "继续问当前屏幕" : current?.automatic==true ? "继续问当前页" : canvas.answer==nil ? "想了解这段里的什么？" : "继续问 · Esc 清除选区"
         // AppKit draws the hint in the same field as the marked (uncommitted) text.
         // An independent label remains visible until the first committed edit.
         if field.placeholderAttributedString?.string != text {
@@ -589,13 +620,23 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         bubble.setFrameTopLeftPoint(CGPoint(x:bar.frame.minX+6,y:bar.frame.maxY-6))
         bar.orderOut(nil);layer.orderOut(nil);bubble.orderFrontRegardless();canvas.toolbar=bubble.frame
     }
+    func collapseIfOutside(_ point:CGPoint){
+        // Leave the draft visible without reclaiming focus from the clicked document.
+        guard bar.isVisible,!bubble.isVisible,!workspaceHidden,canvas.pick==nil,!composing,!editing,!bar.frame.contains(point) else {return}
+        hints.dismiss()
+        if recallIndex != nil {recallCollapsed=true;statusText(status.stringValue);return}
+        guard !collapsed,canvas.answer != nil || showingExcerpt || busy else {return}
+        collapsed=true
+        statusText(status.stringValue)
+    }
     private func syncOverlay(){
         guard canvas.pick==nil else {return}
         if (onPaper || canvas.drawMarks) && canvas.answer != nil && !busy && !collapsed && anchored && !workspaceHidden && !bubble.isVisible && recallIndex==nil {layer.orderFrontRegardless()}
         else {layer.orderOut(nil)}
     }
     @objc func toggleAnswer(){
-        guard canvas.answer != nil,!busy,recallIndex==nil else {return}
+        if recallIndex != nil {recallCollapsed.toggle();statusText(status.stringValue);return}
+        guard canvas.answer != nil || excerpt.image != nil,!busy,!editing,recallIndex==nil else {return}
         collapsed.toggle();refreshAction();preview();focusDraft()
     }
     @objc func togglePlacement(){
@@ -628,8 +669,11 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     }
     private func statusText(_ text:String){
         let answered=canvas.answer != nil && recallIndex==nil && !editing && !busy && !pairing
+        let hiddenCrop=collapsed && canvas.answer==nil && excerpt.image != nil && recallIndex==nil && !editing && !busy && !pairing
         let canPlace=answered && anchored && (onPaper || (transcription==nil && canvas.answer?.body.contains("$")==false && canvas.answer?.body.contains("\\")==false))
-        for (item,visible,title,icon) in [(disclosure,answered,collapsed ? "展开回答" : "收起回答",collapsed ? "chevron.down" : "chevron.up"),(placement,canPlace,onPaper ? "移回框内" : "写到屏幕",onPaper ? "text.bubble" : "pencil.tip")] {
+        let recalling=recallIndex != nil
+        let disclosureTitle=recalling ? (recallCollapsed ? "展开记录" : "收起记录") : hiddenCrop ? "展开原图" : collapsed ? "展开回答" : "收起回答"
+        for (item,visible,title,icon) in [(disclosure,recalling || answered || hiddenCrop,disclosureTitle,(recalling ? recallCollapsed : collapsed) ? "chevron.down" : "chevron.up"),(placement,canPlace,onPaper ? "移回框内" : "写到屏幕",onPaper ? "text.bubble" : "pencil.tip")] {
             item.isHidden = !visible
             guard visible else {continue}
             let ink=theme.map{WorkspaceAppearance.color($0.ink)} ?? .labelColor
@@ -640,11 +684,11 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         status.stringValue=text;status.toolTip=text;status.isHidden=text.isEmpty || (answered && text=="回答")
         let detail=recallIndex==nil && !editing && !text.isEmpty && !pairing
         formula?.isHidden = busy || collapsed || !detail || formula?.hasContent != true
-        historyView?.isHidden = recallIndex==nil
-        excerpt.isHidden = !detail || canvas.answer != nil || excerpt.image==nil
+        historyView?.isHidden = !recalling || recallCollapsed
+        excerpt.isHidden = collapsed || !detail || canvas.answer != nil || excerpt.image==nil
         let area=current?.crop?.area ?? .zero
         let imageHeight:CGFloat=showingExcerpt ? min(184,max(50,(bar.frame.width-36)*area.height/max(1,area.width))) : 0
-        let page=recallIndex != nil ? historyView : showingAnswer ? formula : nil
+        let page=recalling && !recallCollapsed ? historyView : showingAnswer ? formula : nil
         let footer:CGFloat=answered && (showingAnswer || (canPlace && !review.isHidden && !attachment.isHidden)) ? 32 : 0
         let compactNote=footer==0 && !review.isHidden && !attachment.isHidden
         note.frame.size.width=compactNote ? 64 : 96
@@ -680,16 +724,16 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         row.frame=CGRect(x:0,y:height-50-growth,width:width,height:50+growth)
         field.frame.size.height=lineHeight+growth
         let detailTop=height-growth
-        removeSelection.isHidden = !answered && (current?.automatic != false || recallIndex != nil || pairing || text.isEmpty)
-        removeSelection.setAccessibilityLabel(answered ? "清除本轮问答" : "移除选区")
-        removeSelection.hint=answered ? "清除本轮问答和选区，保留输入内容与历史记录  Esc" : busy ? "清除本轮选区，已发出的请求无法撤回" : editing ? "放弃校对并移除选区" : "移除选区，保留输入内容  Esc"
+        removeSelection.isHidden = !recalling && !answered && (current?.automatic != false || pairing || text.isEmpty)
+        removeSelection.setAccessibilityLabel(recalling ? "返回当前问答" : answered ? "清除本轮问答" : "移除选区")
+        removeSelection.hint=recalling ? "返回当前问答  Esc" : answered ? "清除本轮问答和选区，保留输入内容与历史记录  Esc" : busy ? "清除本轮选区，已发出的请求无法撤回" : editing ? "放弃校对并移除选区" : "移除选区，保留输入内容  Esc"
         removeSelection.frame.origin=CGPoint(x:rect.width-42,y:detailTop-73)
         var end=removeSelection.isHidden ? rect.width-16 : removeSelection.frame.minX-4
         if !review.isHidden {review.frame.origin.x=end-review.frame.width;end=review.frame.minX-4}
         if !attachment.isHidden {attachment.frame.origin.x=end-attachment.frame.width;end=attachment.frame.minX-5}
         if footer>0 {note.frame.origin=CGPoint(x:rect.width-110,y:7)}
         else if answered {note.frame.origin=CGPoint(x:end-note.frame.width,y:detailTop-73);end=note.frame.minX-4}
-        let start:CGFloat=canPlace ? 198 : answered ? 108 : 18
+        let start:CGFloat=canPlace ? 198 : disclosure.isHidden ? 18 : 108
         // NSTextField draws from the top of its cell; buttons center their titles.
         let center=detailTop-59
         status.frame=NSRect(x:start,y:0,width:max(0,end-start),height:status.intrinsicContentSize.height)
@@ -710,6 +754,10 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     }
     @objc private func changeAttachment(){refreshAction();preview();focusDraft()}
     private func preview(){
+        if let index=recallIndex {
+            messageID+=1
+            statusText("\(index+1) / \(entries.count)  ·  Esc 返回  ·  \(entries[index].question)");return
+        }
         guard let scope=current else {statusText("");return}
         if canvas.answer != nil && !attaching {
             messageID+=1
@@ -736,6 +784,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         message("已识别 \(scope.lines.count) 行  ·  \(action)",sticky:true)
     }
     func connectionReady(){
+        if recallIndex != nil {preview();return}
         if current != nil && canvas.answer==nil && !busy && !editing && recallIndex==nil {preview()}
     }
     private var beforeReview:CGRect?
@@ -824,7 +873,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         hints.dismiss()
         guard !workspaceHidden else {restorePanel=bar;return}
         let display=display ?? screen,frame=display.visibleFrame
-        let page=recallIndex != nil ? historyView : showingAnswer ? formula : nil
+        let page=recallIndex != nil && !recallCollapsed ? historyView : showingAnswer ? formula : nil
         let width=min(page?.preferredWidth ?? barWidth,frame.width-16)
         let folded=bubble.isVisible;bubble.orderOut(nil)
         if folded {
@@ -858,6 +907,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     @objc func hide(){hints.dismiss();restorePanel=nil;clear();bar.orderOut(nil);bubble.orderOut(nil);notice.orderOut(nil)}
     @objc private func pick(){selectRegion()}
     @objc private func discardSelection(){
+        if recallIndex != nil {escape();return}
         guard current?.automatic==false || canvas.answer != nil,recallIndex==nil else {return}
         let cursor=field.currentEditor()?.selectedRange
         clear()
@@ -920,7 +970,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         permissionIssue=false
         anchored=false;screenPreview=false;collapsed=false;onPaper=false;attachment.state = .off;formula?.display("");excerpt.image=nil
         if pairing {pairing=false;cancelPairing()}
-        generation+=1;movementCheck=nil;busy=false;canvas.pick=nil;canvas.scope=nil;canvas.answer=nil;canvas.paper=nil;history=[]
+        generation+=1;movementCheck=nil;busy=false;canvas.pick=nil;canvas.scope=nil;canvas.answer=nil;canvas.paper=nil;history=[];lastTurn=nil
         layer.level = .floating;layer.ignoresMouseEvents=true;layer.orderOut(nil);messageID+=1;statusText("");hint()
         if let position=originalPosition {originalPosition=nil;bar.setFrameTopLeftPoint(position)}
     }
@@ -956,6 +1006,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     // from a different Space, or a request reconnected after a disconnect.
     func readForQuestion(_ question:String,on display:NSScreen,purpose:Purpose = .question,read:@escaping()async throws->(ReadingScope,Paper?)?){
         let previous=current?.automatic==true && anchored ? history : []
+        let previousTurn=lastTurn,previousSource=current?.source,previousLocation=current?.location
         let revision=connectionRevision
         clear();prepare(display);let ticket=generation
         busy=true;anchored=true;message(purpose == .lesson ? "正在本机识别画面…" : "正在本机识别当前画面，仅发送文字…",sticky:true)
@@ -973,7 +1024,10 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
                 anchored=false;message("无法提取可用文字，请框选需要看的部分。",sticky:true);return
             }
             scope.automatic=true
-            canvas.scope=scope;canvas.paper=paper;history=previous;hint()
+            if !previous.isEmpty,previousSource?.key==scope.source.key,previousSource?.title==scope.source.title,previousLocation==scope.location {
+                history=previous;lastTurn=previousTurn
+            }
+            canvas.scope=scope;canvas.paper=paper;hint()
             if purpose == .question {submitQuestion(question,scope:scope)}
             else if scope.wholeScreen {screenPreview=true;refreshAction();preview()}
             else {sendLesson()}
@@ -1079,7 +1133,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
                 self.notifyLesson(error ?? "讲解未保存，请重试。");return
             }
             if self.current?.id == scope.id {self.savedLessonScope=scope.id}
-            if !self.composing,self.current?.id==scope.id && self.field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)==prompt {
+            if self.recallIndex==nil,!self.composing,self.current?.id==scope.id && self.field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)==prompt {
                 self.field.stringValue="";self.refreshAction();self.statusText(self.status.stringValue)
             }
             self.notifyLesson("讲解已生成，可在 Whyboard 查看")
@@ -1087,7 +1141,6 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     }
     @objc func ask(){
         guard !busy,!pairing,!workspaceHidden,!composing else {return}
-        if recallIndex != nil {endRecall();return}
         if editing {applyReview();return}
         if permissionIssue {
             if CGPreflightScreenCaptureAccess(){captureAccessReady()}
@@ -1097,11 +1150,54 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         let question=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !question.isEmpty else {bar.makeFirstResponder(field);return}
         guard question.utf16.count<=2000 else {message("请将问题缩短至 2000 字以内。");return}
+        if let index=recallIndex {askFromHistory(question,about:entries[index]);return}
         guard let scope=current,!scope.automatic else {
             guard connected else {connect();return}
             prepareScope(question,.question);return
         }
         submitQuestion(question,scope:scope)
+    }
+    private func askFromHistory(_ question:String,about item:LocalStore.Entry){
+        guard !Annotation.requestsInk(question) else {message("历史记录没有原文位置，请重新框选后标注。");return}
+        guard connected else {connect();return}
+        // The saved text has no current screen coordinates. Never consult the live
+        // selection, attachment checkbox or screen capture path for this request.
+        var text=item.quote.trimmingCharacters(in:.whitespacesAndNewlines)
+        if !item.latex.isEmpty,!text.contains(item.latex) {text=([item.latex,text].filter{!$0.isEmpty}).joined(separator:"\n")}
+        let turns=recallHistory
+        if text.isEmpty {text=turns.isEmpty ? item.question : "未保存原文，请参考历史问答。"}
+        guard !text.isEmpty,text.utf16.count<=12000 else {message("这条记录的原文无法使用，请重新框选。");return}
+        let scope=ReadingScope(source:Source(title:item.source,url:nil),location:item.location,lines:[.init(text:text,rect:.zero)])
+        let ticket=generation
+        busy=true;recallCollapsed=false;message("正在追问这条记录…",sticky:true)
+        send(scope.request(question,history:turns)){[weak self] value,error in
+            guard let self,self.generation==ticket else {return}
+            self.busy=false
+            let active=self.recallIndex.map{self.entries[$0].id==item.id} ?? false
+            guard let result=Annotation(value,scope:scope),let annotation=value as? Object else {
+                self.message(error ?? "未能读取回复，请重试。");return
+            }
+            let session=item.session.isEmpty ? item.id : item.session
+            let next=LocalStore.Entry(source:item.source,question:question,quote:item.quote,answer:"",explanation:result.explanation,
+                timestamp:Date().timeIntervalSince1970,latex:item.latex,annotation:annotation,session:session,parent:item.id,
+                documentKey:item.documentKey,location:item.location)
+            if active {
+                if !self.composing,self.field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)==question {self.field.stringValue=""}
+                // The oldest record can age out of the journal during this very exchange.
+                self.recallHistory=Array((turns+next.turns).suffix(8))
+                self.entries.insert(next,at:0);self.entries=Array(self.entries.prefix(LocalStore.limit))
+                self.recallIndex=0;self.hint();self.displayEntry()
+            }else{
+                if self.recallDrafts[item.id]?.trimmingCharacters(in:.whitespacesAndNewlines)==question {self.recallDrafts[item.id]=nil}
+                self.preview()
+            }
+            let record:Object=["id":next.id,"session":session,"parent":item.id,"key":item.documentKey,"title":item.source,
+                "loc":item.location,"text":question,"quote":item.quote,"ai":result.explanation,"annotation":annotation,"latex":item.latex]
+            self.save(record){[weak self] ok in
+                if !ok {self?.message("追问未保存，请检查本机记录。")}
+                else if !active {self?.notifyLesson("追问已完成，可在最近问答查看")}
+            }
+        }
     }
     private func submitQuestion(_ question:String,scope:ReadingScope){
         // Retained ink is for reading only; never reuse unverified positions.
@@ -1113,6 +1209,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
             message("请勾选「附框选图」再发送，避免误读。",sticky:true);return
         }
         guard connected else {connect();return}
+        if !scope.automatic {collapsed=false}
         let ticket=generation;busy=true;message(attached ? "AI 正在阅读框内原图…" : scope.wholeScreen ? "AI 正在阅读屏幕文字…" : "AI 正在阅读选区文字…",sticky:true)
         if anchored && canvas.paper==nil && !Annotation.prefersPanel(question) {
             samplePaper?(scope,layer.screen ?? screen){ [weak self] paper in
@@ -1145,13 +1242,16 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
             let located = !scope.wholeScreen || !result.targets.isEmpty
             let draw=mark && !Annotation.prefersPanel(question) && result.style != .none && !result.targets.isEmpty
             let place=self.anchored && (located || writing) && (draw || writing || brief) ? self.canvas.freeSpace(for:result,toolbar:self.compactToolbar)?.rect : nil
-            self.collapsed=false;self.canvas.drawMarks=draw
+            self.canvas.drawMarks=draw
             self.present(result,latex:latex,at:place)
             self.refreshAction()
             self.messageID+=1;self.hint();self.preview()
             if writing && place==nil && !draw && self.anchored {self.notifyLesson("没有合适的落笔位置，回答已放在框内")}
             if mark && !self.anchored {self.message("原文已移动，未落笔。标注请重新框选。",sticky:true)}
             var record=(self.current ?? scope).record(question,answer:result.explanation)
+            let id=UUID().uuidString,session=self.lastTurn?.session ?? scope.id
+            record["id"]=id;record["session"]=session;record["parent"]=self.lastTurn?.id ?? ""
+            self.lastTurn=(id,session)
             record["latex"]=self.transcription
             if let content=value as? Object {record["annotation"]=content}
             self.save(record){ [weak self] ok in

@@ -71,6 +71,11 @@ import WebKit
                 if(input.cropPng?.startsWith('iVBORw0KGgo') && !input.lines.length && input.mode==='annotate'){
                   return Response.json({kind:'annotation',style:'underline',lines:[],regions:[{left:10,top:20,right:980,bottom:980}],latex:String.raw`\\int_0^1 x^2\\,dx`,message:'上限为 1。'});
                 }
+                if(input.question==='从第二问继续'){
+                  if(input.mode!=='annotate' || input.screen || input.cropPng || input.lines.join('')!=='先算点积\\n再除以标准差' ||
+                    input.history.map(t=>t.role+':'+t.content).join('|')!=='user:高亮关键步骤|assistant:缩放控制方差。|user:为什么这样做？|assistant:缩放控制方差。')throw Error('unexpected history context');
+                  return Response.json({kind:'annotation',style:'none',lines:[],message:'从第二问接着解释。'});
+                }
                 if(url!=='/api/whyboard'||input.action!=='reading'||input.mode!=='annotate'||input.lines.join('|')!=='先算点积|再除以标准差')throw Error('unexpected request');
                 const knowledge={match:input.topics.findIndex(n=>n.includes('缩放点积'))+1,title:'缩放点积',subject:'计算机'};
                 if(input.screen===true && !input.cropPng)return Response.json({kind:'annotation',style:'none',lines:[2],message:'当前屏幕的第二行是缩放。',knowledge});
@@ -81,6 +86,9 @@ import WebKit
             // Keep this socket test offscreen while it awaits replies. Keyboard focus
             // and visible panels are exercised separately in AnnotationsTest.
             let bar=ReadingBar(monitorMovement:false)
+            let journal=LocalStore(directory:FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+            defer {try? FileManager.default.removeItem(at:journal.directory)}
+            bar.recall={try journal.entries()};bar.save={try! journal.record($0);$1(true)}
             var replyCount=0
             bar.connected=true;bar.send={request,reply in link.send(request){value,error in
                 if let error {print("Mock response error:",error)}
@@ -184,6 +192,13 @@ import WebKit
             _=try await main.evaluateJavaScript("[...document.querySelectorAll('.bk-note-row')].find(n=>n.innerText.includes('缩放点积')).click()")
             try await wait(main,"document.querySelector('.bk-document')?.innerText.includes('缩放控制方差。') && document.querySelector('.bk-document')?.innerText.includes('方差回到一。')")
             print("PASS note button saves once and next turn appends to the same notebook in the main library")
+            let saved=try journal.entries(),before=replyCount
+            guard let selected=saved.firstIndex(where:{$0.question=="为什么这样做？"}) else {return fail("Missing history turn")}
+            bar.browse(selected+1);bar.field.stringValue="从第二问继续";bar.ask()
+            for _ in 0..<80 where replyCount==before {try await Task.sleep(nanoseconds:50_000_000)}
+            let resumed=try journal.entries()
+            guard replyCount==before+1,bar.recallIndex==0,resumed.first?.parent==saved[selected].id,resumed.first?.explanation=="从第二问接着解释。" else {return fail("Unexpected paired history reply")}
+            print("PASS paired WebKit history follow-up resumes a saved turn without later messages, current screen text or images")
             bar.hide()
             print("PASS native input → hidden paired WebKit → mock model → highlight only on explicit first turn")
             try await send(["op":"save","records":[clip],"title":title,"subject":"数学","graph":false,"concepts":"方差"])
