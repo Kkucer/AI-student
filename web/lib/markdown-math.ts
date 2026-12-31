@@ -1,6 +1,13 @@
 // Match Markdown code before math and keep escaped dollar signs inside formulas.
 const tokens = /^ {0,3}(\x60{3,})(?!\x60)[^\r\n]*\r?\n[\s\S]*?(?:^ {0,3}\1\x60*[ \t]*(?=\r?$)|(?![\s\S]))|^ {0,3}(~{3,})(?!~)[^\r\n]*\r?\n[\s\S]*?(?:^ {0,3}\2~*[ \t]*(?=\r?$)|(?![\s\S]))|(?<![\\\x60])(\x60+)(?!\x60)[\s\S]*?(?<!\x60)\3(?!\x60)|(?<![\\$])\$\$(?!\$)([ \t]*\r?\n(?:(?!\r?\n[ \t]*\r?\n)(?:\\[^\r\n]|[^$\\]))+?)\$\$(?=[ \t]*\r?$)|(?<![\\$])\$\$(?!\$)((?:\\[^\r\n]|[^$\\\r\n])+?)\$\$(?!\$)|(?<![\\$])\$(?![\s$])(?:\\[^\r\n]|[^$\x60\\\r\n])+?(?<!\s)\$(?!\$)|(?<!\\)\\\[((?:(?!\n[ \t]*\r?\n)[\s\S])*?)(?<!\\)\\\]|(?<!\\)\\\(((?:(?!\n[ \t]*\r?\n)[\s\S])*?)(?<!\\)\\\)|(?<![\\$])(\$\$)(?!\$)/gm;
 
+// Some replies contain the two characters "\n" around display math. Only
+// unwrap a matched pair: a global replacement would corrupt \ne, \nu, etc.
+function displayBody(body:string) {
+  const wrapped = /^\s*(?:\\r)?\\n([\s\S]+?)(?<!\\)(?:\\r)?\\n\s*$/.exec(body);
+  return wrapped?.[1].trim() || body;
+}
+
 function displayLayout(source: string, start: number, end: number, body: string, multiline: boolean, newline: string) {
   const lineStart = start === 0 ? 0 : source.lastIndexOf("\n", start - 1) + 1;
   const lineEnd = source.indexOf("\n", end);
@@ -35,7 +42,10 @@ export function normalizeMarkdownMath(source: string, recoverIncomplete = false)
     let replacement = original;
     if (inline?.trim()) replacement = "$" + inline.trim().replace(/\r?\n[ \t]*/g, " ") + "$";
     const formula = display ?? compact ?? multiline;
-    if (formula?.trim()) replacement = displayLayout(source, start, start + original.length, formula, multiline !== undefined, newline) ?? original;
+    if (formula?.trim()) {
+      const body=displayBody(formula);
+      replacement = displayLayout(source, start, start + original.length, body, multiline !== undefined && body===formula, newline) ?? original;
+    }
     // An open flow marker otherwise consumes the rest of the document as math.
     if (recoverIncomplete && unclosed) replacement = "\\$\\$";
     result.push(source.slice(end, start), replacement);
@@ -54,7 +64,8 @@ export function labelParts(source:string) {
   for (const match of source.matchAll(tokens)) {
     const [raw, , , , multiline, compact, display, inline, unclosed]=match;
     if (unclosed || (!raw.startsWith("$") && display === undefined && inline === undefined)) continue;
-    const tex=(inline ?? display ?? compact ?? multiline ?? (raw.startsWith("$") ? raw.slice(1,-1) : "")).trim();
+    const block=display ?? compact ?? multiline;
+    const tex=(block===undefined ? inline ?? raw.slice(1,-1) : displayBody(block)).trim();
     if (!tex) continue;
     plain(source.slice(end,match.index));
     parts.push({text:tex,math:true});
@@ -73,7 +84,8 @@ export function mathRanges(source:string) {
   return Array.from(source.matchAll(tokens)).flatMap(match=>{
     const [raw, , , , multiline, compact, display, inline, unclosed]=match;
     if(unclosed || (!raw.startsWith("$") && display===undefined && inline===undefined))return [];
-    const tex=(inline ?? display ?? compact ?? multiline ?? raw.slice(1,-1)).trim();
+    const block=display ?? compact ?? multiline;
+    const tex=(block===undefined ? inline ?? raw.slice(1,-1) : displayBody(block)).trim();
     return tex ? [{start:match.index,end:match.index+raw.length,tex,display:display!==undefined||compact!==undefined||multiline!==undefined}] : [];
   });
 }

@@ -146,6 +146,25 @@ test("格式化行内和独立公式，保留相邻正文、列表和代码",()=
   }
 });
 
+test("独立公式还原成对的转义换行，保留 LaTeX 命令、源码位置和代码",()=>{
+  const {normalizeMarkdownMath,labelParts,mathRanges}=require("../lib/markdown-math.ts");
+  const tex=String.raw`e^{i\theta}=\cos\theta+i\sin\theta,\quad x\ne y`;
+  for(const nl of [String.raw`\n`,String.raw`\r\n`]){
+    const formula="$$"+nl+tex+nl+"$$";
+    const original="得到："+formula+"。";
+    const pretty=normalizeMarkdownMath(original,true);
+    assert.equal(pretty,"得到：\n\n$$\n"+tex+"\n$$\n\n。");
+    assert.equal(normalizeMarkdownMath(pretty,true),pretty);
+    assert.equal(labelParts(original)[1].text,tex);
+    assert.deepEqual(mathRanges(original),[{start:3,end:3+formula.length,tex,display:true}]);
+    assert.match(require("katex").renderToString(mathRanges(original)[0].tex,{throwOnError:true}),/katex-html/);
+    const code="`"+formula+"`\n\n~~~\n"+formula+"\n~~~";
+    assert.equal(normalizeMarkdownMath(code,true),code);
+  }
+  const commands=String.raw`\nabla f\ne 0,\quad \nu\neq n`;
+  assert.equal(normalizeMarkdownMath("$$"+commands+"$$"),"$$\n"+commands+"\n$$");
+});
+
 test("自行完成复习将保留率设为 80%，保持薄弱状态及原来的错因",()=>{
   const mistake=make("prior-error","mistake",start,{detail:"叉积符号不对",stepId:"definition"});
   const completion=make("self","review-self-complete",start+3000);

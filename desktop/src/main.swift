@@ -109,7 +109,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
         connectEmbedded()
-        if !testing,inline.canvas.pick==nil {inline.show()}
+        if !testing,!inline.picking {inline.show()}
         return true
     }
     private func installKeys(){
@@ -140,7 +140,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
               let full=notice.userInfo?["full"] as? Bool else {return}
         inline.setWorkspaceHidden(full)
     }
-    @objc private func toggle(){if inline.canvas.pick != nil {inline.escape()}else{inline.toggleBubble()}}
+    @objc private func toggle(){if inline.picking {inline.escape()}else{inline.toggleBubble()}}
     private var disconnected=false
     @objc private func disconnect(){disconnected=true;link.disconnect();inline.message("已断开。下次提问时可重新连接。")}
     private func foreground(){
@@ -269,7 +269,7 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         inline.moved()
     }
     @objc private func selectText(){
-        guard !inline.workspaceHidden else {return}
+        guard !inline.workspaceHidden,!inline.picking,!inline.processing,!inline.quoteFocusedAnswer() else {return}
         foreground();inline.clear()
         if readingPDF,let reader=pdfReader,let selection=reader.view.currentSelection,let first=selection.pages.first,let source=reader.source,let pdf=reader.view.document {
             let lines=selection.selectionsByLine().compactMap { part -> Source.Line? in
@@ -321,27 +321,31 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         guard !inline.workspaceHidden else {return}
         foreground()
         let pdf=readingPDF ? pdfReader : nil
-        let display=pdf?.window.screen ?? inline.screen
-        let source=(pdf==nil ? lastApp : nil).flatMap{Source.read($0,selection:false)?.0}.flatMap{$0.key.contains("/companion#port=") ? nil : $0} ?? Source(title:"屏幕摘录",url:nil)
-        if pdf==nil && !canCapture(){
-            inline.requireCaptureAccess(for:captureAppName);return
-        }
+        let display=inline.screen
         inline.choose(on:display){ [weak self] rect in
             guard let self,let rect else {return}
-            if let pdf {
+            let ownPanel=self.inline.bar.isVisible && self.inline.bar.frame.contains(rect)
+            let includesReader=self.inline.intersectsReader(rect)
+            if let pdf,pdf.window.screen==display,!includesReader {
                 self.scanPDF(pdf,box:pdf.view.convert(pdf.window.convertFromScreen(rect),from:nil),on:display,explicit:true)
             }else{
+                guard ownPanel || self.canCapture() else {self.inline.requireCaptureAccess(for:self.captureAppName);return}
+                let source=includesReader ? Source(title:ownPanel ? "伴读回答" : "屏幕摘录",url:nil) :
+                    self.lastApp.flatMap{Source.read($0,selection:false)?.0}.flatMap{$0.key.contains("/companion#port=") ? nil : $0} ?? Source(title:"屏幕摘录",url:nil)
                 let capture=Source.flipScreenRect(rect)
-                self.inline.scan(on:display){
+                self.inline.scan(on:display,anchored:!includesReader){
                     let image:CGImage
-                    if #available(macOS 15.2,*) {
+                    if ownPanel {
+                        guard let shot=try await self.inline.panelImage(in:rect) else {return nil}
+                        image=shot
+                    }else if #available(macOS 15.2,*) {
                         guard let shot=try? await SCScreenshotManager.captureImage(in:capture) else {return nil}
                         image=shot
                     }else{
                         guard let data=try? Source.screenshotData(region:capture),let decoder=CGImageSourceCreateWithData(data as CFData,nil),let shot=CGImageSourceCreateImageAtIndex(decoder,0,nil) else {return nil}
                         image=shot
                     }
-                    return ReadingScope(source:source,location:source.info["loc"] as? String ?? "",lines:(try? Source.lines(image,in:rect)) ?? [],crop:ReadingCrop(image,in:rect))
+                    return ReadingScope(source:source,location:source.info["loc"] as? String ?? "",lines:(try? Source.lines(image,in:rect)) ?? [],crop:ReadingCrop(image,in:rect),fromReader:includesReader)
                 }
             }
         }

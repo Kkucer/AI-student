@@ -44,18 +44,57 @@ function matchedRows(source,steps) {
   return equations;
 }
 
-async function displayAnswer({source,question,answer,message,steps,diagram,quote}) {
+// KaTeX emits both accessibility markup and visual glyphs. Treat a formula
+// as a single unit, even if the drag begins in a fraction or superscript.
+function answerQuote() {
+  const selection=window.getSelection();
+  const range=selection.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+  function read(node) {
+    if(range && !range.intersectsNode(node)) return '';
+    if(node.nodeType===Node.TEXT_NODE) {
+      const start=node===range?.startContainer ? range.startOffset : 0;
+      const end=node===range?.endContainer ? range.endOffset : node.length;
+      return node.data.slice(start,end);
+    }
+    if(node.matches('h2,blockquote,svg')) return '';
+    if(node.matches('.katex')) {
+      const tex=node.dataset.source ?? node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+      const delimiter=node.closest('.katex-display') ? '$$' : '$';
+      return tex ? delimiter+tex+delimiter : '';
+    }
+    const text=Array.from(node.childNodes,read).join('');
+    return text && node.matches('p,li,div') && !text.endsWith('\n') ? text+'\n' : text;
+  }
+  const quote=read(document.querySelector('main')).trim();
+  if(quote) selection.removeAllRanges();
+  return quote;
+}
+
+async function displayAnswer({source,question,answer,message,steps,diagram,quote,compact}) {
   const host=document.querySelector('main');
+  host.classList.toggle('preview',!!compact);
+  window.getSelection().removeAllRanges();
   host.replaceChildren();
   function text(tag,value,parent=host) {
     if(!value) return;
     const el=document.createElement(tag);
     el.textContent=value;
     parent.append(el);
-    renderMathInElement(el,{...options,delimiters:[
-      {left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},
-      {left:'\\(',right:'\\)',display:false},{left:'$',right:'$',display:false}
-    ]});
+    // A Unicode glyph or space in a reply can use KaTeX's text fallback.
+    // Rejecting that warning would show the entire formula with its dollar signs.
+    renderMathInElement(el,{...options,
+      strict: code => code==='unicodeTextInMathMode' || code==='unknownSymbol' ? 'ignore' : 'error',
+      // Match web/lib/markdown-math.ts. Never replace \n inside TeX commands.
+      preProcess(math) {
+        if(!this.displayMode) return math;
+        const wrapped=/^\s*(?:\\r)?\\n([\s\S]+?)(?<!\\)(?:\\r)?\\n\s*$/.exec(math);
+        return wrapped?.[1].trim() || math;
+      },
+      delimiters:[
+        {left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},
+        {left:'\\(',right:'\\)',display:false},{left:'$',right:'$',display:false}
+      ]
+    });
     for(const math of el.querySelectorAll(':scope > .katex')){
       const next=math.nextSibling;
       if(next?.nodeType!==Node.TEXT_NODE || !/^[，。；：！？、）]/.test(next.data)) continue;
@@ -80,7 +119,10 @@ async function displayAnswer({source,question,answer,message,steps,diagram,quote
     // Leave space between separate equations without altering the copied LaTeX.
     const spaced=/^\\begin\{(?:aligned|gathered)\}/.test(source) && !source.slice(1).includes('\\begin{')
       ? source.replace(/\\\\(?!\s*\[)/g,'\\\\[7pt]') : source;
-    try { katex.render(spaced,original,{...options,displayMode:true}); }
+    try {
+      katex.render(spaced,original,{...options,displayMode:true});
+      original.querySelector('.katex').dataset.source=source;
+    }
     catch { original.textContent=source; }
   }
   if(!rows) text('p',message);
@@ -93,6 +135,13 @@ async function displayAnswer({source,question,answer,message,steps,diagram,quote
   text('blockquote',quote);
   host.getBoundingClientRect();
   await document.fonts.ready;
+  if(compact) {
+    for(const math of host.querySelectorAll('.katex')) {
+      const height=math.getBoundingClientRect().height;
+      if(height>28) math.style.fontSize=`${28/height}em`;
+    }
+    return 32;
+  }
   if(rows && Array.from(rows.querySelectorAll('.katex-display')).some(line=>line.scrollWidth>line.clientWidth)) rows.classList.add('stacked');
   for(const math of host.querySelectorAll('.katex-display > .katex')) {
     const line=math.parentElement;

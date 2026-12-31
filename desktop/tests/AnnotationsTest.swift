@@ -112,15 +112,16 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     var picked:CGRect?
     bar.choose(on:display){picked=$0}
     clickOutside()
-    check(!bar.bubble.isVisible && bar.canvas.pick != nil,"outside clicks leave the region picker active")
+    check(!bar.bubble.isVisible && bar.picking,"outside clicks leave the region picker active")
     check(bar.hasUnsentContent,"region selection prevents update exit")
-    check(!bar.layer.ignoresMouseEvents && !bar.bar.isVisible,"region selection alone intercepts pointer events")
-    check(bar.layer.frame==display.frame && bar.canvas.bounds.size==display.frame.size && bar.layer.level == .screenSaver,"selection covers the entire display including the Dock strip")
+    let overlay=bar.picker.window!
+    check(!overlay.ignoresMouseEvents && bar.layer.ignoresMouseEvents,"region selection alone intercepts pointer events")
+    check(overlay.frame==display.frame && bar.picker.bounds.size==display.frame.size && overlay.level == .screenSaver,"selection covers the entire display including the Dock strip")
     for (type,p) in [(NSEvent.EventType.leftMouseDown,CGPoint(x:220,y:180)),(.leftMouseDragged,CGPoint(x:80,y:0)),(.leftMouseUp,CGPoint(x:80,y:0))] {
-        let event=NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:0,windowNumber:bar.layer.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
-        switch type {case .leftMouseDown:bar.canvas.mouseDown(with:event);case .leftMouseDragged:bar.canvas.mouseDragged(with:event);default:bar.canvas.mouseUp(with:event)}
+        let event=NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:0,windowNumber:overlay.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
+        switch type {case .leftMouseDown:bar.picker.mouseDown(with:event);case .leftMouseDragged:bar.picker.mouseDragged(with:event);default:bar.picker.mouseUp(with:event)}
     }
-    check(picked==CGRect(x:80+display.frame.minX,y:display.frame.minY,width:140,height:180) && bar.layer.ignoresMouseEvents && bar.layer.level == .floating,"bottom-edge reverse drag maps to native screen points and restores click-through")
+    check(picked==CGRect(x:80+display.frame.minX,y:display.frame.minY,width:140,height:180) && !overlay.isVisible && bar.layer.ignoresMouseEvents && bar.layer.level == .floating,"bottom-edge reverse drag maps to native screen points and restores click-through")
     var request:Object?,stored:Object?,reply:Reply?,pair=false,sends=0
     bar.send={sends+=1;request=$0["request"] as? Object;reply=$1};bar.save={stored=$0;$1(true)};bar.connect={pair=true}
     let out=URL(fileURLWithPath:"build/test",isDirectory:true)
@@ -136,6 +137,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
         }
     }
     func snapshot(_ name:String)throws {
+        until{!bar.animating}
         let root=bar.bubble.isVisible ? bar.bubble.contentView! : root
         root.layoutSubtreeIfNeeded();root.displayIfNeeded()
         let bitmap=root.bitmapImageRepForCachingDisplay(in:root.bounds)!
@@ -223,7 +225,25 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(bar.bar.frame==idleFrame && ime.string.isEmpty,"deleting a long question restores the compact bar")
     var selecting=false;bar.selectRegion={selecting=true};selectButton.performClick(nil)
     check(selecting,"the selection icon starts the picker")
+    let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     bar.toggleBubble();try snapshot("newyear-floating");bar.toggleBubble()
+    if motion {
+        func revealWidth()->CGFloat {(root.layer?.mask as? CAShapeLayer)?.path?.boundingBox.width ?? root.bounds.width}
+        check(bar.animating && revealWidth()==38,"open from the visible bounds of the floating W")
+        until{revealWidth()>130}
+        let partial=revealWidth()
+        check(partial<500 && bar.field.frame.width>130 && selectButton.alphaValue<1,"live editor has room for a full prompt while the W expands")
+        bar.toggleBubble()
+        check(revealWidth()==partial,"reverse an unfinished reveal without jumping")
+        until{!bar.animating}
+        check(bar.bubble.isVisible && !bar.bar.isVisible,"reversed reveal returns to the floating mark")
+        bar.toggleBubble()
+    }
+    until{!bar.animating}
+    check(bar.bar.frame==idleFrame && root.layer?.mask==nil && bar.field.alphaValue==1 && selectButton.alphaValue==1 && bar.field.currentEditor() != nil,"opening restores the full bar, focus and actions")
+    bar.apply(WorkspaceAppearance("appearance:light:1")!)
+    bar.toggleBubble();check(!bar.animating && bar.bubble.isVisible,"paused motion folds immediately")
+    bar.toggleBubble();check(!bar.animating && bar.bar.isVisible,"paused motion opens immediately")
     bar.apply(WorkspaceAppearance("appearance:light:0")!)
     bar.field.stringValue="保留这段草稿"
     bar.requireCaptureAccess(for:"Whyboard")
@@ -256,7 +276,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(bar.bar.isVisible && !bar.bubble.isVisible && !bar.collapsed,"clicks outside the compact reader never switch to the floating W")
     bar.toggleBubble();try snapshot("bubble")
     check(bar.bubble.isVisible && !bar.bar.isVisible && bar.bubble.frame.width==38 && bar.current != nil,"fold to bubble without clearing source")
-    (bar.bubble.contentView as! NSButton).performClick(nil)
+    (bar.bubble.contentView as! NSButton).performClick(nil);until{!bar.animating}
     check(!bar.bubble.isVisible && bar.bar.isVisible && bar.field.stringValue=="圈出示例，说明为什么用它。" && bar.current?.quote.hasPrefix("f′")==true,"click bubble to restore draft and corrections")
     bar.embedded=false;bar.select(scope,on:display)
     check(request==nil && bar.layer.ignoresMouseEvents,"selection never sends a model request")
@@ -274,7 +294,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     bar.toggleAnswer()
     try snapshot("followup")
     bar.toggleBubble();check(bar.canvas.answer != nil && !bar.layer.isVisible,"folding the reader also hides the annotation")
-    bar.toggleBubble();check(bar.canvas.answer != nil && bar.layer.isVisible && sends==1,"expand without resending")
+    bar.toggleBubble();until{!bar.animating};check(bar.canvas.answer != nil && bar.layer.isVisible && sends==1,"expand without resending")
     bar.recall={ [LocalStore.Entry(source:"阅读示例 · 第 1 页",question:"二次函数的顶点在哪里？",quote:"y = a(x − h)² + k",answer:"",explanation:"令 x = h，平方项为零，顶点为 (h, k)。",timestamp:1)] }
     bar.browse(1);until{bar.historyView?.rendered==true};try snapshot("recall")
     check(bar.recallIndex==0 && bar.field.stringValue.isEmpty,"recall never prefills a question")
@@ -399,6 +419,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(!bar.layer.isVisible && bar.showingAnswer,"an unsolicited underline from the model cannot paint over the document")
     until{bar.formula?.rendered==true};check(bar.formula?.rendered==true && bar.formula?.latex==latex,"typeset returned formula in the original bar")
     func saveFormula(_ name:String)throws {
+        until{!bar.animating}
         let rendered=bitmap(bar.formula!)
         let combined=NSImage(size:root.bounds.size);combined.lockFocus();root.layoutSubtreeIfNeeded()
         let backing=root.bitmapImageRepForCachingDisplay(in:root.bounds)!;root.cacheDisplay(in:root.bounds,to:backing)
@@ -444,11 +465,11 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     let old=bar.bar.frame
     bar.field.stringValue="为什么？";moveOrb(bar.bar,dx:50,dy:-70)
     check(bar.bar.isVisible && bar.bar.frame==old.offsetBy(dx:50,dy:-70) && bar.canvas.toolbar==bar.bar.frame && bar.formula?.window===bar.bar,"drag expanded W moves the whole panel, including typeset math")
-    moveOrb(bar.bar,dx:1,dy:1)
+    moveOrb(bar.bar,dx:1,dy:1);until{!bar.animating}
     check(bar.bubble.isVisible && !bar.bar.isVisible,"small pointer jitter still toggles the orb")
     let orb=bar.bubble.frame;moveOrb(bar.bubble,dx:60,dy:-24)
     check(!bar.bar.isVisible && bar.bubble.frame==orb.offsetBy(dx:60,dy:-24),"drag collapsed W without triggering a click")
-    moveOrb(bar.bubble,dx:0,dy:0)
+    moveOrb(bar.bubble,dx:0,dy:0);until{!bar.animating}
     check(bar.bar.isVisible && bar.bar.frame==old.offsetBy(dx:110,dy:-94) && bar.field.stringValue=="为什么？" && bar.canvas.answer?.latex==latex,"expand at moved position with draft and formula intact")
     moveOrb(bar.bar,dx:0,dy:-display.frame.height)
     check(bar.bar.frame.minY==display.frame.minY && bar.bar.constrainFrameRect(bar.bar.frame,to:display)==bar.bar.frame,"expanded reader reaches the physical bottom even with a reserved Dock strip")
@@ -456,12 +477,20 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(bar.bar.frame.minY==display.frame.minY && (display.visibleFrame.contains(bar.bar.frame) || bar.bar.level.rawValue>Int(CGWindowLevelForKey(.dockWindow))),"Space changes keep the reader reachable in the Dock strip")
     bar.toggleAnswer();bar.toggleAnswer()
     check(bar.bar.frame.minY==display.frame.minY && bar.showingAnswer,"resizing at the bottom stays anchored")
-    moveOrb(bar.bar,dx:0,dy:0);moveOrb(bar.bubble,dx:display.frame.width,dy:-display.frame.height)
+    moveOrb(bar.bar,dx:0,dy:0);until{!bar.animating};moveOrb(bar.bubble,dx:display.frame.width,dy:-display.frame.height)
     check(bar.bubble.frame.minY==display.frame.minY && bar.bubble.frame.maxX==display.frame.maxX && display.frame.contains(bar.bubble.frame),"floating W reaches the lower corner without going off screen")
     let floating=bar.bubble.contentView as! NSButton
     hover(floating,true);until{hintWindow("展开伴读") != nil}
     check(hintWindow("展开伴读").map{display.frame.contains($0.frame) && $0.frame.minY>=bar.bubble.frame.maxY}==true,"floating W shows help above the bottom corner")
     moveOrb(bar.bubble,dx:0,dy:0)
+    if motion {
+        until{(root.layer?.mask as? CAShapeLayer)?.path.map{$0.boundingBox.width>160} ?? true}
+        let reveal=(root.layer?.mask as? CAShapeLayer)?.path?.boundingBox ?? .zero
+        let w=buttons.first{$0.accessibilityLabel()?.contains("收起为悬浮")==true}!
+        let mark=w.convert(w.bounds,to:root)
+        check(reveal.minX>0 && reveal.contains(CGPoint(x:mark.midX,y:mark.midY)) && mark.maxX<bar.field.convert(bar.field.bounds,to:root).minX,"the W leads the input row when unfolding from the bottom right")
+    }
+    until{!bar.animating}
     check(bar.bar.isVisible && display.frame.contains(bar.bar.frame) && bar.bar.frame.minY==display.frame.minY && hintWindow("展开伴读")==nil,"edge expansion stays at the display bottom and dismisses hover help")
     moveOrb(bar.bar,dx:display.visibleFrame.maxX-display.frame.maxX-80,dy:display.visibleFrame.minY-display.frame.minY+20)
     check(display.visibleFrame.contains(bar.bar.frame) && bar.bar.level.rawValue==NSWindow.Level.floating.rawValue+1,"dragging away from the Dock restores the normal window level")
@@ -527,6 +556,93 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     until{bar.historyView?.rendered==true};checkPage(bar.historyView!)
     check(bar.recallIndex==0 && !bar.showingAnswer,"history menu opens the chosen typeset explanation")
     bar.escape();check(bar.showingAnswer && bar.field.stringValue=="追问草稿" && bar.current?.quote==derivative,"closing history restores draft and current selection")
+    // Unicode from model answers must survive display without editing the saved exchange.
+    let coefficient=#"直接比较 $\epsilon$ 前面的系数，就得到 $ƒ x=-y, ƒ y=x$。"#
+    let unicodeReply:Object=["kind":"annotation","style":"none","lines":[Int](),"message":coefficient,
+        "steps":["比较 $𝜉\u{00a0}x=-y，𝜉\u{2009}y=x$。",#"再看 $\delta x=-y,\delta y=x$。"#]]
+    bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
+    bar.select(scope,on:display);bar.field.stringValue="怎么比较系数？";bar.ask();reply?(unicodeReply,nil)
+    func checkCoefficients(_ page:FormulaView,_ label:String){
+        until{page.rendered}
+        var valid:Bool?
+        page.evaluateJavaScript("""
+            (()=>{
+              const text=document.querySelector('main > p'), math=text?.querySelectorAll('.katex-html')[1];
+              return !!math && !text.textContent.includes('$') && math.querySelectorAll('.mrel').length===2 &&
+                math.textContent.replace(/\\s/g,'')==='ƒx=−y,ƒy=x' && document.querySelectorAll('li .katex').length===2 &&
+                !document.querySelector('li').textContent.includes('$') && !document.querySelector('.katex-error');
+            })()
+            """){value,_ in valid=value as? Bool}
+        until{valid != nil};check(valid==true,"Unicode coefficient equations render as inline math in \(label)")
+    }
+    until{bar.formula?.rendered==true};try saveFormula("coefficient-result")
+    checkCoefficients(bar.formula!,"the live answer and steps")
+    check((stored?["annotation"] as? Object)?["message"] as? String==coefficient,"typesetting does not rewrite the original equation")
+    bar.recall={ [LocalStore.Entry(source:"示例",question:"怎么比较系数？",quote:"",answer:"",explanation:"",timestamp:1,annotation:unicodeReply)] }
+    bar.browse(1);checkCoefficients(bar.historyView!,"reopened history");bar.escape()
+    let escaped=#"由此得到 $$\ne^{i\theta}=\cos\theta+i\sin\theta\n$$，且 $x\ne y$。"#
+    let cleaned=#"$$e^{i\theta}=\cos\theta+i\sin\theta$$"#
+    let displayReply:Object=["kind":"annotation","style":"none","lines":[Int](),"message":escaped]
+    bar.select(ordinary,on:display);bar.field.stringValue="解释等式";bar.ask();reply?(displayReply,nil)
+    until{bar.formula?.rendered==true};try saveFormula("display-result")
+    let cite=root.subviews.compactMap{$0 as? NSButton}.first{$0.accessibilityLabel()=="引用回答"}!
+    func selectedQuote(_ view:FormulaView,_ selection:String){
+        var ready=false
+        view.evaluateJavaScript("""
+            (()=>{const range=document.createRange();\(selection)
+              const s=window.getSelection();s.removeAllRanges();s.addRange(range);return !s.isCollapsed;})()
+            """){value,_ in ready=value as? Bool ?? false}
+        until{ready};check(ready && !cite.isHidden,"rendered text and math are selectable for citation")
+        cite.performClick(nil);until{bar.quotedText != nil}
+    }
+    let beforeQuote=sends
+    bar.attachment.performClick(nil);bar.field.stringValue="为什么成立？"
+    selectedQuote(bar.formula!,"range.selectNodeContents(document.querySelector('.katex-display .katex-html .mord'));")
+    check(bar.quotedText==cleaned && bar.field.stringValue=="为什么成立？" && sends==beforeQuote && bar.attachment.isHidden,"partial glyph selection cites exactly one clean display equation without sending")
+    until{bar.quotePreview?.rendered==true}
+    var previewMath:Bool?,previewShot:CGImage?
+    bar.quotePreview?.evaluateJavaScript("document.querySelectorAll('.preview .katex').length===1 && !document.body.innerText.includes('$') && document.body.scrollHeight<=innerHeight"){value,_ in previewMath=value as? Bool}
+    until{previewMath != nil};check(previewMath==true,"quote preview also typesets the selected formula")
+    Task { @MainActor in previewShot=try? await bar.panelImage(in:bar.bar.frame) }
+    until{previewShot != nil};check(previewShot != nil,"capture the entire reader including both WebKit surfaces")
+    try NSBitmapImageRep(cgImage:previewShot!).representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent("quoted-formula.png"))
+    bar.choose(on:display){picked=$0};clickOutside()
+    check(bar.bar.isVisible && bar.showingAnswer && bar.picking && bar.quotedText==cleaned,"selection overlay keeps the answer, equation and pending reference visible")
+    bar.escape();check(!overlay.isVisible && bar.quotedText==cleaned && bar.attachment.state == .on,"cancelling a screenshot preserves the quote and prior image choice")
+    bar.escape();check(bar.quotedText==nil && !bar.attachment.isHidden && bar.attachment.state == .on && bar.field.stringValue=="为什么成立？","removing a reference restores the original draft and crop consent")
+    cite.performClick(nil);until{bar.quotedText != nil}
+    let passage=#"由此得到 $$e^{i\theta}=\cos\theta+i\sin\theta$$，且 $x\ne y$。"#
+    check(bar.quotedText==passage,"preserve prose and the genuine not-equal command around a display with escaped newlines")
+    bar.recall={ [LocalStore.Entry(source:"讲义",question:"怎么比较系数？",quote:"其他原文",answer:"",explanation:"",timestamp:1,annotation:unicodeReply)] }
+    bar.browse(1);until{bar.historyView?.rendered==true}
+    bar.choose(on:display){picked=$0};bar.escape()
+    check(bar.recallIndex==0 && bar.historyView?.isHidden==false && bar.quotedText==nil,"cancelling the picker inside history keeps the same entry and isolates its quote")
+    selectedQuote(bar.historyView!,"const node=document.querySelector('main > p').firstChild;range.setStart(node,2);range.setEnd(node,4);")
+    check(bar.quotedText=="比较","quote only selected prose from a history answer")
+    bar.field.stringValue="什么意思？";bar.ask()
+    check(request?["lines"] as? [String]==["比较"] && request?["cropPng"]==nil && request?["screen"]==nil,"cited history request excludes the old source and live attachment")
+    reply?(displayReply,nil);check(stored?["quote"] as? String=="比较" && bar.quotedText==nil,"save the history reference with its follow-up")
+    bar.escape();check(bar.quotedText==passage && bar.field.stringValue=="为什么成立？","returning from history restores the live reference")
+    bar.ask();check(request?["lines"] as? [String]==[passage] && request?["cropPng"]==nil && request?["screen"]==nil && (request?["history"] as? [Object])?.count==2,"quoted question sends text plus its own conversation without the checked image")
+    reply?(nil,"测试断开");check(bar.quotedText==passage && bar.attachment.state == .on,"failed reply preserves the citation and original selection for retry")
+    bar.ask();reply?(displayReply,nil);until{bar.formula?.rendered==true}
+    check(bar.quotedText==nil && bar.current?.quote==passage && bar.current?.crop==nil && !bar.anchored && stored?["quote"] as? String==passage,"successful follow-up keeps a text reference without stale coordinates")
+    let box=bar.bar.convertToScreen(bar.formula!.frame).insetBy(dx:2,dy:2).integral
+    let beforeShot=sends
+    bar.choose(on:display){region in
+        guard let region else {return}
+        check(!overlay.isVisible && bar.intersectsReader(region) && bar.bar.frame.contains(region),"the picker is gone before capturing the panel")
+        bar.scan(on:display,anchored:false){
+            guard let shot=try await bar.panelImage(in:region) else {return nil}
+            return ReadingScope(source:Source(title:"伴读回答",url:nil),location:"",lines:[],crop:ReadingCrop(shot,in:region),fromReader:true)
+        }
+    }
+    bar.picker.pick?(box);until{!bar.processing}
+    check(bar.showingExcerpt && bar.current?.crop?.area==box && !bar.anchored && bar.attachment.state == .off && beforeShot==sends,"a self-capture opens a local cropped preview without sending or authorizing ink")
+    let shotData=Data(base64Encoded:bar.current!.crop!.png)!
+    try shotData.write(to:out.appendingPathComponent("self-capture.png"))
+    let shot=NSBitmapImageRep(data:shotData)!
+    check(abs(CGFloat(shot.pixelsWide)/box.width-CGFloat(shot.pixelsHigh)/box.height)<0.05 && (try? Source.recognize(shot.cgImage!))?.contains("得到")==true,"the cropped WebKit image contains the actual answer at the correct scale")
     let five=#"\begin{aligned}f(x)&=\frac{x^2+2x+1}{x+1}\\x&\ne-1\\x^2+2x+1&=(x+1)^2\\f(x)&=x+1\\\lim_{x\to-1}f(x)&=0\end{aligned}"#
     bar.apply(WorkspaceAppearance("appearance:mint:0")!)
     bar.select(picture,on:display);bar.attachment.performClick(nil);bar.field.stringValue="为什么这里可以约分？";bar.ask()
@@ -536,13 +652,47 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     var paired:Bool?
     bar.formula?.evaluateJavaScript("document.querySelectorAll('.derivation > div > p').length===5 && document.querySelectorAll('.derivation .katex-display').length===5"){value,_ in paired=value as? Bool}
     until{paired != nil};check(paired==true && bar.formula?.latex==five,"each explicitly referenced source row sits with its explanation and remains copyable")
-    bar.toggleBubble();bar.toggleBubble();check(bar.bar.frame.width==640,"reopen detailed answer without squeezing the equations")
+    bar.toggleBubble();until{!bar.animating};bar.toggleBubble();until{!bar.animating}
+    check(bar.bar.frame.width==640 && bar.formula?.alphaValue==1,"reopen detailed answer without squeezing the equations")
+    let detailedFrame=bar.bar.frame
+    bar.field.stringValue="追问草稿";let activeEditor=bar.field.currentEditor()
+    clickOutside()
+    if motion {
+        until{bar.bar.frame.width<640}
+        let width=bar.bar.frame.width
+        check(width>500 && bar.bar.frame.minX==detailedFrame.minX && selectButton.frame.minX==width-86 && bar.field.frame.maxX==lessonButton.frame.minX-8,"intermediate width anchors the W and tracks trailing controls")
+        bar.toggleAnswer()
+        check(abs(bar.bar.frame.width-width)<3 && bar.formula?.frame.width==604,"reversing a width change keeps the original formula layout")
+        until{!bar.animating}
+        check(bar.bar.frame==detailedFrame && bar.field.currentEditor()===activeEditor && bar.field.stringValue=="追问草稿","mid-transition reversal keeps the draft and first responder")
+        clickOutside()
+    }
+    until{!bar.animating};try snapshot("motion-compact")
+    check(bar.bar.frame.width==500 && bar.bar.frame.height==78 && bar.bar.frame.maxY==detailedFrame.maxY,"collapse to a compact input at the same top edge")
+    bar.toggleAnswer()
+    if motion {
+        until{bar.bar.frame.width>500}
+        check(bar.bar.frame.width<640 && bar.formula?.frame.width==604 && display.visibleFrame.contains(bar.bar.frame),"expansion grows within the screen without reflowing math")
+    }
+    bar.choose(on:display){picked=$0}
+    check(!bar.animating && bar.picking && bar.bar.frame==detailedFrame && bar.formula?.alphaValue==1,"finish the transition before selecting a self-capture")
+    bar.escape();bar.field.stringValue=""
+    bar.apply(WorkspaceAppearance("appearance:mint:1")!);bar.toggleAnswer()
+    check(!bar.animating && bar.bar.frame.width==500,"pause motion also skips width interpolation")
+    bar.apply(WorkspaceAppearance("appearance:mint:0")!)
+    let compactFrame=bar.bar.frame
     bar.recall={ [LocalStore.Entry(source:"讲义",question:"示例",quote:String(repeating:"较长的选文。\n",count:90),answer:"",explanation:"解答",timestamp:1,latex:five)] }
-    bar.browse(1);until{bar.historyView?.rendered==true}
+    bar.browse(1)
+    check(!motion || (bar.animating && bar.bar.frame.width<640),"wide history opens from the compact answer")
+    until{bar.historyView?.rendered==true && !bar.animating}
     var scrolls:Bool?
     bar.historyView?.evaluateJavaScript("window.scrollTo(0,240);scrollY>0 && document.querySelector('.original').getBoundingClientRect().top<0 && document.querySelectorAll('main').length===1"){value,_ in scrolls=value as? Bool}
     until{scrolls != nil};check(scrolls==true && display.visibleFrame.contains(bar.bar.frame),"long history scrolls as one document with the original formula")
-    bar.escape();bar.apply(WorkspaceAppearance("appearance:light:0")!)
+    bar.escape()
+    check(!motion || (bar.animating && bar.bar.frame.width>500),"returning from history animates back from its current width")
+    until{!bar.animating}
+    check(bar.bar.frame==compactFrame && bar.collapsed,"leaving history restores the compact bar at the same position")
+    bar.toggleAnswer();until{!bar.animating};bar.apply(WorkspaceAppearance("appearance:light:0")!)
     // Optional offline replay of a validated reply to the two expressions above.
     if let data=try? Data(contentsOf:out.appendingPathComponent("formula-replay.json")) {
         let live=try JSONSerialization.jsonObject(with:data) as! Object
@@ -586,6 +736,11 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(!bar.canvas.noteFrame.isEmpty && !bar.canvas.noteFrame.intersects(rows[2].rect),"write beside the relevant line, leaving it unobstructed")
     try snapshot("onscreen")
     let firstPlace=bar.canvas.noteFrame
+    bar.choose(on:display){picked=$0}
+    check(bar.layer.isVisible && bar.intersectsReader(firstPlace) && bar.canvas.noteFrame==firstPlace,"a handwritten note stays visible under the picker")
+    bar.escape();bar.quoteAnswer()
+    check(bar.quotedText==bar.canvas.answer?.body && captures==1 && sends==base+1,"whole handwritten answer can be cited without another screen read")
+    bar.escape()
     var samples=0
     bar.samplePaper={_,_,done in samples+=1;done(paper)}
     let holdStart=ProcessInfo.processInfo.systemUptime
@@ -691,7 +846,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(bar.generating && lesson?["quote"] as? String=="普通文字" && lesson?["cropPng"]==nil,"background lesson defaults to OCR without the source image")
     reply?(nil,"连接失败，请重试。")
     check(!bar.generating && bar.field.stringValue=="解释这句话" && bar.current?.id==ordinary.id,"failed background lesson retains the question and selection")
-    bar.sendLesson();bar.toggleBubble();reply?(["saved":true],nil)
+    bar.sendLesson();bar.toggleBubble();reply?(["saved":true],nil);until{!bar.animating}
     check(!bar.processing && !bar.hasUnsentContent && bar.reading,"saved lesson allows confirmed update but keeps automatic update idle")
     let notice=NSApp.windows.first{window in window.isVisible && window.contentView?.subviews.contains(where:{($0 as? NSTextField)?.stringValue.contains("讲解已生成")==true})==true}
     check(notice?.ignoresMouseEvents==true && bar.bubble.isVisible && !bar.bar.isVisible,"a folded reader shows a click-through completion message without expanding")

@@ -38,6 +38,7 @@ struct ReadingScope {
     var reviewed=false
     var wholeScreen=false
     var automatic=false
+    var fromReader=false
     // The display image is only used by Vision and Paper. Do not put it in a
     // ReadingCrop, and never persist an unrelated desktop transcript in history.
     static func screenText(_ rows:[Source.Line],question:String,in frame:CGRect)->ReadingScope {
@@ -258,10 +259,47 @@ struct Annotation {
 
 }
 
-// Transparent, mouse-through except during an explicit region selection.
+// A separate window keeps the live answer and its ink visible under the picker.
+final class ScreenRegionPicker:NSView {
+    var selectionInk=WorkspaceAppearance.color("ffd335")
+    var hintY:CGFloat=0
+    var pick:((CGRect?)->Void)? {didSet{drag=nil;start=nil;needsDisplay=true;window?.invalidateCursorRects(for:self)}}
+    private var start:CGPoint?
+    private var drag:CGRect?
+    override var acceptsFirstResponder:Bool {true}
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
+    override func resetCursorRects(){if pick != nil {addCursorRect(bounds,cursor:.crosshair)}}
+    override func cancelOperation(_ sender:Any?){pick?(nil)}
+    override func mouseDown(with event:NSEvent){start=convert(event.locationInWindow,from:nil);needsDisplay=true}
+    override func mouseDragged(with event:NSEvent){
+        guard let start else {return}
+        let end=convert(event.locationInWindow,from:nil)
+        drag=CGRect(x:start.x,y:start.y,width:end.x-start.x,height:end.y-start.y).standardized.intersection(bounds)
+        needsDisplay=true
+    }
+    override func mouseUp(with event:NSEvent){
+        mouseDragged(with:event)
+        guard let window,let drag,drag.width>=6,drag.height>=6 else {pick?(nil);return}
+        pick?(window.convertToScreen(convert(drag,to:nil)).integral)
+    }
+    override func draw(_ dirtyRect:NSRect){
+        NSColor.clear.setFill();dirtyRect.fill(using:.copy)
+        guard pick != nil else {return}
+        let veil=NSBezierPath(rect:bounds)
+        if let drag {veil.appendRect(drag);veil.windingRule = .evenOdd}
+        NSColor.black.withAlphaComponent(0.18).setFill();veil.fill()
+        if let drag {selectionInk.setStroke();let line=NSBezierPath(rect:drag);line.lineWidth=2;line.stroke()}
+        else if start==nil {
+            let label=NSAttributedString(string:"拖动框选原文或伴读回答  ·  Esc 取消",attributes:[.font:NSFont.systemFont(ofSize:14,weight:.medium),.foregroundColor:NSColor.white])
+            let size=label.size(),rect=CGRect(x:bounds.midX-size.width/2,y:hintY,width:size.width,height:size.height)
+            NSColor(srgbRed:0.13,green:0.17,blue:0.19,alpha:1).setFill()
+            NSBezierPath(roundedRect:rect.insetBy(dx:-16,dy:-9),xRadius:14,yRadius:14).fill();label.draw(in:rect)
+        }
+    }
+}
+
 final class AnnotationView:NSView {
     var drawMarks=true
-    var selectionInk=WorkspaceAppearance.color("ffd335")
     var displayBounds:CGRect?
     var origin:CGPoint = .zero
     var toolbar:CGRect = .null {didSet{if oldValue != toolbar {needsDisplay=true}}}
@@ -287,26 +325,6 @@ final class AnnotationView:NSView {
     private(set) var noteFrame=CGRect.zero
     var holdPosition=false
     var writeNote=true
-    var pick:((CGRect?)->Void)? {didSet{drag=nil;start=nil;needsDisplay=true;window?.invalidateCursorRects(for:self)}}
-    var onEscape:(()->Void)?
-    private var start:CGPoint?
-    private var drag:CGRect?
-    override var acceptsFirstResponder:Bool {true}
-    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
-    override func resetCursorRects(){if pick != nil {addCursorRect(bounds,cursor:.crosshair)}}
-    override func cancelOperation(_ sender:Any?){onEscape?()}
-    override func mouseDown(with event:NSEvent){start=convert(event.locationInWindow,from:nil)}
-    override func mouseDragged(with event:NSEvent){
-        guard let start else {return}
-        let end=convert(event.locationInWindow,from:nil)
-        drag=CGRect(x:start.x,y:start.y,width:end.x-start.x,height:end.y-start.y).standardized.intersection(bounds)
-        needsDisplay=true
-    }
-    override func mouseUp(with event:NSEvent){
-        mouseDragged(with:event)
-        guard let drag,drag.width>=6,drag.height>=6 else {pick?(nil);return}
-        pick?(drag.offsetBy(dx:origin.x,dy:origin.y).integral)
-    }
     private var writingFrame:CGRect {
         (displayBounds ?? bounds.offsetBy(dx:origin.x,dy:origin.y)).insetBy(dx:12,dy:12)
     }
@@ -331,19 +349,6 @@ final class AnnotationView:NSView {
     }
     override func draw(_ dirtyRect:NSRect){
         if window != nil {NSColor.clear.setFill();dirtyRect.fill(using:.copy)}
-        let ink=NSColor(srgbRed:0.13,green:0.17,blue:0.19,alpha:1)
-        if pick != nil {
-            let veil=NSBezierPath(rect:bounds)
-            if let drag {veil.appendRect(drag);veil.windingRule = .evenOdd}
-            NSColor.black.withAlphaComponent(0.18).setFill();veil.fill()
-            if let drag {selectionInk.setStroke();let line=NSBezierPath(rect:drag);line.lineWidth=2;line.stroke()}
-            else {
-                let label=NSAttributedString(string:"拖动框选原文，松开后在本机识别  ·  Esc 取消",attributes:[.font:NSFont.systemFont(ofSize:14,weight:.medium),.foregroundColor:NSColor.white])
-                let size=label.size(),rect=CGRect(x:bounds.midX-size.width/2,y:(displayBounds?.maxY ?? bounds.maxY+origin.y)-origin.y-44,width:size.width,height:size.height)
-                ink.setFill();NSBezierPath(roundedRect:rect.insetBy(dx:-16,dy:-9),xRadius:14,yRadius:14).fill();label.draw(in:rect)
-            }
-            return
-        }
         guard scope != nil else {return}
         NSGraphicsContext.saveGraphicsState();defer {NSGraphicsContext.restoreGraphicsState()}
         let transform=NSAffineTransform();transform.translateX(by:-origin.x,yBy:-origin.y);transform.concat()
