@@ -4,6 +4,7 @@ import { policy, origin, catalogPath, fail } from "./policy.mjs";
 import { Ledger } from "./ledger.mjs";
 import { bindSession } from "./runtime.mjs";
 import { boundedStream, readBoundedBody, BodyReadError } from "../../web/lib/bounded-body.ts";
+import { sharedBodyLimit, sharedRequestError, sharedTextBytes } from "../../web/lib/shared-study-limits.ts";
 import { handleBoardPost } from "../../web/lib/whyboard/http.ts";
 import { handleExamPaper } from "../../web/lib/exam/paper-server.ts";
 import { handleExamWork } from "../../web/lib/exam/work-server.ts";
@@ -16,7 +17,6 @@ const routes=new Map([
   ["/api/learning-review",handleReview],
 ]);
 const digest=/^[a-f0-9]{64}$/;
-const maxBytes=65536;
 
 export default {
   async fetch(request,env) {
@@ -29,6 +29,7 @@ export default {
       const caps=policy(env);
       if (!caps) return fail();
       const model=request.headers.get("x-whyboard-model");
+      const maxBytes=sharedBodyLimit(path);
       if (!catalog) {
         if (!Object.hasOwn(caps.dailyLimits,model)) return fail(403);
         if (request.headers.get("content-type")?.split(";")[0].trim()!=="application/json" ||
@@ -44,6 +45,11 @@ export default {
       if (!guest || !digest.test(guest)) return fail(403);
       const uid=createHash("sha256").update("guest-v1|"+guest).digest("hex");
       const bytes=await readBoundedBody(request,maxBytes,10000);
+      if (bytes.length>sharedTextBytes) {
+        let input;
+        try {input=JSON.parse(bytes.toString("utf8"));} catch {return fail(413);}
+        if (sharedRequestError(path,input,bytes.length)) return fail(413);
+      }
       const headers={"x-study-uid":uid,"x-whyboard-model":model,"content-type":"application/json",origin,
         ...(path==="/api/whyboard" && request.headers.get("x-whyboard-lesson")==="split" && {"x-whyboard-lesson":"split"}),
         accept:request.headers.get("accept")?.includes("application/x-ndjson")?"application/x-ndjson":"application/json"};

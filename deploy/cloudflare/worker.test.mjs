@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { origin, catalogPath, policy } from "./policy.mjs";
+import { testPng } from "./png-fixture.mjs";
 
 const config=JSON.parse(readFileSync(new URL("wrangler.jsonc",import.meta.url)));
 const bindings={...config.vars,WHYBOARD_ENABLED:"1",WHYBOARD_SHARED_DEEPSEEK_KEY:"local-fixture-deepseek",
@@ -59,6 +60,50 @@ const start={source:"model",action:"start",question:"怎样配方？"};
 const split={accept:"application/x-ndjson","x-whyboard-lesson":"split"};
 const frame=(type,fields)=>new TextEncoder().encode("data: "+JSON.stringify({type,...fields})+"\n\n");
 const lessonText=JSON.stringify({message:"先补成完全平方。",kind:"derivation",title:"配方法",answer:"先把一次项系数除以二，再补上它的平方。",sections:[]});
+for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" accepts a full companion crop, full-size study image and long OCR separately",async t=>{
+  const annotation=JSON.stringify({message:"核对原式。",style:"none",lines:[],regions:[],latex:"x^2"});
+  const {send,calls}=setup(t,{},n=>completion([annotation,lessonText,'{"issues":[]}'][n-1]));
+  const cropPng=testPng();
+  const length=Buffer.from(cropPng,"base64").length;
+  assert.ok(length>559000 && length<=560000);
+  const crop={action:"reading",source:"model",mode:"annotate",question:"识别原式",lines:[],cropPng};
+  const r=await send("a",model,crop);
+  assert.equal(r.status,200);
+  assert.equal((await r.json()).latex,"x^2");
+  const image="data:image/png;base64,"+testPng(1798,1000);
+  assert.ok(image.length>2398000 && image.length<=2400000);
+  const materials=[{name:"原文.md",text:"材料".repeat(7500)},{name:"图.png",text:"",image}];
+  const lesson=await send("a",model,{...start,materials},{"x-whyboard-lesson":"split"});
+  assert.equal(lesson.status,200);
+  assert.equal((await lesson.json()).plan.title,"配方法");
+  for(const [i,url] of ["data:image/png;base64,"+cropPng,image].entries()) {
+    const content=calls[i].body.input[0].content;
+    assert.equal(content.length,2);
+    assert.ok(content[1].image_url===url && content[1].detail==="high");
+    assert.doesNotMatch(content[0].text,/iVBORw0KGgo/);
+  }
+  const ocr=await send("a",model,{...sample,pages:["文".repeat(24000)]});
+  assert.equal(ocr.status,200);
+  assert.equal(calls.length,3);
+});
+
+test("image allowance cannot be spent on text, screen uploads, bad PNGs or oversized batches",async t=>{
+  const {send,calls}=setup(t,{WHYBOARD_SHARED_PER_USER:"1"});
+  const cropPng=testPng();
+  const crop={action:"reading",source:"model",mode:"annotate",question:"识别原式",lines:[],cropPng};
+  const item={name:"框选图.png",text:"",image:"data:image/png;base64,"+cropPng};
+  assert.equal((await send("a",undefined,{...crop,screen:true})).status,413);
+  assert.equal((await send("a",undefined,{...crop,cropPng:cropPng.slice(0,-8)})).status,400);
+  assert.equal((await send("a",undefined,{...start,materials:[item],question:"字".repeat(65536)})).status,413);
+  assert.equal((await send("a",undefined,{...start,materials:Array(4).fill(item)})).status,413);
+  const smaller={...item,image:"data:image/png;base64,"+testPng(450,400)};
+  assert.ok(item.image.length*3+smaller.image.length<2400000+192*1024);
+  assert.equal((await send("a",undefined,{...start,materials:[item,item,item,smaller]})).status,413);
+  assert.equal(calls.length,0);
+  assert.equal((await send()).status,200);
+  assert.equal(calls.length,1);
+});
+
 for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" streams a filtered preview before completion, holds leases and charges support separately",{timeout:10000},async t=>{
   const gate=Promise.withResolvers();
   t.after(()=>gate.resolve());
@@ -155,7 +200,7 @@ test("missing visitor, personal headers and invalid actions cannot trigger gener
   }
   assert.equal((await send("a","unknown")).status,403);
   assert.equal((await send("a",undefined,sample,{},"/v1/chat/completions")).status,404);
-  assert.equal((await send("a",undefined,{...sample,pages:["x".repeat(65536)]})).status,413);
+  assert.equal((await send("a",undefined,{...sample,pages:["x".repeat(192*1024)]})).status,413);
   assert.equal((await send("a",undefined,{...sample,baseUrl:"https://untrusted.invalid"})).status,400);
   for(const path of ["/api/exam-work","/api/exam-paper","/api/atlas/import","/api/learning-review"])
     assert.equal((await send("a",undefined,{}, {},path)).status,400,path);

@@ -99,8 +99,11 @@ import WebKit
             print("PASS free-form follow-up returned a two-step lesson with a diagram through WebKit")
             try await wait(page,"Object.keys(localStorage).filter(k=>k.startsWith('whyboard:memory:v1:event:')).length===1 && !localStorage.getItem('whyboard:companion:v1')")
             print("PASS three related questions create one knowledge point and no note")
-            let surface=CGContext(data:nil,width:600,height:200,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+            // Synthetic pixels exercise a large crop without capturing the desktop.
+            let surface=CGContext(data:nil,width:600,height:280,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+            arc4random_buf(surface.data!,surface.bytesPerRow*surface.height)
             let crop=ReadingCrop(surface.makeImage()!,in:CGRect(x:80,y:250,width:300,height:100))!
+            precondition(crop.png.utf8.count>400_000 && crop.png.utf8.count<=760_000)
             bar.select(ReadingScope(source:Source(title:title,url:nil),location:"",lines:[],crop:crop),on:NSScreen.main!)
             bar.bar.orderOut(nil);bar.layer.orderOut(nil)
             bar.attachment.performClick(nil);bar.field.stringValue="只识别公式";bar.ask()

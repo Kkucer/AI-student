@@ -4,6 +4,7 @@ import { readModelStream, responseText, StreamFailure } from "./provider-sse";
 import { requestGateway } from "./custom-model-server";
 import { IncompleteModelJson, parseModelJson } from "./model-json";
 import { sendSharedCall, allowedSharedCredential } from "./shared-model-server";
+import { sharedProviderError } from "./shared-study-limits";
 import { planFailure, planFetch } from "./chatgpt-server";
 
 type ProviderErrorCode = "authentication" | "billing" | "model-not-found" | "rate-limit" | "request" | "unavailable" | "timeout" | "invalid-output" | "truncated";
@@ -189,9 +190,10 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     const send=async(stream:boolean)=>{
       const serialized=JSON.stringify(stream ? {...body,stream:true} : body);
       if (credential.sharedQuota) {
-        if (Buffer.byteLength(serialized) > 65_536) {
+        const message = sharedProviderError(Buffer.byteLength(serialized), images);
+        if (message) {
           const error = new ModelProviderError(provider, "request", 413);
-          error.message = "内容超过官方基础模型单次限制，请分段提交、改用文字或切换接入方式。";
+          error.message = message;
           throw error;
         }
         signal.throwIfAborted();

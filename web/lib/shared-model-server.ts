@@ -4,6 +4,7 @@ import { applicationOrigin, privateResponse } from "./account-server";
 import { personalAccess } from "./personal-model-server";
 import { boundedStream, readBoundedBody } from "./bounded-body";
 import { finishResponse } from "./response-tail";
+import { sharedRequestError } from "./shared-study-limits";
 import { isOfficialModel, type ModelCredential } from "./tutor-provider";
 import { streamType } from "./whyboard/stream";
 import { publicStudySite, cloudStudy } from "../whyboard.config";
@@ -120,7 +121,8 @@ export async function relayStudy(request:Request,source:SharedSource,input:unkno
   let received=false;
   try {
     const body=JSON.stringify(input);
-    if (Buffer.byteLength(body)>65536) return privateResponse({message:"材料过大，请分段提交。"},413);
+    const message=sharedRequestError(path,input,Buffer.byteLength(body));
+    if (message) return privateResponse({message},413);
     const response=await studyFetch(path,{
       method:"POST",
       headers:{"x-whyboard-guest":visitor,Accept:events ? streamType : "application/json",...(split && {"x-whyboard-lesson":"split"}),
