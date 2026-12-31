@@ -10,7 +10,7 @@ import { isMaterialRecognitionPng } from "../material-upload-server";
 import { askLocal, checkLocal } from "./local";
 import { askLocalConcept, gradeLocal } from "./concepts";
 import { previewCollector } from "./preview-server";
-import { streamType, type OnPreview, type OnProgress } from "./stream";
+import { streamType, type OnAgent, type OnPreview, type OnProgress } from "./stream";
 import { failure, streamResponse } from "./stream-server";
 import { ModelBoard } from "./model";
 import { InvalidModelOutput } from "./model-protocol";
@@ -61,7 +61,8 @@ export async function handleBoardPost(request: Request, dependencies = services)
     const { owner, credential } = session;
     if ("materials" in turn && turn.materials?.some(item=>item.image)) requireVision(credential);
     if(crop && !supportsModelImages(credential.provider,credential.model))return json({message:"当前模型不支持看图。请在设置中切换视觉模型，或取消附图。"},409);
-    const execute=(signal:AbortSignal,preview?:OnPreview,progress?:OnProgress)=>{
+    const parallel=turn.action==="prepare" && turn.stage==="atlas" && turn.planId.startsWith("parallel-");
+    const execute=(signal:AbortSignal,preview?:OnPreview,progress?:OnProgress,agent?:OnAgent)=>{
       let started=false;
       let attempts=0;
       const secrets=[credential.apiKey,...sharedRedactions(credential)];
@@ -71,10 +72,13 @@ export async function handleBoardPost(request: Request, dependencies = services)
         let onText;
         const lesson=turn.action==="start" && call.name==="whyboard_start";
         if(lesson && attempts++>0)progress?.("retry");
-        if(preview && ((lesson && !turn.hidePreview) || call.name==="whyboard_ask" || call.name==="whyboard_concept_ask")){
+        if(preview && ((lesson && !turn.hidePreview) || parallel || call.name==="whyboard_ask" || call.name==="whyboard_concept_ask")){
           // A format retry is a new document. Never concatenate it with the old draft.
           if(started)preview({title:"",body:""});
-          onText=previewCollector(lesson,secrets,value=>{started=true;preview(value);},
+          onText=previewCollector(lesson,secrets,value=>{
+            if(parallel && value.body.length>100)return;
+            started=true;preview(value);
+          },
             lesson && turn.autoFlow ? {onPractice:()=>progress?.("practice")} : undefined);
         }
         // Practice-first flows still stream upstream, without revealing the answer.
@@ -82,10 +86,14 @@ export async function handleBoardPost(request: Request, dependencies = services)
         const raw=await dependencies.invoke(credential,onText ? {...call,onText,onDelivery:lesson && !turn.hidePreview ? progress : undefined} : call);
         const encoded=JSON.stringify(raw);
         if(secrets.some(secret=>encoded?.includes(JSON.stringify(secret).slice(1,-1))))throw new BoardError(502,"模型返回了无法显示的内容，请重新提交。");
+        // Some gateways return the helper's entire response in one packet.
+        if(parallel && preview && !started && encoded)previewCollector(false,secrets,value=>{
+          if(value.body.length<=100)preview(value);
+        })(encoded);
         return raw;
-      },signal);
+      },signal,request.headers.get("x-whyboard-agents")==="parallel" ? agent : undefined);
     };
-    if(["start","ask","conceptAsk"].includes(turn.action) && request.headers.get("accept")?.includes(streamType)){
+    if((parallel || ["start","ask","conceptAsk"].includes(turn.action)) && request.headers.get("accept")?.includes(streamType)){
       return streamResponse(request,execute);
     }
     return json(await execute(request.signal));

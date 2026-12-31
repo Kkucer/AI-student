@@ -8,6 +8,7 @@ import type { ProofReading } from "./free-proof";
 
 export type PlanSource = "local" | "model";
 export type StudyMode = "auto" | "derivation" | "concept";
+export type SupportField = "subject" | "suggestions" | "links" | "prerequisites" | "connections";
 
 export type Step = {
   id: string;
@@ -32,13 +33,14 @@ export type Plan = {
   suggestions: string[];
   links?: string[];
   atlas?: AtlasPlacement;
+  missingSupport?: SupportField[];
   guide?: Guide;
   concept?: ConceptPlan;
   prerequisiteNotes?: { title: string; body: string }[];
 };
 
 export type ConceptSection = { id: string; title: string; body: string };
-export type ConceptPlan = Pick<Plan, "id" | "question" | "title" | "subject" | "source" | "suggestions" | "atlas" | "guide" | "overview"> & {
+export type ConceptPlan = Pick<Plan, "id" | "question" | "title" | "subject" | "source" | "suggestions" | "atlas" | "guide" | "overview" | "missingSupport"> & {
   prerequisites: string[];
   prerequisiteNotes?: { title: string; body: string }[];
   sections: ConceptSection[];
@@ -51,13 +53,13 @@ export type StartReply = ({ kind: "derivation"; plan: Plan } | { kind: "concept"
 export type ResumeRequest = StudyContext & { action:"resume"; source:"model"; lesson:Record<string,unknown>; target:string; model:string };
 export type ResumeReply = { kind:"resumed"; planId:string };
 export type PrepareStage = "all" | "guide" | "atlas" | "nodes" | "concept" | "derivation";
-export type PrepareRequest = StudyContext & { action: "prepare"; planId: string; stage?: PrepareStage; atlasTopics?: AtlasCandidate[]; atlasTarget?: string; studyFocus?: StudyFocus };
+export type PrepareRequest = StudyContext & { action: "prepare"; planId: string; stage?: PrepareStage; atlasTopics?: AtlasCandidate[]; atlasTarget?: string; studyFocus?: StudyFocus; retryFields?:SupportField[] };
 export type LessonSupport = Required<Pick<Plan,"prerequisiteNotes"|"suggestions"|"links">>;
 export type PrepareReply =
   | { kind: "prepared"; planId:string; stage:"concept"|"derivation"; supplement:ConceptPlan|Plan }
   | { kind: "prepared"; planId: string; stage: "nodes"; lesson: NodeLesson }
   | { kind: "prepared"; planId: string; stage: "guide"; guide: Guide }
-  | { kind: "prepared"; planId: string; stage: "atlas"; atlas: AtlasPlacement; subject: string; support?:LessonSupport }
+  | { kind: "prepared"; planId: string; stage: "atlas"; atlas?: AtlasPlacement; subject: string; support?:LessonSupport; missingSupport?:SupportField[] }
   | { kind: "prepared"; planId: string; stage: "all"; guide: Guide; atlas: AtlasPlacement; subject: string };
 type AssessmentContext = StudyContext & { prerequisites?: AtlasCandidate[] };
 export type ReviewStyle="first"|"hint"|"strict"|"compare";

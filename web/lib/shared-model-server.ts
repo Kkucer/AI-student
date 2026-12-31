@@ -126,6 +126,7 @@ export async function relayStudy(request:Request,source:SharedSource,input:unkno
     const response=await studyFetch(path,{
       method:"POST",
       headers:{"x-whyboard-guest":visitor,Accept:events ? streamType : "application/json",...(split && {"x-whyboard-lesson":"split"}),
+        ...(split && request.headers.get("x-whyboard-agents")==="parallel" && {"x-whyboard-agents":"parallel"}),
         "Content-Type":"application/json","x-whyboard-model":model},
       body,signal,
     });

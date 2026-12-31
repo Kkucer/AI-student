@@ -60,6 +60,39 @@ const start={source:"model",action:"start",question:"怎样配方？"};
 const split={accept:"application/x-ndjson","x-whyboard-lesson":"split"};
 const frame=(type,fields)=>new TextEncoder().encode("data: "+JSON.stringify({type,...fields})+"\n\n");
 const lessonText=JSON.stringify({message:"先补成完全平方。",kind:"derivation",title:"配方法",answer:"先把一次项系数除以二，再补上它的平方。",sections:[]});
+test("并行学习提示可在主讲首段前到达，分开计次且辅助结果绑定主讲教案",{timeout:10000},async t=>{
+  const gate=Promise.withResolvers();
+  t.after(()=>gate.resolve());
+  const {send,calls}=setup(t,{WHYBOARD_SHARED_PER_USER:"2"},async n=>{
+    if(n===1){await gate.promise;return completion(lessonText);}
+    return completion(JSON.stringify({message:"先看一次项系数。",subject:"数学",prerequisites:[],suggestions:["怎样检验？"],links:["平方"]}));
+  });
+  const events=async function*(stream){
+    let rows="";
+    for await(const part of stream.pipeThrough(new TextDecoderStream())){
+      rows+=part;
+      const lines=rows.split("\n");rows=lines.pop();
+      for(const line of lines)if(line)yield JSON.parse(line);
+    }
+  };
+  const main=events((await send("a",undefined,start,{...split,"x-whyboard-agents":"parallel"})).body);
+  const agent=(await main.next()).value;
+  assert.equal(agent.type,"agent");
+  const helper=events((await send("a",undefined,{action:"prepare",stage:"atlas",source:"model",planId:agent.ticket,atlasTopics:[]},{accept:split.accept})).body);
+  try{
+    assert.equal((await helper.next()).value.value.body,"先看一次项系数。");
+    assert.deepEqual(calls.map(c=>c.body.text.format.name),["whyboard_start","whyboard_study_agent"]);
+    assert.ok(calls.every(c=>c.body.stream));
+  }finally{gate.resolve();}
+  let lesson,notes;
+  for await(const event of main)if(event.type==="result")lesson=event.value.plan;
+  for await(const event of helper)if(event.type==="result")notes=event.value;
+  assert.equal(lesson.answer,JSON.parse(lessonText).answer);
+  assert.equal(lesson.id,notes.planId);
+  assert.deepEqual(notes.support.links,["平方"]);
+  assert.equal((await send()).status,429);
+  assert.equal(calls.length,2);
+});
 for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" accepts a full companion crop, full-size study image and long OCR separately",async t=>{
   const annotation=JSON.stringify({message:"核对原式。",style:"none",lines:[],regions:[],latex:"x^2"});
   const {send,calls}=setup(t,{},n=>completion([annotation,lessonText,'{"issues":[]}'][n-1]));
@@ -117,7 +150,7 @@ for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" streams a filte
       c.enqueue(frame("response.completed",{response:{status:"completed"}}));c.close();
     }}),{headers:{"content-type":"text/event-stream","x-private":"hidden"}});
   });
-  const r=await send("a",model,start,split);
+  const r=await send("a",model,start,{...split,"x-whyboard-agents":"parallel"});
   assert.equal(r.headers.get("x-private"),null);
   const reader=r.body.getReader(),decoder=new TextDecoder();
   let events="";
@@ -127,7 +160,7 @@ for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" streams a filte
     }
     assert.equal(calls[0].body.stream,true);
     assert.doesNotMatch(JSON.stringify(calls[0].body),/prerequisites|suggestions|connections/);
-    assert.doesNotMatch(events,/hidden-thinking|response\.|"type":"result"/);
+    assert.doesNotMatch(events,/hidden-thinking|response\.|"type":"result"|"type":"agent"/);
     assert.equal((await send("a",model)).status,429);
   }finally{gate.resolve();}
   for(;;){const part=await reader.read();if(part.done)break;events+=decoder.decode(part.value,{stream:true});}
@@ -139,6 +172,25 @@ for(const model of ["deepseek-flash","gpt-6.2-sol"])test(model+" streams a filte
   assert.deepEqual((await support.json()).support.suggestions,["如何检验？"]);
   assert.equal((await send("a",model)).status,429);
   assert.equal(calls.length,2);
+});
+
+test("partial support survives a lost reply and only the missing field uses a new provider call",async t=>{
+  const {send,calls}=setup(t,{},n=>completion([lessonText,
+    JSON.stringify({subject:"数学",prerequisites:[],suggestions:["如何检验？"],links:[],connections:[]}),
+    JSON.stringify({links:["配方"]})][n-1]));
+  const {plan}=await (await send("a",undefined,start,{"x-whyboard-lesson":"split"})).json();
+  const input={source:"model",action:"prepare",stage:"atlas",planId:plan.id,atlasTopics:[]};
+  const prepare=async retryFields=>(await send("a",undefined,{...input,retryFields})).json();
+  const partial=await prepare();
+  assert.deepEqual(partial.missingSupport,["links"]);
+  assert.deepEqual(await prepare(),partial);
+  assert.equal(calls.length,2);
+  const done=await prepare(partial.missingSupport);
+  assert.deepEqual(done.support.links,["配方"]);
+  assert.deepEqual(done.support.suggestions,["如何检验？"]);
+  assert.deepEqual(done.atlas,partial.atlas);
+  assert.deepEqual(await prepare(partial.missingSupport),done);
+  assert.equal(calls.length,3);
 });
 
 test("split provider echoes across frames, interrupted output and provider errors never commit",async t=>{

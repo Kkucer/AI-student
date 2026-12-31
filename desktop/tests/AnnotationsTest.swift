@@ -158,6 +158,10 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
         try bitmap.representation(using:.png,properties:[:])!.write(to:out.appendingPathComponent("annotation-\(name).png"))
     }
     bar.embedded=true;bar.show(on:display);try snapshot("idle")
+    let rain=WorkspaceAppearance("appearance:rain:0")!,previousStyle=bar.bar.appearance
+    bar.bar.appearance=rain.style;bar.apply(rain)
+    try snapshot("rain-bar")
+    bar.bar.appearance=previousStyle
     bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
     try snapshot("newyear-bar")
     let ime=bar.field.currentEditor() as! NSTextView
@@ -196,7 +200,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     hover(lessonButton,true);hover(selectButton,true);hover(lessonButton,false)
     until{hintWindow("框选原文") != nil}
     let tip=hintWindow("框选原文")
-    for palette in ["light","dark","pine","sky","newyear","ember","mint"] {
+    for palette in ["light","dark","pine","sky","newyear","ember","mint","rain"] {
         bar.apply(WorkspaceAppearance("appearance:\(palette):0")!)
         let color=tip?.contentView?.layer?.backgroundColor.flatMap{NSColor(cgColor:$0)?.usingColorSpace(.sRGB)}
         check((color?.brightnessComponent ?? 0)>0.85,"light hover hint in \(palette)")
@@ -444,7 +448,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     replaceDraft("",in:followup)
     bar.field.stringValue=""
     let originalAppearance=bar.bar.appearance
-    for id in ["pine","sky","ember","mint","newyear","dark","light"] {
+    for id in ["pine","sky","ember","mint","newyear","rain","dark","light"] {
         let theme=WorkspaceAppearance("appearance:\(id):1")!
         bar.bar.appearance=theme.style;bar.apply(theme)
         var paper:String?
@@ -452,7 +456,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
         until{paper != nil}
         let rgb=Int(theme.paper,radix:16)!
         check(paper=="rgb(\(rgb>>16), \((rgb>>8)&255), \(rgb&255))" && bar.canvas.paused && bar.formula?.latex==latex && bar.showingAnswer,"\(id) preserves the answer and recolours the formula while paused")
-        if id=="ember" {try saveFormula("formula-ember")}
+        if id=="ember" || id=="rain" {try saveFormula("formula-\(id)")}
     }
     bar.apply(WorkspaceAppearance("appearance:light:0")!);bar.bar.appearance=originalAppearance
     check(!bar.canvas.paused && WorkspaceAppearance("appearance:other:0")==nil,"resume animations and reject unknown preferences")

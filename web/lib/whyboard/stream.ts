@@ -6,15 +6,18 @@ export type OnPreview=(preview:Preview)=>void;
 const phases=["stream","reasoning","batch","retry","practice"] as const;
 export type StudyPhase=typeof phases[number];
 export type OnProgress=(phase:StudyPhase)=>void;
+export type OnAgent=(ticket:string)=>void;
+export type ServerTiming={elapsed:number;firstPreview?:number};
 export type StudyEvent=
+  | {type:"agent";ticket:string}
   | {type:"progress";phase:StudyPhase}
   | {type:"preview";value:Preview}
   | {type:"append";text:string}
-  | {type:"result";value:object}
-  | {type:"error";status:number;message:string;code?:string};
+  | {type:"result";value:object;timing?:ServerTiming}
+  | {type:"error";status:number;message:string;code?:string;timing?:ServerTiming};
 
 /** Only a final, validated result can reach the ordinary save path. */
-export async function readStudyResponse(response:Response,preview?:OnPreview,progress?:OnProgress){
+export async function readStudyResponse(response:Response,preview?:OnPreview,progress?:OnProgress,agent?:OnAgent,measure?:(timing:ServerTiming)=>void){
   if(!response.headers.get("content-type")?.includes(streamType) || !response.body){
     return {status:response.status,data:await response.json().catch(()=>null)};
   }
@@ -34,6 +37,16 @@ export async function readStudyResponse(response:Response,preview?:OnPreview,pro
         if(!line)continue;
         const event:unknown=JSON.parse(line);
         if(!isRecord(event))throw new Error("生成中断，输入已保留。请重试。");
+        if(event.type==="agent" && typeof event.ticket==="string" && /^parallel-[a-f0-9-]{36}$/.test(event.ticket)){
+          agent?.(event.ticket);
+          agent=undefined;
+          continue;
+        }
+        if((event.type==="result" || event.type==="error") && isRecord(event.timing)){
+          const {elapsed,firstPreview}=event.timing;
+          if(typeof elapsed==="number" && elapsed>=0 && elapsed<=300000)measure?.({elapsed,
+            ...(typeof firstPreview==="number" && firstPreview>=0 && firstPreview<=elapsed && {firstPreview})});
+        }
         if(event.type==="result" && isRecord(event.value))return {status:200,data:event.value,earlyPreview};
         if(event.type==="error" && typeof event.status==="number")return {status:event.status,data:event};
         if(event.type==="progress"){

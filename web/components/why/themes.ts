@@ -7,6 +7,7 @@ export const themes = [
   { id: "ember", name: "暮霞", tone: "dark" },
   { id: "mint", name: "薄荷", tone: "light" },
   { id: "newyear", name: "新年", tone: "light" },
+  { id: "rain", name: "夜雨", tone: "dark" },
 ] as const;
 export type Palette = typeof themes[number]["id"];
 export const defaultTheme = themes.find(t=>t.id==="newyear")!;

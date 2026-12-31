@@ -66,7 +66,8 @@
 .wg-preparing { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:30px 0; padding:16px 18px; border:1px solid var(--thin); border-radius:14px; background:var(--scene-subtle); color:var(--muted); line-height:1.7; }
 .wg-preparing .wb-button { margin-left:auto; flex:none; }
 .wg-atlas-status { display:flex; align-items:center; gap:6px; margin:0; color:var(--muted); font-size:13px; line-height:1.5; }
-.wg-atlas-status .wb-inline-action { flex:none; }
+.wg-atlas-status button { flex:none; min-height:28px; padding:0 3px; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:3px; }
+.wg-atlas-status button:is(:hover,:focus-visible) { color:var(--ink); }
 .wg-references { min-width:0; display:flex; flex-wrap:wrap; gap:0 24px; margin:12px 0 -10px; }
 .wg-references details[open] { flex:1 0 100%; min-width:0; margin-bottom:8px; }
 .wg-references:empty { display:none; }

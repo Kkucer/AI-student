@@ -570,20 +570,129 @@ test("正文独立保存，辅助失败不重做正文，恢复后仅整理已�
     assert.equal(query.singleAttempt,true);
     assert.match(query.input.current.content,/重合的实根/);
     assert.doesNotMatch(JSON.stringify(query.input),/原始资料/);
-    return {subject,links,suggestions,prerequisites:[{title:"实根",body:"实数范围的解。"}],connections:[{id:calls.length===2?"wrong":"root",relation:"prerequisite"}]};
+    if(calls.length===3){
+      assert.deepEqual(query.schema.required,["connections"]);
+      return {connections:[{id:"root",relation:"prerequisite"}]};
+    }
+    return {subject,links,suggestions,prerequisites:[{title:"实根",body:"实数范围的解。"}],connections:[{id:"wrong",relation:"prerequisite"}]};
   };
   const response=await post({...modelStart,materials:[{name:"原始资料.md",text:"原始资料"}]},services,{accept:streamType,"x-whyboard-lesson":"split"});
   const {data:{plan}}=await readStudyResponse(response);
   assert.deepEqual(plan.suggestions,[]);assert.equal(plan.sections.length,2);
   assert.deepEqual(calls,["whyboard_start"]);
-  const prepare=planId=>post({source:"model",action:"prepare",stage:"atlas",planId,atlasTopics:[{id:"root",title:"实根",subject:"数学",summary:""}]},services);
-  assert.equal((await prepare(plan.id)).status,502);
-  const {planId}=await (await post({action:"resume",source:"model",target:"openai",model:"mock-math",lesson:lessonSnapshot(plan)},services)).json();
-  const data=await (await prepare(planId)).json();
+  const prepare=(planId,retryFields)=>post({source:"model",action:"prepare",stage:"atlas",planId,retryFields,atlasTopics:[{id:"root",title:"实根",subject:"数学",summary:""}]},services);
+  const partial=await (await prepare(plan.id)).json();
+  assert.equal(partial.atlas,undefined);
+  assert.deepEqual(partial.missingSupport,["connections"]);
+  assert.deepEqual(partial.support.suggestions,suggestions);
+  assert.deepEqual(await (await prepare(plan.id)).json(),partial);
+  const lesson=lessonSnapshot({...plan,...partial.support,subject:partial.subject});
+  const {planId}=await (await post({action:"resume",source:"model",target:"openai",model:"mock-math",lesson},services)).json();
+  const data=await (await prepare(planId,partial.missingSupport)).json();
   assert.deepEqual(data.support.suggestions,suggestions);assert.deepEqual(data.atlas.parentIds,["root"]);
   assert.equal(data.support.prerequisiteNotes[0].title,"实根");assert.equal(data.subject,subject);
   assert.deepEqual(await (await prepare(planId)).json(),data,"丢失的辅助回复可直接取回");
   assert.deepEqual(calls,["whyboard_start","whyboard_support","whyboard_support"]);
+});
+
+test("辅助整理逐项清理重复、空白、单值和非法文本，不因重复关联多调模型",async()=>{
+  const services=defaultServices();
+  const topics=Array.from({length:150},(_,i)=>({id:`t${i}`,title:`知识 ${i}`,subject:"数学",summary:"例".repeat(180)}));
+  let calls=0;
+  services.invoke=async(_,query)=>{
+    if(query.name==="whyboard_start")return modelPlan();
+    calls++;
+    assert.deepEqual(query.input.candidates.map(t=>t.id),topics.map(t=>t.id));
+    assert.ok(query.input.candidates.reduce((n,t)=>n+t.summary.length,0)<=6000);
+    const note={title:" 移项 ",body:"变号后移到另一侧。"};
+    return {subject:" 数学 ",suggestions:[" 试一试？ ","试一试？","",null,"<script>x</script>","字".repeat(181)],links:" 二次方程 ",
+      prerequisites:[null,{title:"不完整"},note,note],connections:[{id:" t149 ",relation:" RELATED "},{id:"t149",relation:"related"}]};
+  };
+  const {plan}=await (await post(modelStart,services,{"x-whyboard-lesson":"split"})).json();
+  const result=await (await post({action:"prepare",stage:"atlas",source:"model",planId:plan.id,atlasTopics:topics},services)).json();
+  assert.deepEqual(result.support,{suggestions:["试一试？"],links:["二次方程"],prerequisiteNotes:[{title:"移项",body:"变号后移到另一侧。"}]});
+  assert.deepEqual(result.atlas.relatedIds,["t149"]);
+  assert.equal(result.missingSupport,undefined);
+  assert.equal(calls,1);
+});
+
+test("图谱与可用追问先落地，重试只补缺失的标签，不重做关联、不覆盖已核对的内容",async()=>{
+  const services=defaultServices(),calls=[];
+  services.invoke=async(_,q)=>{
+    if(q.name==="whyboard_start")return modelPlan();
+    calls.push(q);
+    if(calls.length===1)return {subject:"数学",prerequisites:[],suggestions:["如何移项？"],links:[],connections:[{id:"p",relation:"same"}]};
+    assert.deepEqual(q.schema.required,["links"]);
+    assert.deepEqual(q.input.candidates,[]);
+    return {links:["配方"],suggestions:["覆盖"],connections:[{id:"bad",relation:"same"}]};
+  };
+  const {plan}=await (await post(modelStart,services,{"x-whyboard-lesson":"split"})).json();
+  const input={action:"prepare",stage:"atlas",source:"model",planId:plan.id,atlasTopics:[]};
+  const result=await (await post({...input,atlasTopics:[{id:"p",title:"配方法",subject:"数学",summary:""}]},services)).json();
+  assert.equal(result.atlas.topicId,"p");
+  assert.deepEqual(result.missingSupport,["links"]);
+  for(const retryFields of [[],["links","links"],["invalid"],"links",["__proto__"]])assert.equal((await post({...input,retryFields},services)).status,400);
+  const retry={...input,retryFields:result.missingSupport};
+  const complete=await (await post(retry,services)).json();
+  assert.equal(complete.missingSupport,undefined);
+  assert.deepEqual(complete.atlas,result.atlas);
+  assert.deepEqual(complete.support.suggestions,["如何移项？"]);
+  assert.deepEqual(complete.support.links,["配方"]);
+  assert.deepEqual(await (await post(retry,services)).json(),complete);
+  assert.equal(calls.length,2);
+});
+
+test("同时打开同一课共用整理请求，重试回执丢失后先取回已补好的部分",async()=>{
+  const services=defaultServices(),started=Promise.withResolvers(),release=Promise.withResolvers();
+  let calls=0;
+  services.invoke=async(_,q)=>{
+    if(q.name==="whyboard_start")return modelPlan();
+    if(++calls===1){
+      started.resolve();
+      await release.promise;
+      return {subject:"数学",prerequisites:[],suggestions:[],links:[],connections:[{id:"p",relation:"related"}]};
+    }
+    if(calls===2)return {links:["配方"],suggestions:[]};
+    assert.deepEqual(q.schema.required,["suggestions"]);
+    return {suggestions:["怎样检验？"]};
+  };
+  const {plan}=await (await post(modelStart,services,{"x-whyboard-lesson":"split"})).json();
+  const prepare=async retryFields=>(await post({source:"model",action:"prepare",stage:"atlas",planId:plan.id,retryFields,
+    atlasTopics:retryFields ? [] : [{id:"p",title:"实根",subject:"数学",summary:""}]},services)).json();
+  const first=prepare();
+  await started.promise;
+  const second=prepare();
+  await new Promise(resolve=>setImmediate(resolve));
+  release.resolve();
+  const partial=await first;
+  assert.deepEqual(await second,partial);
+  assert.deepEqual(partial.missingSupport,["suggestions","links"]);
+  assert.equal(calls,1);
+  const oneLeft=await prepare(partial.missingSupport);
+  assert.deepEqual(oneLeft.missingSupport,["suggestions"]);
+  assert.deepEqual(await prepare(partial.missingSupport),oneLeft);
+  assert.equal(calls,2);
+  const done=await prepare(oneLeft.missingSupport);
+  assert.deepEqual(done.atlas,partial.atlas);
+  assert.deepEqual(done.support.links,["配方"]);
+  assert.deepEqual(done.support.suggestions,["怎样检验？"]);
+  assert.equal(calls,3);
+});
+
+test("空图谱无需模型生成空关联；冲突的合并指令不能写入图谱",async()=>{
+  const services=defaultServices();
+  services.invoke=async(_,q)=>{
+    if(q.name==="whyboard_start")return modelConcept();
+    if(q.input.candidates.length===0)assert.ok(!q.schema.required.includes("connections"));
+    return {subject:"数学",links:["实根"],suggestions:["为什么？"],connections:[{id:"p",relation:"same"},{id:"p",relation:"dependent"}]};
+  };
+  for(const atlasTopics of [[],[{id:"p",title:"实根",subject:"数学",summary:""}]]){
+    const {plan}=await (await post(modelStart,services,{"x-whyboard-lesson":"split"})).json();
+    const data=await (await post({action:"prepare",stage:"atlas",source:"model",planId:plan.id,atlasTopics},services)).json();
+    if(atlasTopics.length){assert.deepEqual(data.missingSupport,["connections"]);assert.equal(data.atlas,undefined);}
+    else {assert.equal(data.missingSupport,undefined);assert.match(data.atlas.topicId,/^atlas-/);}
+    assert.deepEqual(data.support.links,["实根"]);
+  }
 });
 
 test("官方模型必须确认，拒绝任意目标和跨站操作，切回个人 API 时保留原连接",async t=>{

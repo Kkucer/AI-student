@@ -60,7 +60,7 @@ export function createSession(plan: Plan, flow?:FlowSession, lecture=false) {
   save([session,...snapshot()]);
   return sessionId;
 }
-export function savePreparedPlan(sessionId: string, plan: Pick<Plan,"id"|"guide"> & Partial<Pick<Plan,"subject"|"atlas">>,support?:LessonSupport) {
+export function savePreparedPlan(sessionId: string, plan: Pick<Plan,"id"|"guide"> & Partial<Pick<Plan,"subject"|"atlas"|"missingSupport">>,support?:LessonSupport) {
   const rows = snapshot();
   const session = rows.find(row => row.sessionId === sessionId);
   if (!session || session.plan.id!==plan.id) return;

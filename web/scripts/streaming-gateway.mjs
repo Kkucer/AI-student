@@ -24,12 +24,14 @@ const stream=createServer(async(req,res)=>{
     assert.match(req.headers.accept,/text\/event-stream/);
     assert.equal(req.headers.authorization,"Bearer "+key);
     calls.push(question);
-    const text=question.message ? "先检查题目的端点条件，再做分部积分。" :
+    const text=question.current ? JSON.stringify({message:"观察坐标。",subject:"物理",suggestions:plan.suggestions,links:plan.links,prerequisites:[]}) :
+      question.message ? "先检查题目的端点条件，再做分部积分。" :
       JSON.stringify(question.lesson ? {message:"右侧偏导数为零，因此导出守恒律。"} : plan);
-    const cut=text.indexOf(question.message?"，":question.lesson?"因此":"所以广义");
+    const cut=text.indexOf(question.current?",":question.message?"，":question.lesson?"因此":"所以广义");
     assert.ok(cut>0);
     const frame=(content,finish_reason=null)=>"data: "+JSON.stringify({choices:[{index:0,delta:{content},finish_reason}]})+"\r\n\r\n";
-    res.writeHead(200,{"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-cache"});
+    // The first gateway mislabels its SSE bytes. It must not buffer until EOF.
+    res.writeHead(200,{"Content-Type":calls.length===1 ? "application/json" : "text/event-stream; charset=utf-8","Cache-Control":"no-cache"});
     const drop=cancelled,release=gate;
     res.on("close",()=>{if(!res.writableEnded)drop.resolve();});
     const sent=Buffer.from(frame(text.slice(0,cut)));
@@ -104,7 +106,37 @@ try{
   assert.equal(exam.markdown,"先检查题目的端点条件，再做分部积分。");
   assert.deepEqual(errors,[]);
   assert.equal(calls.length,4);
-  console.log("Verified real Next → local SSE gateway → readable preview before completion, context and upstream cancellation.");
+  // Hold both upstream responses open. The real route must deliver the
+  // teacher's preview and the independent helper hint before either completes.
+  gate=Promise.withResolvers();
+  async function* events(input){
+    const response=await fetch(base.origin+"/api/whyboard",{method:"POST",signal:timeout,body:JSON.stringify(input),
+      headers:{...headers,Accept:"application/x-ndjson","X-Whyboard-Lesson":"split","X-Whyboard-Agents":"parallel"}});
+    assert.equal(response.status,200);
+    let buffer="";
+    for await(const part of response.body.pipeThrough(new TextDecoderStream())){
+      const lines=(buffer+part).split("\n");buffer=lines.pop();
+      for(const line of lines)if(line){
+        const event=JSON.parse(line);
+        assert.notEqual(event.type,"error",event.message);
+        yield event;
+      }
+    }
+  }
+  const teacher=events(start);
+  const {value:agent}=await teacher.next();
+  assert.equal(agent.type,"agent");
+  const helper=events({action:"prepare",stage:"atlas",planId:agent.ticket,source:"model",atlasTopics:[]});
+  const nextPreview=async it=>{for(;;){const {done,value}=await it.next();assert.ok(!done);if(value.type==="preview")return value.value.body;}};
+  const [body,hint]=await Promise.all([nextPreview(teacher),nextPreview(helper)]);
+  assert.ok(body.includes(formula));assert.equal(hint,"观察坐标。");
+  gate.resolve();
+  const result=async it=>{for await(const event of it)if(event.type==="result")return event.value;};
+  const [main,notes]=await Promise.all([result(teacher),result(helper)]);
+  assert.equal(main.plan.id,notes.planId);assert.equal(main.plan.answer,plan.answer);
+  assert.deepEqual(notes.support.suggestions,plan.suggestions);
+  assert.equal(calls.length,6);assert.deepEqual(errors,[]);
+  console.log("Verified real Next → local SSE gateway, mislabeled stream, cancellation and two independent previews before completion.");
 }finally{
   gate?.resolve();
   if(headers.Cookie)await fetch(base.origin+"/api/tutor/settings",{method:"DELETE",headers,signal:AbortSignal.timeout(3500)}).catch(()=>{});

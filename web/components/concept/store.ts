@@ -123,7 +123,7 @@ export function createConceptSession(plan: ConceptPlan, flow?:FlowSession, lectu
   store(sessionKey,[{sessionId,plan,flow,lecture,updated:Date.now()}, ...sessions()]);
   return sessionId;
 }
-export function savePreparedConceptPlan(sessionId: string, plan: Pick<ConceptPlan,"id"|"guide"> & Partial<Pick<ConceptPlan,"subject"|"atlas">>,support?:LessonSupport) {
+export function savePreparedConceptPlan(sessionId: string, plan: Pick<ConceptPlan,"id"|"guide"> & Partial<Pick<ConceptPlan,"subject"|"atlas"|"missingSupport">>,support?:LessonSupport) {
   const rows = sessions();
   const session = rows.find(row => row.sessionId === sessionId);
   if (!session || session.plan.id!==plan.id) return;

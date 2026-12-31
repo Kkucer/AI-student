@@ -201,10 +201,10 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
       }
       headers.set("Accept",plan ? "text/event-stream" : stream ? "text/event-stream, application/json" : "application/json");
       if(plan && fetcher===fetch)return planFetch(endpoint,{method:"POST",headers,body:serialized,signal});
-      if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized,onBuffered);
+      if(custom && fetcher===fetch)return requestGateway(endpoint,headers,signal,serialized);
       return fetcher(endpoint,{method:"POST",headers,body:serialized,cache:"no-store",redirect:"error",signal});
     };
-    const canStream=!credential.sharedQuota || (format && ["whyboard_start","whyboard_ask","whyboard_concept_ask"].includes(format.name));
+    const canStream=!credential.sharedQuota || (format && ["whyboard_start","whyboard_ask","whyboard_concept_ask","whyboard_study_agent"].includes(format.name));
     response=await send(plan || (!!canStream && !!request.onText));
     // Some compatible gateways reject the stream option before generation starts.
     if(!credential.sharedQuota && !plan && request.onText && [400,406,415,422,501].includes(response.status)){
@@ -238,18 +238,8 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     throw failure;
   }
 
-  try {
-    if(plan){
-      if(!response.body)throw new StreamFailure("empty");
-      return await readModelStream(response.body,"responses",request.onText ?? (()=>{}),signal,
-        ()=>request.onDelivery?.("reasoning"),kind=>request.onDelivery?.(kind),true);
-    }
-    if(request.onText && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
-      request.onDelivery?.("stream");
-      return await readModelStream(response.body,protocol,request.onText ?? (()=>{}),signal,()=>request.onDelivery?.("reasoning"),undefined,!credential.sharedQuota);
-    }
-    onBuffered();
-    const result = await response.json() as ModelOutput | null;
+  function readBatch(value:unknown){
+    const result=value as ModelOutput | null;
     request.signal?.throwIfAborted();
     if(protocol==="responses"){
       const text=result && responseText(result);
@@ -282,6 +272,23 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
       .map(block => block.text).join("");
     if (!output.trim()) throw new Error();
     return output;
+  }
+  try {
+    if(plan){
+      if(!response.body)throw new StreamFailure("empty");
+      return await readModelStream(response.body,"responses",request.onText ?? (()=>{}),signal,
+        ()=>request.onDelivery?.("reasoning"),kind=>request.onDelivery?.(kind),true);
+    }
+    if(custom && !credential.sharedQuota && request.onText && response.body && !buffered){
+      return await readModelStream(response.body,protocol,request.onText,signal,
+        ()=>request.onDelivery?.("reasoning"),kind=>request.onDelivery?.(kind),true,readBatch);
+    }
+    if(request.onText && response.body && response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")){
+      request.onDelivery?.("stream");
+      return await readModelStream(response.body,protocol,request.onText,signal,()=>request.onDelivery?.("reasoning"),undefined,!credential.sharedQuota);
+    }
+    onBuffered();
+    return readBatch(await response.json());
   } catch (error) {
     if (error instanceof ModelProviderError) throw error;
     request.signal?.throwIfAborted();
@@ -321,7 +328,7 @@ async function callModel(credential:ModelCredential,request:TextModelRequest|Mod
     }
     // A socket closing mid-stream is a transport failure. Replaying as a
     // format correction could charge twice for the same generation.
-    if(credential.sharedQuota || response.headers.get("content-type")?.toLowerCase().includes("text/event-stream"))
+    if(credential.sharedQuota || (custom && request.onText) || response.headers.get("content-type")?.toLowerCase().includes("text/event-stream"))
       throw transportFailure("unavailable");
     throw transportFailure("invalid-output");
   }

@@ -7,6 +7,7 @@ import "./globals.css";
 import "@/components/why/home.css";
 import "@/components/why/themes.css";
 import "@/components/why/new-year.css";
+import "@/components/why/rain.css";
 import "@/components/discussion.css";
 
 const description = "在 Whyboard 提出问题，看懂讲解，试试关键一步，再按需练习和复习。";

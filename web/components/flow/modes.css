@@ -173,6 +173,7 @@ body:has(.wf-editor[open]) { overflow: hidden; }
   margin-inline:auto; padding:3px; border-radius:16px;
 }
 .wf-options.wf-compact > button { padding-inline:14px; font-weight:520; white-space:nowrap; }
+.wf-options.wf-compact > button[aria-pressed=true] { border-color:transparent; }
 .wf-options.wf-compact .wf-more { min-width:calc(4em + 51px); }
 .wf-options.wf-compact .wf-more:not([aria-pressed="true"]) { color:var(--muted); }
 .wf-other {

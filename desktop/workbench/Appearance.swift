@@ -22,6 +22,7 @@ struct WorkspaceAppearance {
         case "ember": (paper, action, ink, dark) = ("291d2f", "ffb396", "ffd5ad", true)
         case "mint":  (paper, action, ink, dark) = ("effaf4", "6adbb7", "08674f", false)
         case "newyear": (paper, action, ink, dark) = ("fff8f6", "f4aca1", "96363d", false)
+        case "rain":  (paper, action, ink, dark) = ("111f35", "ffd092", "d8ebff", true)
         default: return nil
         }
     }

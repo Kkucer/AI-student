@@ -51,8 +51,10 @@ const gateway=createServer(async (req,res)=>{
     res.end(JSON.stringify({choices:[{message:{content:guide ? '{"entry":"read"}' : '{"kind":'},finish_reason:guide?"stop":"length"}]}));
     return;
   }
-  const value=input.check==="connection" ? (malformedCheck ? {} : {ok:true}) : {
-    ...(guide ? guideFixture() : {kind:"concept",title:"完全平方公式",subject:"数学",message:"乘积中有两个交叉项。",
+  const value=input.check==="connection" ? (malformedCheck ? {} : {ok:true}) :
+    input.current && input.candidates ? {connections:[],...(instruction.includes("辅助信息") ?
+      {subject:"数学",prerequisites:[],links:["平方公式"],suggestions:["为什么有两项？"]} : {})} : {
+    ...(guide ? guideFixture() : {pages:["quiz","concept"],kind:"concept",title:"完全平方公式",subject:"数学",message:"乘积中有两个交叉项。",
       prerequisites:[],steps:[],answer:"",links:["平方公式"],suggestions:["为什么有两项？"],
       sections:[{title:"定义",body:"两个相同因式的乘积是平方。"},{title:"展开",body:"利用分配律展开两个括号。"}]}),
   };
@@ -104,7 +106,7 @@ try {
   assert.equal(await field("供应商名称").isEnabled(),true);
   await page.emulateMedia({reducedMotion:"no-preference"});
   assert.equal(await page.getByRole("switch").count(),1,"普通浏览器不提供桌面进程控制");
-  assert.equal(await page.getByRole("radio").count(),7);
+  assert.equal(await page.getByRole("radio").count(),8);
   const pause=page.getByRole("switch",{name:"暂停动画"});
   await pause.check();
   const papers=new Set();
@@ -132,7 +134,7 @@ try {
     assert.equal(actual,wanted,`${element} ${property}: ${actual} ≠ ${expected} (${wanted})`);
     return actual;
   }
-  for(const [name,width] of [["青墨",1440],["暖纸",1024],["松林",768],["晴空",390],["暮霞",320],["薄荷",720],["新年",1320]]) {
+  for(const [name,width] of [["青墨",1440],["暖纸",1024],["松林",768],["晴空",390],["暮霞",320],["薄荷",720],["夜雨",1280],["新年",1320]]) {
     const option=page.getByRole("radio",{name,exact:true});
     await option.check();
     const id=await option.inputValue();
@@ -167,8 +169,22 @@ try {
       assert.ok(await learn.locator('.ny-snow i').first().evaluate(el=>el.offsetTop>0),"暂停后保留静态雪景");
       assert.equal(await learn.locator('.wb-newyear').evaluate(el=>el.getAnimations({subtree:true}).length),0);
     } else assert.equal(await learn.locator('.wb-newyear').count(),0);
+    if(id==="rain") {
+      assert.notEqual(await learn.locator('.wb-composer').evaluate(el=>getComputedStyle(el).borderColor),"rgba(0, 0, 0, 0)");
+      await learn.locator('.wb-rain .rain-near').waitFor();
+      assert.equal(await learn.locator('.wb-rain').evaluate(el=>el.getAnimations({subtree:true}).length),0);
+      assert.ok(await learn.locator('.formula-layers').isHidden());
+      assert.match(await learn.locator('.formula-light').evaluate(el=>getComputedStyle(el).backgroundImage),/rain-lake\.webp/);
+      await pause.uncheck();
+      await page.waitForFunction(()=>document.querySelector('.rain-far').getAnimations().some(a=>a.playState==='running'));
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.waitForFunction(()=>document.querySelector('.wb-rain').getAnimations({subtree:true}).length===0);
+      await pause.check();
+      await page.emulateMedia({reducedMotion:'no-preference'});
+    } else assert.equal(await learn.locator('.wb-rain').count(),0);
     await learn.mouse.move(0,0);
     selectedColours.add(await checkColour(direct,"var(--mode-selected)"));
+    await checkColour(direct,"transparent","borderColor");
     await checkColour(direct,"var(--ink)","color");
     await checkColour(modes,"color-mix(in srgb,var(--paper) 76%,transparent)");
     const send=learn.locator(".wb-send");
@@ -181,9 +197,10 @@ try {
     await checkColour(direct,"var(--mode-selected)");
     await learn.mouse.up();
     await teach.click();
-    await learn.locator(id==="newyear" ? '.ny-snow' : '.formula-layers').waitFor();
+    await learn.locator(id==="newyear" ? '.ny-snow' : id==="rain" ? '.rain-lake' : '.formula-layers').waitFor();
     if(id==="newyear" && shots)await learn.screenshot({path:resolve(shots,'teach-newyear.png')});
     await checkColour(teach,"var(--mode-selected)");
+    await checkColour(teach,"transparent","borderColor");
     await direct.click();
     await more.hover();
     await checkColour(more,"var(--scene-hover)");
@@ -194,7 +211,10 @@ try {
     if(shots)await learn.screenshot({path:resolve(shots,`menu-${id}.png`)});
     await modes.getByRole("button",{name:"智能引导"}).click();
     await checkColour(more,"var(--mode-selected)");
+    await checkColour(more,"transparent","borderColor");
     await more.click();
+    await checkColour(modes.locator('.wf-other'),"var(--line)","borderColor");
+    await checkColour(modes.locator('.wf-other [aria-pressed=true]'),"light-dark(transparent,var(--scene-edge))","borderColor");
     await checkColour(modes.locator('.wf-other [aria-pressed=true]'),"var(--mode-selected)");
     await direct.click();
   }
@@ -209,8 +229,8 @@ try {
     if(shots)await learn.screenshot({path:resolve(shots,`${route}-newyear.png`)});
   }
   await learn.close();
-  assert.equal(selectedColours.size,7,"七个主题的学习模式选中背景应各自跟随主题");
-  assert.equal(papers.size,7);
+  assert.equal(selectedColours.size,8,"八个主题的学习模式选中背景应各自跟随主题");
+  assert.equal(papers.size,8);
   await page.reload();
   await field("供应商名称").waitFor();
   assert.ok(await page.getByRole("radio",{name:"新年"}).isChecked() && await pause.isChecked());
@@ -380,9 +400,10 @@ try {
   interruptLesson=true;
   badGuide=true;
   await button("开始学习").click();
-  await button("进入关键问题").waitFor();
-  await button("进入关键问题").click();
-  await page.locator(".wg-stage[data-phase]").waitFor();
+  await page.locator(".wg-quiz").waitFor();
+  await chooseTheme(page,"夜雨");
+  await page.locator('.rain-lake').waitFor();
+  if(shots)await page.screenshot({path:resolve(shots,'guide-rain.png')});
   await chooseTheme(page,"新年");
   await page.locator('.ny-snow').waitFor();
   if(shots)await page.screenshot({path:resolve(shots,'guide-newyear.png')});
@@ -446,9 +467,7 @@ try {
   await button("智能引导").click();
   await page.getByLabel("学习问题",{exact:true}).fill("我想学完全平方公式");
   await button("开始学习").click();
-  await button("进入关键问题").waitFor();
-  await button("进入关键问题").click();
-  await page.locator(".wg-stage[data-phase]").waitFor();
+  await page.locator(".wg-quiz").waitFor();
   const manualStudyCall=calls.filter(call=>call.input?.question==="我想学完全平方公式").at(-1);
   assert.ok(manualStudyCall);
   assert.equal(manualStudyCall.path,"/gateway/v1/manual/chat/completions");

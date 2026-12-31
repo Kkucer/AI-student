@@ -31,6 +31,9 @@
 .wb-question .wb-composer-tools .wb-source-picker { min-width:0; margin-right:6px; }
 .wb-question .wb-source-picker a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:18em; }
 .wb-question .wb-composer-note { overflow-wrap:anywhere; }
+.wb-question .wb-study-hint { margin:10px auto 0; max-width:36em; color:var(--ink); font-size:15px; line-height:1.7; overflow:auto; }
+.wb-generation-diagnostic { margin-top:6px; color:var(--muted); font-size:13px; line-height:1.65; }
+.wb-generation-diagnostic summary { cursor:pointer; }
 @media (max-width:420px) {
   .wb-history-toggle span { display:none; }
   .wb-question .wb-history-toggle { width:44px; padding:0; justify-content:center; }

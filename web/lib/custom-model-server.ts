@@ -65,7 +65,7 @@ function gatewayConnection(url:URL,addresses:string[]){
   return {address,agent};
 }
 
-export async function requestGateway(endpoint:string, headers:Headers, signal:AbortSignal, body?:string,onBuffered?:()=>void):Promise<Response> {
+export async function requestGateway(endpoint:string, headers:Headers, signal:AbortSignal, body?:string):Promise<Response> {
   signal.throwIfAborted();
   const url=new URL(endpoint);
   const local=isLoopbackHost(url.hostname);
@@ -93,13 +93,13 @@ export async function requestGateway(endpoint:string, headers:Headers, signal:Ab
         return;
       }
       const contentType=response.headers["content-type"] ?? "";
-      if(headers.get("Accept")?.includes("text/event-stream") && /^text\/event-stream\b/i.test(contentType)){
-        // Keep the pinned connection and forward only the stream, never gateway headers.
+      if(headers.get("Accept")?.includes("text/event-stream")){
+        // Compatible gateways sometimes label SSE as JSON. The provider parser
+        // inspects the first bytes and enforces its 4 MiB limit on both formats.
         const stream=Readable.toWeb(response) as ReadableStream<Uint8Array>;
-        resolve(new Response(stream,{headers:{"Content-Type":"text/event-stream"}}));
+        resolve(new Response(stream,{headers:{"Content-Type":contentType}}));
         return;
       }
-      onBuffered?.();
       const chunks: Buffer[]=[];
       let bytes=0;
       response.on("error",reject);

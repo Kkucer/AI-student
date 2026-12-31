@@ -1,0 +1,97 @@
+:is(:root,.wb-swatch)[data-palette="rain"] {
+  --paper:#111f35; --scene-text:#f3f7fc; --scene-muted:#c3d5e5;
+  --scene-action:#ffd092; --scene-action-ink:#392514;
+  --scene-surface:#20354d; --scene-edge:#7892ac; --line:#4b647e;
+}
+.wb-swatch[data-palette="rain"] {
+  background: url('/rain-swatch.webp') center 68% / cover var(--paper);
+  & i { visibility:hidden; }
+}
+:root[data-palette="rain"] {
+  --scene-background:url('/rain-lake.webp') center bottom / 100% 100% no-repeat var(--paper);
+  --water-height:22.73%;
+  --lamp-x:76.8%; --lamp-y:82.3%;
+  --scene-panel:rgb(24 43 65 / 88%);
+  --scene-raised:#29415c;
+  & :is(.formula-shade,.formula-waves,.formula-layers,.wb-newyear) { display:none; }
+  & .wb-brand svg { color:var(--scene-action); }
+  & .wb-world[data-learning] .wb-header { background:var(--paper); }
+  & .wb-world[data-learning] .wb-atmosphere {
+    mask-image:linear-gradient(transparent var(--nav-h),#000 calc(var(--nav-h) + 56px));
+  }
+  & .wb-atmosphere::after { background:linear-gradient(90deg,#091627cc,#091627 30% 70%,#091627cc); }
+  & .wb-world:has(.wb-question) .wb-atmosphere::after {
+    background:radial-gradient(ellipse 44% 58% at 50% 48%,#08182a 30%,transparent 95%);
+  }
+  & .wb-question h1 {
+    font-family:"Songti SC","STSong","Noto Serif CJK SC",serif;
+    color:#fff7e8; letter-spacing:.045em; text-shadow:0 3px 16px #041325a6;
+  }
+  & .wb-question :is(.wb-composer,.wt-sheet) {
+    background:linear-gradient(145deg,#304b65d9,#172a43ed);
+    border-color:#adcce078; box-shadow:0 18px 46px -18px #030f23bd,inset 0 1px #deefff12;
+  }
+  & .wb-question .wb-composer:focus-within { border-color:var(--scene-action); }
+  & .wb-composer-note { color:#d7e4ef; text-shadow:0 1px 5px #061123,0 1px 12px #061123; }
+}
+.wb-rain,.rain-curtain { position:absolute; inset:0; overflow:hidden; }
+.wb-rain { display:none; }
+[data-palette="rain"] .wb-rain { display:block; }
+.rain-curtain {
+  mask-image:radial-gradient(ellipse 46% 44% at 50% 49%,transparent 40%,#000 97%);
+  opacity:.52;
+}
+.wb-world:has(.wb-question) .rain-curtain { opacity:1; }
+/* Translate one full tile along its slant; the end frame matches the start. */
+.rain-curtain > div {
+  position:absolute; inset:calc(-1 * var(--tile)) calc(-12vh - 60px) 0;
+  transform:skewX(-12deg); background-size:640px var(--tile);
+}
+.rain-far { --tile:384px; background-image:url('/rain-far.webp'); }
+.rain-near { --tile:512px; background-image:url('/rain-near.webp'); }
+.rain-lake { position:absolute; inset:auto 0 0; height:var(--water-height); }
+.rain-lake i {
+  position:absolute; aspect-ratio:6; opacity:0; margin-left:-18px;
+  border:1px solid #c5eaff; border-inline-color:#d7eeff55; border-radius:50%;
+}
+.wb-rain::before {
+  content:""; position:absolute; left:var(--lamp-x); top:var(--lamp-y);
+  width:9%; aspect-ratio:1; transform:translate(-50%,-50%);
+  background:radial-gradient(closest-side,#ffd07a85,#ff973525 46%,transparent);
+}
+@media (prefers-reduced-motion:no-preference) {
+  .rain-far { animation:rain-fall 1.32s linear infinite; }
+  .rain-near { animation:rain-fall .79s linear infinite; }
+  .rain-lake i { animation:rain-ripple ease-out infinite; }
+  .wb-rain::before { animation:rain-lamp 5.7s ease-in-out infinite; }
+  .wb-atmosphere[data-still] :is(.rain-curtain > div,.rain-lake i),
+  .wb-atmosphere[data-still] .wb-rain::before { animation-play-state:paused; }
+}
+@keyframes rain-fall { to { transform:skewX(-12deg) translateY(var(--tile)); } }
+@keyframes rain-ripple {
+  0% { opacity:0; transform:scale(.04); }
+  4% { opacity:.88; }
+  41%,100% { opacity:0; transform:scale(1); }
+}
+@keyframes rain-lamp { 0%,100% { opacity:.5; } 28% { opacity:.9; } 46% { opacity:.66; } 57% { opacity:1; } }
+@media (max-aspect-ratio: 1/1) {
+  :root[data-palette="rain"] {
+    --scene-background:url('/rain-portrait.webp') center bottom / 100% 100% no-repeat var(--paper);
+    --water-height:15.625%; --lamp-x:58.2%; --lamp-y:87.8%;
+  }
+  .rain-curtain { mask-image:radial-gradient(ellipse 66% 38% at 50% 49%,transparent 40%,#000 96%); }
+  .rain-lake i:nth-child(even) { display:none; }
+  .wb-rain::before { width:16%; }
+}
+@media (max-width:940px), (max-height:680px) {
+  :root[data-palette="rain"] .wb-question .wb-composer-note {
+    position:relative; isolation:isolate;
+    &::before {
+      content:""; position:absolute; z-index:-1; inset:-9px -6px;
+      background:#08192be0; filter:blur(9px); pointer-events:none;
+    }
+  }
+}
+@media (forced-colors:active), print {
+  :root[data-palette="rain"] :is(.wb-rain,.formula-light) { display:none; }
+}

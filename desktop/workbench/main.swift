@@ -495,7 +495,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 const sample = document.createElement('span');
                 sample.style.backgroundColor = 'var(--mode-selected)';
                 document.body.append(sample);
-                for (const id of ['light','sky','mint','pine','ember','newyear','dark']) {
+                for (const id of ['light','sky','mint','pine','ember','newyear','rain','dark']) {
                     palette.theme = ['light','sky','mint','newyear'].includes(id) ? 'light' : 'dark';
                     palette.palette = id;
                     const colour = getComputedStyle(selected).backgroundColor;
@@ -503,7 +503,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                     colours.add(colour);
                 }
                 sample.remove();
-                if (colours.size !== 7) throw Error('Learning modes share a hard-coded colour');
+                if (colours.size !== 8) throw Error('Learning modes share a hard-coded colour');
                 const bridge = window.webkit.messageHandlers.whyboardPreferences;
                 if (await bridge.postMessage('status').then(()=>true,()=>false)) throw Error('Wrong route accepted');
                 localStorage.setItem('test', 'ok');
@@ -526,7 +526,11 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 automatic.click(); await waitFor(()=>automatic.checked);
                 if (!(await command('update:status')).automatic) throw Error('Automatic updates unavailable');
                 automatic.click(); await waitFor(()=>!automatic.checked);
-                if (document.querySelectorAll('[name=theme]').length !== 7) throw Error('Missing themes');
+                if (document.querySelectorAll('[name=theme]').length !== 8) throw Error('Missing themes');
+                document.querySelector('[value=rain]').click();
+                await waitFor(()=>document.querySelector('.wb-rain .rain-lake'));
+                if (document.documentElement.dataset.theme !== 'dark') throw Error('Rain palette');
+                await command('appearance:rain:0');
                 document.querySelector('[value=newyear]').click();
                 if (!motion.checked) motion.click();
                 await waitFor(()=>document.querySelector('.wb-newyear'));

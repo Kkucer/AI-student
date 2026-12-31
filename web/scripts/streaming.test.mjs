@@ -37,6 +37,92 @@ const bytes=string=>new ReadableStream({start(controller){
 }});
 const sse=data=>": ping\r\nevent: test\r\ndata: "+JSON.stringify(data)+"\r\n\r\n";
 
+const dual=(board,invoke,input=start,owner="student",signal)=>handleBoardPost(new Request(origin+"/api/whyboard",{
+  method:"POST",headers:{Origin:origin,"Content-Type":"application/json",Accept:streamType,"x-whyboard-lesson":"split","x-whyboard-agents":"parallel"},
+  body:JSON.stringify(input),signal,
+}),{board,invoke,loadSession:async()=>({owner,credential})});
+const prepare=planId=>({source:"model",action:"prepare",stage:"atlas",planId,atlasTopics:[{id:"other",title:"变分法",subject:"数学",summary:""}]});
+
+test("双助手并行：正文沿用原推导要求，先完成的助手只交付提示，校验后再合并且不重复调用",{timeout:3500},async()=>{
+  const board=new ModelBoard(),teacher=Promise.withResolvers(),ticket=Promise.withResolvers(),hint=Promise.withResolvers();
+  const calls=[],timings=[];
+  const invoke=async(_,query)=>{
+    calls.push(query.name);
+    if(query.name==="whyboard_start"){
+      assert.equal(query.maxOutputTokens,5600);
+      assert.match(query.instructions,/70 至 130 字.*\n[\s\S]*完整推导.*关键变形.*复杂证明不跳步/);
+      assert.equal(query.input.candidates,undefined);
+      await teacher.promise;
+      query.onText(JSON.stringify({message:lesson.message}));
+      return lesson;
+    }
+    assert.deepEqual(query.input.current,{question:start.question});
+    assert.equal(query.singleAttempt,true);
+    assert.equal(query.schema.required[0],"message");
+    return {...lesson,message:"先看坐标是否显含。",connections:[{id:"other",relation:"same"}]};
+  };
+  const main=readStudyResponse(await dual(board,invoke),undefined,undefined,ticket.resolve,value=>timings.push(value));
+  const input=prepare(await ticket.promise);
+  assert.equal((await readStudyResponse(await dual(board,invoke,input,"other"))).status,409);
+  let finished=false;
+  const notes=readStudyResponse(await dual(board,invoke,input),x=>hint.resolve(x.body)).then(x=>{finished=true;return x;});
+  assert.equal(await hint.promise,"先看坐标是否显含。");
+  assert.equal(finished,false);
+  assert.equal((await readStudyResponse(await dual(board,invoke,input))).status,410);
+  teacher.resolve();
+  const {data:{plan}}=await main;
+  assert.equal(plan.answer,lesson.answer);assert.equal(plan.overview,lesson.message);
+  assert.deepEqual(plan.suggestions,[]);
+  assert.ok(timings[0].firstPreview<=timings[0].elapsed);
+  const {data}=await notes;
+  assert.equal(data.planId,plan.id);assert.deepEqual(data.support.suggestions,lesson.suggestions);
+  assert.deepEqual(data.atlas.relatedIds,["other"]);assert.notEqual(data.atlas.topicId,"other");
+  assert.deepEqual((await readStudyResponse(await dual(board,invoke,prepare(plan.id)))).data,data);
+  assert.deepEqual(calls,["whyboard_start","whyboard_study_agent"]);
+});
+
+test("助手失败、主讲取消和旧服务延迟交付的并发凭据相互隔离",{timeout:4000},async()=>{
+  for(const mode of ["fail","cancel","late"]){
+    const board=new ModelBoard(),teacher=Promise.withResolvers(),ticket=Promise.withResolvers(),running=Promise.withResolvers();
+    let calls=0;
+    const invoke=async(_,q)=>{
+      calls++;
+      if(q.name==="whyboard_start")return teacher.promise;
+      running.resolve();
+      if(mode==="fail")throw new Error("private failure");
+      if(mode==="cancel")return new Promise((_,reject)=>q.signal.addEventListener("abort",()=>reject(q.signal.reason),{once:true}));
+      return {...lesson,connections:[]};
+    };
+    const stop=new AbortController();
+    const main=readStudyResponse(await dual(board,invoke,start,"student",stop.signal),undefined,undefined,ticket.resolve).catch(()=>null);
+    const input=prepare(await ticket.promise);
+    if(mode==="late"){
+      teacher.resolve(lesson);
+      const plan=(await main).data.plan;
+      const result=await readStudyResponse(await dual(board,invoke,prepare(plan.id)));
+      assert.deepEqual((await readStudyResponse(await dual(board,invoke,input))).data,result.data);
+    }else{
+      const notes=readStudyResponse(await dual(board,invoke,input));
+      await running.promise;
+      if(mode==="cancel")stop.abort();
+      else assert.equal((await notes).status,503);
+      teacher.resolve(lesson);
+      const result=await main;
+      if(mode==="cancel")assert.ok((await notes).status>=400);
+      else assert.equal(result.data.plan.answer,lesson.answer);
+    }
+    assert.equal(calls,2);
+  }
+});
+
+test("图片资料、引导和练习开场不会启动并行助手",async()=>{
+  for(const extra of [{materials:[{name:"讲义.md",text:"原文"}]},{materialReference:"阅读资料"},{hidePreview:true},{autoFlow:true}]){
+    const response=await dual(new ModelBoard(),async()=>lesson,{...start,...extra});
+    const result=await readStudyResponse(response,undefined,undefined,()=>assert.fail());
+    assert.equal(result.status,200);
+  }
+});
+
 test("直接讲解先发速览，智能引导先确认阅读页；首段无需等到标题、正文和图谱完成",{timeout:3500},async()=>{
   for(const first of [undefined,"derivation","concept"]){
     const gate=Promise.withResolvers();
@@ -143,6 +229,52 @@ test("兼容 ChatGPT 只发送完成文本事件或省略 completed 状态",asyn
 const planCredential={...credential,chatgpt:"fixture"};
 const planQuery={name:"check",schema:{type:"object"},instructions:"生成答案",input:{},timeoutMs:3000,maxOutputTokens:800};
 const eventResponse=frames=>new Response(bytes(frames.map(sse).join("")),{headers:{"Content-Type":"text/event-stream"}});
+
+test("启用双助手前后，主讲发送给个人 API 和订阅的模型、指令、上下文、推理参数和预算完全一致",async()=>{
+  for(const account of [credential,planCredential]){
+    const payloads=[];
+    for(const parallel of [false,true]){
+      const response=await handleBoardPost(new Request(origin+"/api/whyboard",{
+        method:"POST",headers:{Origin:origin,"Content-Type":"application/json",Accept:streamType,"X-Whyboard-Lesson":"split",
+          ...(parallel && {"X-Whyboard-Agents":"parallel"})},
+        body:JSON.stringify({...start,memory:"上次学习了广义动量的定义。"}),
+      }),{board:new ModelBoard(),loadSession:async()=>({owner:"test",credential:account}),
+        invoke:(selected,query)=>requestStructuredModel(selected,query,async(_,options)=>{
+          payloads.push(JSON.parse(options.body));
+          return eventResponse([{type:"response.completed",response:{status:"completed",output_text:JSON.stringify(lesson)}}]);
+        })});
+      let issued=false;
+      const result=await readStudyResponse(response,undefined,undefined,()=>{issued=true;});
+      assert.equal(issued,parallel);
+      assert.equal(result.data.plan.answer,lesson.answer);
+    }
+    assert.equal(payloads.length,2);
+    assert.deepEqual(payloads[1],payloads[0]);
+  }
+});
+
+test("自定义接口按实际内容识别整包和流式回复，三种协议均只调用一次",async()=>{
+  const expected={message:"模型输出"},text=JSON.stringify(expected);
+  for(const [protocol,batch,frames] of [
+    ["chat",{choices:[{message:{content:text},finish_reason:"stop"}]},[{choices:[{delta:{content:text},finish_reason:"stop"}]}]],
+    ["responses",{status:"completed",output_text:text},[{type:"response.output_text.delta",delta:text},{type:"response.completed",response:{}}]],
+    ["messages",{stop_reason:"end_turn",content:[{type:"text",text}]},[{type:"content_block_delta",delta:{type:"text_delta",text}},
+      {type:"message_delta",delta:{stop_reason:"end_turn"}},{type:"message_stop"}]],
+  ])for(const stream of [true,false]){
+    let calls=0;
+    const stages=[],parts=[];
+    const value=await requestStructuredModel({...credential,provider:"custom",protocol,baseUrl:"http://127.0.0.1:3290/v1"},
+      {...planQuery,onText:t=>parts.push(t),onDelivery:p=>stages.push(p)},async()=>{
+        calls++;
+        return new Response(bytes(stream ? frames.map(sse).join("") : JSON.stringify(batch)),
+          {headers:{"Content-Type":stream ? "application/json" : "text/event-stream"}});
+      });
+    assert.deepEqual(value,expected);
+    assert.deepEqual(stages,[stream?"stream":"batch"]);
+    assert.deepEqual(parts,stream?[text]:[]);
+    assert.equal(calls,1);
+  }
+});
 
 test("同一自定义 API 的流式正文、后台整理和追问复用一条连接，逐次核对地址与请求头",{timeout:5000},async t=>{
   const {requestGateway}=require("../lib/custom-model-server.ts");

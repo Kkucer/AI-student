@@ -7,6 +7,8 @@ import { useGSAP } from "@gsap/react";
 import { Masthead } from "./masthead";
 import { ReaderNotice } from "./reader-notice";
 import { NewYear } from "./new-year";
+import { Rain } from "./rain";
+import type { Palette } from "./themes";
 import { prefersReduced, useAppearance, useReducedMotion, useSyncAppearance } from "./appearance";
 import { sectionIndex, sectionTravel } from "./sections";
 
@@ -16,7 +18,8 @@ const hasSnapshotLifecycle = () => typeof document.startViewTransition === "func
 const staticCapability = () => () => {};
 const serverCapability = () => false;
 
-function Atmosphere({ field, playing, snowy }: { field: ReactNode; playing: boolean; snowy: boolean }) {
+function Atmosphere({ field, playing, palette }: { field: ReactNode; playing: boolean; palette: Palette }) {
+  const illustrated = palette === "newyear" || palette === "rain";
   const sky = useRef<HTMLDivElement>(null);
   const drift = useRef<gsap.core.Timeline[]>([]);
   useGSAP(() => {
@@ -56,13 +59,17 @@ function Atmosphere({ field, playing, snowy }: { field: ReactNode; playing: bool
   useEffect(() => {
     const sync = () => {
       sky.current?.toggleAttribute("data-still",!playing || document.hidden);
-      for (const loop of drift.current) loop.paused(snowy || !playing || document.hidden);
+      for (const loop of drift.current) loop.paused(illustrated || !playing || document.hidden);
     };
     sync();
     document.addEventListener("visibilitychange", sync);
     return () => document.removeEventListener("visibilitychange", sync);
-  }, [playing, snowy]);
-  return <div className="wb-atmosphere" ref={sky} aria-hidden="true">{field}{snowy && <NewYear/>}</div>;
+  }, [playing, illustrated]);
+  return <div className="wb-atmosphere" ref={sky} aria-hidden="true">
+    {field}
+    {palette === "newyear" && <NewYear/>}
+    {palette === "rain" && <Rain/>}
+  </div>;
 }
 
 export function SiteFrame({ field, children }: { field: ReactNode; children: ReactNode }) {
@@ -150,7 +157,7 @@ export function SiteFrame({ field, children }: { field: ReactNode; children: Rea
   }, [canPair, current, reduced]);
 
   return <div className="wb-world" data-section={current === 0 ? "home" : "inside"} data-learning={learning || undefined}>
-    <Atmosphere field={field} snowy={palette==="newyear"} playing={!reduced}/>
+    <Atmosphere field={field} palette={palette} playing={!reduced}/>
     <Masthead current={current}/>
     {path!=="/companion" && <ReaderNotice/>}
     <main id="main-content" ref={content} tabIndex={-1}>

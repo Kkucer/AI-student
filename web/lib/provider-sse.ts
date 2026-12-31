@@ -24,8 +24,8 @@ async function* events(body:ReadableStream<Uint8Array>,signal:AbortSignal,detect
       if(size>4*1024*1024)throw new StreamFailure("oversized");
       try {pending+=decoder.decode(value,{stream:!done});}
       catch {throw new StreamFailure(format==="batch" ? "bad-json" : "bad-event");}
-      // A subscription always requests streaming, but the media type can be
-      // missing or disagree with the body. Read the original bytes exactly once.
+      // Subscription and compatible gateways may omit or mislabel the media
+      // type. Read the original bytes once, including split UTF-8 characters.
       if(!format){
         pending=pending.trimStart();
         if(!pending && !done)continue;
@@ -109,7 +109,8 @@ function combine(parts:Map<number,string>){
 
 /** Emit just the model's visible text, ignoring reasoning, usage and tool events. */
 export async function readModelStream(body:ReadableStream<Uint8Array>,protocol:ApiProtocol,
-  onText:(part:string)=>void,signal:AbortSignal,onReasoning?:()=>void,detect?: (kind:"batch"|"stream")=>void,reuse=false){
+  onText:(part:string)=>void,signal:AbortSignal,onReasoning?:()=>void,detect?: (kind:"batch"|"stream")=>void,reuse=false,
+  readBatch?:(value:unknown)=>string){
   let output="";
   let finished=false;
   let messageEnd=false;
@@ -134,7 +135,7 @@ export async function readModelStream(body:ReadableStream<Uint8Array>,protocol:A
     if(!frame.type && event)frame.type=event;
     if(frame.error || frame.type==="error" || frame.type==="response.failed")failed(frame.response?.error?.code ?? frame.error?.code ?? frame.code);
     if(buffered && !frame.type?.startsWith("response.")){
-      output=responseText(frame as ResponseOutput);
+      output=readBatch ? readBatch(frame) : responseText(frame as ResponseOutput);
       finished=true;
       break;
     }

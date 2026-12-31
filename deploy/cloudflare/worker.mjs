@@ -52,6 +52,7 @@ export default {
       }
       const headers={"x-study-uid":uid,"x-whyboard-model":model,"content-type":"application/json",origin,
         ...(path==="/api/whyboard" && request.headers.get("x-whyboard-lesson")==="split" && {"x-whyboard-lesson":"split"}),
+        ...(path==="/api/whyboard" && caps.concurrent>1 && caps.globalConcurrent>1 && request.headers.get("x-whyboard-agents")==="parallel" && {"x-whyboard-agents":"parallel"}),
         accept:request.headers.get("accept")?.includes("application/x-ndjson")?"application/x-ndjson":"application/json"};
       return await env.STUDY.getByName("whyboard-global-v1").fetch(origin+path,{
         method:"POST",headers,body:bytes,signal:request.signal,

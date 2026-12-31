@@ -20,6 +20,7 @@ require.extensions[".ts"] = (loaded, filename) => {
 };
 const {handleBoardPost} = require("../lib/whyboard/http.ts");
 const {ModelBoard} = require("../lib/whyboard/model.ts");
+const {ModelProviderError} = require("../lib/tutor-provider-server.ts");
 const base = new URL(process.env.WHYBOARD_URL || "http://127.0.0.1:3197");
 assert.ok(["localhost","127.0.0.1","[::1]"].includes(base.hostname));
 const shots = process.env.WHYBOARD_SHOTS;
@@ -47,16 +48,44 @@ let gate=Promise.withResolvers();
 let cancelled=0;
 let hold=true;
 let supportCalls=0;
+let partial=false,repairs=0;
+let parallel=false,failTeacher=false,agents=0,lectures=0;
+const intro=Promise.withResolvers(),notesReady=Promise.withResolvers();
+const hint="先观察拉格朗日量中有没有显式出现这个坐标。";
 const services={
   board:new ModelBoard(),loadSession:async()=>({owner:"test",credential:{model:"test-only",provider:"openai",apiKey:"test-only-unused-key"}}),
   invoke:async(_,call)=>{
+    if(call.name==="whyboard_study_agent"){
+      agents++;
+      assert.deepEqual(Object.keys(call.input.current),["question"]);
+      call.onText(JSON.stringify({message:hint}));
+      await notesReady.promise;
+      const {subject,prerequisites,suggestions,links}=proof;
+      return {message:hint,subject,prerequisites,suggestions,links,connections:[]};
+    }
     if(call.name==="whyboard_support"){
       supportCalls++;
       assert.equal(call.input.current.content,proof.answer);
       const {subject,prerequisites,suggestions,links}=proof;
+      if(partial){
+        if(!call.schema.required.includes("subject")){
+          assert.deepEqual(call.schema.required,["links"]);
+          assert.deepEqual(call.input.candidates,[]);
+          if(++repairs===1)throw new ModelProviderError("openai","timeout");
+          return {links};
+        }
+        return {subject,prerequisites,suggestions,links:[],connections:[]};
+      }
       return {subject,prerequisites,suggestions,links,connections:[]};
     }
     const lesson=call.name==="whyboard_start";
+    if(lesson && parallel){
+      lectures++;
+      call.onDelivery("stream");
+      call.onDelivery("reasoning");
+      await intro.promise;
+      if(failTeacher)throw new ModelProviderError("openai","timeout");
+    }
     assert.equal(typeof call.onText,"function");
     if(lesson)assert.deepEqual(call.schema.required,["message","kind","title","answer","sections"]);
     const result=lesson ? {message:proof.message,kind:proof.kind,title:proof.title,answer,sections:[]} : {message:"在固定端点下，先对 $L$ 取一阶变分，再对速度项分部积分。"};
@@ -77,7 +106,7 @@ const services={
 const api=createServer(async(req,res)=>{
   try{
     res.setHeader("Access-Control-Allow-Origin",base.origin);
-    res.setHeader("Access-Control-Allow-Headers","Accept, Content-Type, X-Whyboard-Lesson");
+    res.setHeader("Access-Control-Allow-Headers","Accept, Content-Type, X-Whyboard-Lesson, X-Whyboard-Agents");
     if(req.method==="OPTIONS"){res.writeHead(204);res.end();return;}
     assert.equal(req.url,"/api/whyboard");
     const parts=[];
@@ -88,7 +117,8 @@ const api=createServer(async(req,res)=>{
     if(input.action==="prepare" && input.stage==="atlas")await atlasReady.promise;
     const abort=new AbortController();
     res.on("close",()=>{if(!res.writableEnded)abort.abort();});
-    const response=await handleBoardPost(new Request(base.origin+req.url,{method:"POST",headers:{Origin:base.origin,"Content-Type":"application/json",accept:req.headers.accept,"x-whyboard-lesson":req.headers["x-whyboard-lesson"]??""},body,signal:abort.signal}),services);
+    const response=await handleBoardPost(new Request(base.origin+req.url,{method:"POST",headers:{Origin:base.origin,"Content-Type":"application/json",accept:req.headers.accept,"x-whyboard-lesson":req.headers["x-whyboard-lesson"]??"",
+      ...(parallel && {"x-whyboard-agents":req.headers["x-whyboard-agents"]??""})},body,signal:abort.signal}),services);
     res.writeHead(response.status,Object.fromEntries(response.headers));
     for await(const chunk of response.body)res.write(chunk);
     res.end();
@@ -101,13 +131,13 @@ const page=await context.newPage();
 page.setDefaultTimeout(6500);
 page.on("pageerror",err=>errors.push(err.message));
 page.on("console",message=>{if(message.type()==="error" && !message.text().includes("Failed to load resource"))errors.push(message.text().slice(0,220));});
-await page.addInitScript(origin=>{
+await context.addInitScript(origin=>{
   localStorage.setItem("whyboard:theme","light");
   const send=window.fetch;
   window.fetch=(url,options)=>send(url==="/api/whyboard" ? origin+url : url,options);
 },mock);
 let slowReader=false;
-await page.route("**/*",async route=>{
+await context.route("**/*",async route=>{
   const url=new URL(route.request().url());
   if(url.origin===mock)return route.continue();
   if(url.origin!==base.origin)return route.abort();
@@ -191,8 +221,15 @@ try{
     }),"图谱进度应与返回按钮分开");
     await page.setViewportSize({width:1366,height:858});
   }
+  const other=await context.newPage();
+  other.setDefaultTimeout(6500);
+  const otherStatus=other.locator("#wb-page-status .wg-atlas-status");
+  await other.goto(page.url());
+  await otherStatus.waitFor();
+  assert.equal(requests.filter(r=>r.action==="prepare" && r.stage==="atlas").length,1);
   atlasReady.resolve();
   await status.waitFor({state:"detached"});
+  await otherStatus.waitFor({state:"detached"});
   assert.equal(supportCalls,1);
   assert.deepEqual((await saved()).suggestions,proof.suggestions);
   assert.equal((await saved()).subject,"物理");
@@ -327,6 +364,77 @@ try{
   await shotsAt("plot-dark",1152,816);
   assert.equal(await page.locator(".katex-error").count(),0);
   assert.equal(askCount(),count,"plots are entirely local");
+  await status.waitFor({state:"detached"});
+  partial=true;
+  await page.goto("/learn");
+  await input.fill("如何理解守恒量？");
+  await button("开始学习").click();
+  await status.getByText("标签缺失").waitFor();
+  const incomplete=await saved();
+  assert.deepEqual(incomplete.suggestions,proof.suggestions);
+  assert.deepEqual(incomplete.missingSupport,["links"]);
+  assert.ok(!incomplete.atlas.topicId.startsWith("pending-"));
+  const callsBefore=supportCalls;
+  await page.evaluate(()=>{
+    const id=JSON.parse(localStorage.getItem("whyboard:sessions:v1"))[0].sessionId;
+    localStorage.removeItem("whyboard:atlas-error:v1:"+id);
+  });
+  await page.reload();
+  await status.getByText("标签缺失").waitFor();
+  await other.goto(page.url());
+  await otherStatus.getByText("标签缺失").waitFor();
+  assert.equal(supportCalls,callsBefore);
+  await status.getByRole("button",{name:"重试"}).click();
+  await status.getByText("整理超时").waitFor();
+  await otherStatus.getByText("整理超时").waitFor();
+  await page.reload();
+  await status.getByText("整理超时").waitFor();
+  assert.equal(supportCalls,callsBefore+1);
+  await shotsAt("support-timeout",320,650);
+  assert.equal(await status.locator("button").evaluate(el=>getComputedStyle(el).color===getComputedStyle(el.parentElement).color),true);
+  await status.getByRole("button",{name:"重试"}).click();
+  await status.waitFor({state:"detached"});
+  await otherStatus.waitFor({state:"detached"});
+  await other.close();
+  const repaired=await saved();
+  assert.deepEqual(repaired.atlas,incomplete.atlas);
+  assert.deepEqual(repaired.links,proof.links);
+  assert.deepEqual(repaired.prerequisiteNotes,incomplete.prerequisiteNotes);
+  assert.equal(repaired.answer,answer);
+  assert.equal(repaired.missingSupport,undefined);
+  assert.equal(supportCalls,callsBefore+2);
+  parallel=true;
+  await page.goto("/learn");
+  await input.fill(question);
+  const prior=requests.length;
+  holdNext();
+  await button("开始学习").click();
+  await page.locator(".wb-study-hint").filter({hasText:hint}).waitFor();
+  assert.equal(await preview.count(),0);
+  await shotsAt("agent-hint",375,812);
+  intro.resolve();
+  await preview.locator(".katex-display").waitFor();
+  assert.equal(await page.locator(".wb-study-hint").count(),0);
+  release();
+  await formula.waitFor();
+  await status.waitFor();
+  assert.equal((await saved()).answer,answer);
+  await page.getByText("生成用时",{exact:true}).click();
+  assert.match(await page.locator(".wg-generation-time").innerText(),/收到学习提示.*等待模型接口响应.*推理状态.*收到首段.*服务端/);
+  notesReady.resolve();
+  await status.waitFor({state:"detached"});
+  assert.deepEqual((await saved()).suggestions,proof.suggestions);
+  assert.ok(!JSON.stringify(await saved()).includes(hint));
+  assert.deepEqual(requests.slice(prior).map(r=>r.action),["start","prepare"]);
+  assert.equal(agents,1);assert.equal(lectures,1);
+  failTeacher=true;
+  await page.goto("/learn");
+  await input.fill(question);
+  await button("开始学习").click();
+  await page.locator(".wb-generation-diagnostic summary").click();
+  assert.match(await page.locator(".wb-generation-diagnostic").innerText(),/未收到可展示的正文/);
+  assert.equal(await input.inputValue(),question);
+  assert.equal(supportCalls,callsBefore+2);
   assert.deepEqual(errors,[]);
   assert.equal(cancelled,3);
   console.log("Verified streaming, cancellation, formula chips, custom inputs, local cache, context and restored questions.");
@@ -335,6 +443,7 @@ try{
   console.error({errors,cancelled,actions:requests.map(item=>item.action)});
   throw error;
 }finally{
+  intro.resolve();notesReady.resolve();
   atlasReady.resolve();
   release();
   await browser.close();

@@ -1,7 +1,7 @@
 import { readStudyFocus } from "../knowledge-atlas/study-focus";
 import type { AtlasCandidate } from "../knowledge-atlas/placement";
 import { attachmentCount, attachmentTextLimitForName, fileExtension, importKind, studyImageUrlLimit, type StudyMaterial } from "./attachments";
-import type { BoardRequest, ChatTurn, StudyActivity } from "./types";
+import type { BoardRequest, ChatTurn, StudyActivity, SupportField } from "./types";
 import { proofLimit } from "./free-proof";
 
 export class BoardError extends Error {
@@ -43,6 +43,11 @@ export function readMaterials(input: unknown): StudyMaterial[] | undefined {
     if (!hasOnly(item, ["name", "text"]) || !readable(item.text, attachmentTextLimitForName(item.name))) return invalid();
     return { name: item.name.trim(), text: item.text.trim() };
   });
+}
+
+export function isSupportFields(value:unknown):value is SupportField[] {
+  return Array.isArray(value) && value.length>0 && value.length<=5 && new Set(value).size===value.length &&
+    value.every(field=>["subject","suggestions","links","prerequisites","connections"].includes(field));
 }
 
 export function readAtlasTopics(input: unknown): AtlasCandidate[] | undefined {
@@ -171,7 +176,7 @@ export function parseBoardRequest(input: unknown): BoardRequest {
   if (!isId(input.planId)) return invalid();
   const planId = input.planId;
   if (input.action === "prepare") {
-    if (source !== "model" || !allowed("planId","stage","atlasTopics","atlasTarget","studyFocus")) return invalid();
+    if (source !== "model" || !allowed("planId","stage","atlasTopics","atlasTarget","studyFocus","retryFields")) return invalid();
     const stage = input.stage === undefined ? "all" : input.stage;
     if (stage !== "all" && stage !== "guide" && stage !== "atlas" && stage !== "nodes" && stage!=="concept" && stage!=="derivation") return invalid();
     const atlasTopics = readAtlasTopics(input.atlasTopics);
@@ -180,7 +185,10 @@ export function parseBoardRequest(input: unknown): BoardRequest {
     const atlasTarget = readable(input.atlasTarget,200) && atlasTopics?.some(topic=>topic.id===input.atlasTarget) ? input.atlasTarget : undefined;
     const studyFocus = readStudyFocus(input.studyFocus);
     if ((input.atlasTarget!==undefined && !atlasTarget) || (input.studyFocus!==undefined && (!studyFocus || !atlasTarget))) return invalid();
-    return {action:"prepare",...context,planId,stage,...(atlasTopics && {atlasTopics}),atlasTarget,studyFocus};
+    const {retryFields}=input;
+    if (retryFields!==undefined && (stage!=="atlas" || !isSupportFields(retryFields) ||
+        (!retryFields.includes("connections") && atlasTopics?.length))) return invalid();
+    return {action:"prepare",...context,planId,stage,...(atlasTopics && {atlasTopics}),atlasTarget,studyFocus,...(retryFields && {retryFields})};
   }
   if(input.action==="integrate"){
     const {view,question,answer,quote}=input;

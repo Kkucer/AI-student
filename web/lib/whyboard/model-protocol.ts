@@ -3,7 +3,7 @@ import { normalizeMarkdownMath } from "../markdown-math";
 import type { AtlasCandidate } from "../knowledge-atlas/placement";
 import { standardSubject, subjectChoices } from "../knowledge-atlas/topics";
 import { prerequisiteMistakeSchema, readPrerequisiteMistakes } from "./prerequisite-mistakes";
-import type { ConceptAnnotation, GradeReply, StartReply, Step, StudyMode, RecognizeReply, RecognizeRequest } from "./types";
+import type { ConceptAnnotation, GradeReply, StartReply, Step, StudyMode, RecognizeReply, RecognizeRequest, SupportField } from "./types";
 import { conclusionLimit, locateFindings, quoteLimit } from "./free-proof";
 import { studyEvidence } from "./attachments";
 import { pageKinds } from "./flow";
@@ -116,9 +116,41 @@ export function parseDrafts(value:unknown,min:number,max:number):Omit<Step,"id">
   if (new Set(result.map(step=>step.result)).size!==result.length) return invalidOutput("模型重复给出了同一个推导步骤");
   return result;
 }
-export function readLessonSupport(raw:Record<string,unknown>){
-  return {subject:standardSubject(outputText(raw.subject,60)),prerequisiteNotes:fields(raw.prerequisites,0,6,600),
-    suggestions:list(raw.suggestions,1,4,180),links:list(raw.links,1,6,60)};
+// Background metadata is independent of the verified lecture. Apply the same
+// text and Markdown checks per entry, without discarding valid neighbours.
+function recoverItems<T>(value:unknown,limit:number,parse:(item:unknown)=>T,key:(item:T)=>string) {
+  const result=new Map<string,T>();
+  for(const entry of Array.isArray(value) ? value : [value]) {
+    try {
+      const item=parse(entry);
+      if(!result.has(key(item)))result.set(key(item),item);
+      if(result.size===limit)break;
+    } catch(error) { if(!(error instanceof InvalidModelOutput))throw error; }
+  }
+  return [...result.values()];
+}
+export function readLessonSupport(raw:Record<string,unknown>,plan:StartReply["plan"],requested:SupportField[]){
+  const missing:SupportField[]=[];
+  const readList=(field:"links"|"suggestions",count:number,size:number)=>{
+    if(!requested.includes(field))return plan[field] ?? [];
+    const items=recoverItems(raw[field],count,item=>outputText(item,size),text=>text);
+    if(!items.length)missing.push(field);
+    return items;
+  };
+  let subject=plan.subject;
+  if(requested.includes("subject")) {
+    const [label]=recoverItems(raw.subject,1,item=>outputText(item,60),text=>text);
+    if(label)subject=standardSubject(label);
+    else missing.push("subject");
+  }
+  let prerequisiteNotes=plan.prerequisiteNotes ?? [];
+  if(requested.includes("prerequisites")) {
+    const notes=raw.prerequisites ?? [];
+    prerequisiteNotes=recoverItems(notes,6,item=>fields([item],1,1,600)[0],note=>note.title);
+    if(!prerequisiteNotes.length && !(Array.isArray(notes) && !notes.length))missing.push("prerequisites");
+  }
+  const support={prerequisiteNotes,suggestions:readList("suggestions",4,180),links:readList("links",6,60)};
+  return {subject,support,missing};
 }
 export function parseStart(value:unknown,question:string,mode:StudyMode,withConcept=false,lectureOnly=false):StartReply {
   if (!isRecord(value) || !hasOnly(value,[...Object.keys(startSchema.properties),"steps"])) return invalidOutput();

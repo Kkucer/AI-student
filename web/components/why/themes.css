@@ -39,7 +39,7 @@
   --scene-edge:#ccaaa7; --line:#e6cfcc;
   --green:#80551e;
 }
-:root:is([data-palette="pine"],[data-palette="ember"]) {
+:root:is([data-palette="pine"],[data-palette="ember"],[data-palette="rain"]) {
   --scene-accent:var(--scene-action); --scene-focus:var(--scene-action);
   --scene-selected:color-mix(in srgb,var(--scene-action) 20%,transparent);
   --scene-floating:color-mix(in srgb,var(--scene-surface) 92%,white);
@@ -48,7 +48,7 @@
   --scene-hover:color-mix(in srgb,var(--scene-surface) 85%,var(--scene-action));
   --scene-subtle:color-mix(in srgb,var(--scene-action) 8%,transparent);
 }
-:root:is([data-palette="sky"],[data-palette="mint"],[data-palette="pine"],[data-palette="ember"],[data-palette="newyear"]) {
+:root:is([data-palette="sky"],[data-palette="mint"],[data-palette="pine"],[data-palette="ember"],[data-palette="newyear"],[data-palette="rain"]) {
   --wash:color-mix(in srgb,var(--scene-action) 32%,var(--paper));
   --scene-background:radial-gradient(ellipse at 92% 12%,var(--wash),transparent 54%),
     radial-gradient(ellipse at 8% 88%,var(--wash),transparent 48%),var(--paper);
@@ -71,7 +71,7 @@
 .wb-preferences fieldset { border:0; margin:0 0 16px; padding:0; min-width:0; }
 .wb-preferences legend, .wb-model-title { padding:0; margin:0 0 14px; font-size:20px; font-weight:600; }
 .wb-model-title { margin-top:30px; }
-.wb-palettes { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:12px; }
+.wb-palettes { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:12px; }
 .wb-palettes label { position:relative; cursor:pointer; }
 .wb-palettes input { position:absolute; inset:0; margin:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .wb-swatch {
@@ -107,6 +107,6 @@
 .wb-updates :is(.wb-button,.wb-quiet-button) { min-height:40px;padding:8px 16px;gap:7px;font-size:14px; }
 .wb-updates button:disabled { opacity:.6;cursor:wait; }
 @media (prefers-reduced-motion:no-preference) { .wb-preference input::before { transition:transform .16s var(--ease); } }
-@media (max-width:720px) { .wb-palettes { grid-template-columns:repeat(4,minmax(0,1fr)); } .wb-swatch { height:66px; } }
+@media (max-width:840px) { .wb-palettes { grid-template-columns:repeat(4,minmax(0,1fr)); } .wb-swatch { height:66px; } }
 @media (max-width:395px) { .wb-palettes { gap:10px 8px; } .wb-swatch i { font-size:20px; } .wb-swatch > span { width:16px; height:16px; right:4px; bottom:4px; } }
 @media (forced-colors:active) { .wb-preference input { appearance:auto; } .wb-preference input::before { display:none; } }
