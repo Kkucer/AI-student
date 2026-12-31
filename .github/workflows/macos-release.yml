@@ -1,0 +1,30 @@
+name: Publish Whyboard for macOS
+on:
+  push:
+    branches: ['macos-arm64-*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify disk image and publish the source release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=${GITHUB_REF_NAME#macos-arm64-}
+          source=$(cat SOURCE)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $source =~ ^[0-9a-f]{40}$ ]]
+          image="Whyboard-$version-arm64.dmg"
+          sha256sum "$image" | diff - SHA256SUMS
+          if [[ -f NOTES.md ]]; then cat NOTES.md > release.md; fi
+          printf '\n%s\n' '适用于 Apple Silicon，macOS 13.5 或更高版本。打开 DMG，将 Whyboard 拖入「应用程序」。此版本使用固定本机签名，未经 Apple 公证。请核对 SHA256SUMS，按 macOS 的提示确认。设置 → 软件更新可检查、下载和安装后续版本。' >> release.md
+          gh release create "v$version" "$image" SHA256SUMS --target "$source" \
+            --title "Whyboard $version · macOS Apple Silicon" \
+            --notes-file release.md
+          gh release view "v$version" --json assets --jq '.assets[].name' | grep -Fx "$image"
