@@ -103,10 +103,37 @@ private final class QuestionEditor:NSTextView {
     }
 }
 
+// Draw the same white glass in the button and in the stretching panel. Coordinates
+// are relative to the top left, including for AppKit's non-flipped content view.
+private func drawReaderGlass(in rect:CGRect,flipped:Bool,opacity:CGFloat){
+    guard let ctx=NSGraphicsContext.current?.cgContext else {return}
+    let depth=min(opacity,1-opacity),base=max(0.01,opacity)
+    let radius=min(24,rect.height/2)
+    ctx.saveGState();defer{ctx.restoreGState()}
+    ctx.addPath(CGPath(roundedRect:rect,cornerWidth:radius,cornerHeight:radius,transform:nil));ctx.clip()
+    ctx.translateBy(x:rect.minX,y:flipped ? rect.minY : rect.maxY)
+    ctx.scaleBy(x:rect.width,y:flipped ? rect.height : -rect.height)
+    let space=CGColorSpaceCreateDeviceGray()
+    let stops:[CGFloat]=[1,base+0.16*depth,1,base-0.20*depth,1,base-0.36*depth,1,base+0.18*depth]
+    let body=CGGradient(colorSpace:space,colorComponents:stops,locations:[0,0.42,0.72,1],count:4)!
+    ctx.drawLinearGradient(body,start:.zero,end:CGPoint(x:0,y:1),options:[])
+    guard depth>0 else {return}
+    // Two soft reflections leave the middle clear. Neither traces the perimeter.
+    func light(_ x:CGFloat,_ y:CGFloat,_ width:CGFloat,_ height:CGFloat,_ strength:CGFloat){
+        let gradient=CGGradient(colorSpace:space,colorComponents:[1,strength*depth,1,0],locations:[0,1],count:2)!
+        ctx.saveGState();ctx.translateBy(x:x,y:y);ctx.scaleBy(x:width,y:height)
+        ctx.drawRadialGradient(gradient,startCenter:.zero,startRadius:0,endCenter:.zero,endRadius:1,options:[])
+        ctx.restoreGState()
+    }
+    light(0.28,0.155,0.31,0.125,1.36)
+    light(0.77,0.84,0.32,0.16,0.84)
+}
+
 // Draw the entire surface in the transparent window. A behind-window
 // NSVisualEffectView can composite a rectangular backdrop outside its layer mask.
 private final class BarSurface:NSView {
     var paper:NSColor? {didSet{needsDisplay=true}}
+    var glassOpacity:CGFloat=0.5 {didSet{needsDisplay=true}}
     var reveal:CGRect? {didSet{needsDisplay=true}}
     var opacity:CGFloat=1
     override var isOpaque:Bool {false}
@@ -115,12 +142,21 @@ private final class BarSurface:NSView {
     override func draw(_ dirtyRect:NSRect){
         NSColor.clear.setFill();dirtyRect.fill(using:.copy)
         let dark=effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        let rect=(reveal ?? bounds).insetBy(dx:0.5,dy:0.5)
+        if let reveal,opacity<1 {
+            drawReaderGlass(in:reveal,flipped:isFlipped,opacity:glassOpacity)
+            if opacity==0 {return}
+        }
+        let rect=(reveal ?? bounds).insetBy(dx:0.5*opacity,dy:0.5*opacity)
         let radius=min(24,rect.height/2)
         let shape=NSBezierPath(roundedRect:rect,xRadius:radius,yRadius:radius)
         (paper ?? (dark ? WorkspaceAppearance.color("0c1b22") : WorkspaceAppearance.color("fffdf5"))).withAlphaComponent(opacity).setFill()
         shape.fill()
-        NSColor.labelColor.withAlphaComponent((dark ? 0.26 : 0.18)*opacity).setStroke();shape.stroke()
+        // Keep the reading surface opaque under text, with a soft reflection above it.
+        NSGraphicsContext.saveGraphicsState();shape.addClip()
+        let shine=NSColor.white.withAlphaComponent((dark ? 0.14 : 0.65)*opacity)
+        NSGradient(starting:shine,ending:.white.withAlphaComponent(0))?.draw(from:CGPoint(x:0,y:rect.maxY),to:CGPoint(x:0,y:rect.maxY-22),options:[])
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor.labelColor.withAlphaComponent((dark ? 0.16 : 0.13)*opacity*opacity).setStroke();shape.stroke()
     }
 }
 
@@ -181,8 +217,9 @@ private final class BarButton:NSButton {
     var primary=false
     var orb=false
     var markTheme:WorkspaceAppearance? {didSet{needsDisplay=true}}
+    var markExpansion:CGFloat=1 {didSet{needsDisplay=true}}
     var floatingAmount:CGFloat=0 {didSet{needsDisplay=true}}
-    var glassOpacity:CGFloat=0.5 {didSet{needsDisplay=true}}
+    var glassOpacity:CGFloat? {didSet{needsDisplay=true}}
     var onDrag:((NSWindow,CGPoint,CGPoint)->Void)?
     private var press:(screen:CGPoint,origin:CGPoint)?
     private var dragging=false
@@ -218,37 +255,26 @@ private final class BarButton:NSButton {
     }
     override func mouseEntered(with event:NSEvent){hovered=true;if press==nil {hints?.enter(self)}}
     override func mouseExited(with event:NSEvent){hovered=false;hints?.dismiss(self)}
-    private func drawGlass(){
-        // Keep the space between strokes draggable even when the disc is hidden.
-        let disc=NSBezierPath(ovalIn:bounds.insetBy(dx:0.5,dy:0.5))
-        let base=max(0.01,glassOpacity)*floatingAmount
-        let reflection=min(glassOpacity,1-glassOpacity)*0.35*floatingAmount
-        let white=NSColor.white
-        // A broad reflection and a fine inner rim keep the glass untinted.
-        NSGradient(colors:[white.withAlphaComponent(base+reflection),white.withAlphaComponent(base),
-                           white.withAlphaComponent(base-reflection*0.6),white.withAlphaComponent(base+reflection*0.4)])?.draw(in:disc,angle:isFlipped ? 70 : -70)
-        let strength=min(1,glassOpacity*3)*floatingAmount
-        NSColor.black.withAlphaComponent(0.2*strength).setStroke();disc.stroke()
-        let rim=NSBezierPath(ovalIn:bounds.insetBy(dx:1.5,dy:1.5))
-        white.withAlphaComponent(0.42*strength).setStroke();rim.stroke()
-    }
     override func draw(_ dirtyRect:NSRect){
         let dark=effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let action=accent ?? (dark ? WorkspaceAppearance.color("a6dcea") : WorkspaceAppearance.color("ffd335"))
         if orb {
             let ink=markTheme.map{WorkspaceAppearance.color($0.ink)} ?? .labelColor
-            let w=NSBezierPath();w.lineWidth=bounds.width*(hovered ? 0.10 : 0.088);w.lineJoinStyle = .round;w.lineCapStyle = .round
+            // Both windows use a fixed 38 pt hit area. Scale only the path, so
+            // tracking-area changes and pixel rounding can't step the stroke size.
+            let size=28+6*markExpansion
+            let w=NSBezierPath();w.lineWidth=size*0.088;w.lineJoinStyle = .round;w.lineCapStyle = .round
             for (i,p) in [CGPoint(x:0.17,y:0.30),CGPoint(x:0.30,y:0.70),CGPoint(x:0.485,y:0.36),CGPoint(x:0.625,y:0.70),CGPoint(x:0.83,y:0.30)].enumerated(){
-                let pt=CGPoint(x:p.x*bounds.width,y:p.y*bounds.height)
+                let pt=CGPoint(x:bounds.midX+(p.x-0.5)*size,y:bounds.midY+(p.y-0.5)*size)
                 if i==0 {w.move(to:pt)}else{w.line(to:pt)}
             }
             if floatingAmount>0 {
-                drawGlass()
+                if let glassOpacity {drawReaderGlass(in:bounds,flipped:isFlipped,opacity:glassOpacity)}
                 ((markTheme?.dark ?? dark) ? NSColor.black : .white).withAlphaComponent(0.9*floatingAmount).setStroke()
-                w.lineWidth+=2.5;w.stroke();w.lineWidth-=2.5
+                w.lineWidth+=2;w.stroke();w.lineWidth-=2
             }
-            ink.withAlphaComponent(isHighlighted ? 0.65 : 1).setStroke();w.stroke()
-            if processing {action.setFill();NSBezierPath(ovalIn:NSRect(x:bounds.maxX-10,y:2,width:8,height:8)).fill()}
+            ink.withAlphaComponent(isHighlighted ? 0.9 : 1).setStroke();w.stroke()
+            if processing {action.withAlphaComponent(floatingAmount).setFill();NSBezierPath(ovalIn:NSRect(x:bounds.maxX-10,y:2,width:8,height:8)).fill()}
             return
         }
         let shape=NSBezierPath(roundedRect:bounds,xRadius:16,yRadius:16)
@@ -325,7 +351,8 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     private var theme:WorkspaceAppearance?
     func setBubbleTransparency(_ percent:Int){
         let opacity=1-CGFloat(BubbleTransparency.read(percent))/100
-        for button in [fold,unfold] {button.glassOpacity=opacity}
+        unfold.glassOpacity=opacity
+        (bar.contentView as? BarSurface)?.glassOpacity=opacity
     }
     func apply(_ theme:WorkspaceAppearance){
         self.theme=theme
@@ -333,7 +360,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         (bar.contentView as? BarSurface)?.paper=WorkspaceAppearance.color(theme.paper)
         caption.layer?.backgroundColor=WorkspaceAppearance.color(theme.paper).cgColor
         caption.textColor=WorkspaceAppearance.color(theme.ink)
-        for button in [submit,unfold] {button.accent=WorkspaceAppearance.color(theme.action)}
+        for button in [submit,fold,unfold] {button.accent=WorkspaceAppearance.color(theme.action)}
         for button in [fold,unfold] {button.markTheme=theme}
         formula?.theme=theme
         historyView?.theme=theme
@@ -405,7 +432,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         caption.alignment = .center;caption.lineBreakMode = .byTruncatingTail
         let backing=NSView(frame:notice.contentView!.bounds);backing.wantsLayer=true;backing.layer?.cornerRadius=15
         notice.contentView=backing;backing.addSubview(caption)
-        unfold.orb=true;unfold.floatingAmount=1;unfold.isBordered=false;unfold.title="";unfold.frame=bubble.contentView!.bounds
+        unfold.orb=true;unfold.markExpansion=0;unfold.floatingAmount=1;unfold.glassOpacity=0.5;unfold.isBordered=false;unfold.title="";unfold.frame=bubble.contentView!.bounds
         for b in [unfold,fold,recentButton,pickButton,submit,lesson,disclosure,placement,review,removeSelection,note,cite,removeQuote] {b.hints=hints}
         unfold.target=self;unfold.action=#selector(toggleBubble);unfold.hint="展开伴读  ⌥⇧W";unfold.setAccessibilityLabel("展开伴读")
         bubble.contentView=unfold
@@ -422,6 +449,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
             row.addSubview(b)
         }
         button(fold,8,"circle","收起为悬浮 W  ⌥⇧W",#selector(toggleBubble));fold.orb=true
+        fold.frame=CGRect(x:6,y:6,width:38,height:38)
         for orb in [fold,unfold] {
             orb.hint+=" · 按住拖动"
             orb.onDrag={ [weak self] window,origin,point in self?.drag(window,to:origin,pointer:point) }
@@ -676,7 +704,8 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     }
     private var canAnimate:Bool {!canvas.paused && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !composing && !workspaceHidden}
     private struct FoldMotion {
-        let open:Bool,start:TimeInterval,initial:CGFloat
+        let open:Bool,initial:CGFloat,duration:TimeInterval
+        var start:TimeInterval?
         var progress:CGFloat
     }
     private var foldMotion:FoldMotion?
@@ -686,45 +715,66 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     // have to lay out at the width of the floating W. Both windows share one mark.
     private func animateFold(open:Bool){
         let initial=foldMotion?.progress ?? (open ? 0 : 1)
-        foldMotion=FoldMotion(open:open,start:ProcessInfo.processInfo.systemUptime,initial:initial,progress:initial)
+        // A reversal starts at the last displayed position, with a shorter trip.
+        let distance=open ? 1-initial : initial
+        let duration=(open ? 0.30 : 0.23)*sqrt(distance)
+        foldMotion=FoldMotion(open:open,initial:initial,duration:duration,progress:initial)
         if open {syncOverlay()}else{layer.orderOut(nil)}
-        guard canAnimate else {finishFold();return}
+        guard canAnimate,duration>0 else {finishFold();return}
         drawFold(initial);startFrames()
     }
-    private func drawFold(_ progress:CGFloat){
+    private func drawFold(_ p:CGFloat){
         guard let root=bar.contentView as? BarSurface else {return}
-        let p=progress*progress*(3-2*progress)
+        func fade(_ start:CGFloat,_ end:CGFloat)->CGFloat {
+            let t=min(1,max(0,(p-start)/(end-start)))
+            return t*t*(3-2*t)
+        }
         let small=bar.convertFromScreen(bubble.frame),full=root.bounds
         let width=small.width+(full.width-small.width)*p
-        let height=small.height+(full.height-small.height)*p*p
-        let left=small.minX*(1-p),top=small.maxY+(full.maxY-small.maxY)*p
+        // The compact row grows around the W first. A tall answer follows below;
+        // when parked at the Dock, the same extra height unfolds upwards.
+        let extra=max(0,full.height-50)
+        let height=small.height+(full.height-extra-small.height)*p+extra*p*p
+        let rise=full.maxY-small.maxY,up=min(extra,max(0,rise-6))
+        let left=small.minX*(1-p),top=small.maxY+(rise-up)*p+up*p*p
         let rect=CGRect(x:left,y:top-height,width:width,height:height)
-        root.opacity=min(1,progress*4);root.reveal=rect
+        root.opacity=fade(0,0.48);root.reveal=rect
         let mask=(root.layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
         CATransaction.begin();CATransaction.setDisableActions(true)
-        mask.frame=full;mask.path=CGPath(roundedRect:rect,cornerWidth:24,cornerHeight:24,transform:nil)
-        root.layer?.mask=mask;CATransaction.commit()
-        // Slide the whole input row when opening from a screen edge. Give the
-        // trailing buttons enough room before fading them in as a single group.
-        row.frame=CGRect(x:round(left),y:round(top)-row.frame.height,width:max(min(372,full.width),round(width)),height:row.frame.height)
-        let size=38-4*p
-        fold.frame=CGRect(x:8*p,y:row.bounds.height-8*p-size,width:size,height:size).integral
-        fold.floatingAmount=1-root.opacity;fold.processing=unfold.processing && progress<0.5
-        let text=min(1,max(0,(progress-0.38)/0.42)),details=min(1,max(0,(progress-0.65)/0.35))
-        for item in row.subviews where item !== fold {item.alphaValue=item === field ? text : details}
-        for item in root.subviews where item !== row {item.alphaValue=details*details}
+        let radius=min(24,height/2)
+        mask.contentsScale=bar.backingScaleFactor
+        mask.frame=full;mask.path=CGPath(roundedRect:rect,cornerWidth:radius,cornerHeight:radius,transform:nil)
+        if root.layer?.mask !== mask {root.layer?.mask=mask}
+        // Reveal, don't resize, the live editor. In particular, a multi-line draft
+        // must never wrap at an intermediate width. Align only the row, not the glyph.
+        let scale=bar.backingScaleFactor
+        func pixel(_ x:CGFloat)->CGFloat {round(x*scale)/scale}
+        let margin=6*(1-p)
+        row.frame=CGRect(x:pixel(left-margin),y:pixel(top+margin)-row.frame.height,width:full.width,height:row.frame.height)
+        fold.markExpansion=p
+        fold.floatingAmount=1-root.opacity;fold.processing=unfold.processing
+        let text=fade(0.43,0.76),details=fade(0.74,1)
+        for item in row.subviews where item !== fold {
+            if item is BarButton || item === spinner {
+                // Start each action once its trailing edge fits inside the reveal.
+                let start=min(0.99,max(0,(item.frame.maxX-small.width)/max(1,full.width-small.width)))
+                item.alphaValue=fade(start,min(1,start+0.18))
+            }else{item.alphaValue=text}
+        }
+        for item in root.subviews where item !== row {item.alphaValue=details}
+        CATransaction.commit()
         bar.invalidateShadow()
     }
     private func finishFold(open:Bool?=nil){
         guard let motion=foldMotion else {return}
         foldMotion=nil;stopClock()
         if !(open ?? motion.open) {
-            bar.orderOut(nil);bubble.orderFrontRegardless();canvas.toolbar=bubble.frame
+            bubble.orderFrontRegardless();bar.orderOut(nil);canvas.toolbar=bubble.frame
         }
         let root=bar.contentView as? BarSurface
         root?.layer?.mask=nil;root?.opacity=1;root?.reveal=nil
         row.frame=CGRect(x:0,y:bar.frame.height-row.frame.height,width:bar.frame.width,height:row.frame.height)
-        fold.frame=CGRect(x:8,y:row.bounds.height-42,width:34,height:34)
+        fold.markExpansion=1
         fold.floatingAmount=0;fold.processing=false
         for item in row.subviews {item.alphaValue=1}
         for item in root?.subviews ?? [] {item.alphaValue=1}
@@ -855,18 +905,30 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     private func startFrames(){
         guard stopFrames==nil else {return}
         if #available(macOS 14.0,*),let screen=bar.screen {
-            let link=screen.displayLink(target:self,selector:#selector(animationFrame))
+            let link=screen.displayLink(target:self,selector:#selector(displayFrame(_:)))
             link.add(to:.main,forMode:.common);stopFrames={link.invalidate()}
         }else{
             let timer=Timer(timeInterval:1/60,repeats:true){[weak self] _ in self?.animationFrame()}
             RunLoop.main.add(timer,forMode:.common);stopFrames={timer.invalidate()}
         }
     }
-    @objc private func animationFrame(){
+    @available(macOS 14.0,*)
+    @objc private func displayFrame(_ link:CADisplayLink){
+        // Use presentation times, independent of when AppKit services the callback.
+        animationFrame(time:link.targetTimestamp,previous:link.timestamp)
+    }
+    private func animationFrame(time:TimeInterval=CACurrentMediaTime(),previous:TimeInterval?=nil){
         if let motion=foldMotion {
-            let elapsed=ProcessInfo.processInfo.systemUptime-motion.start
-            let progress=motion.initial+elapsed*(motion.open ? 1/0.27 : -1/0.21)
-            guard progress>0,progress<1,canAnimate else {finishFold();return}
+            // Bringing a panel forward and focusing the editor can take a frame.
+            // Start at the first display tick so that work never skips the small W.
+            let start=motion.start ?? previous ?? (time-1.0/60)
+            foldMotion?.start=start
+            let elapsed=max(0,time-start)
+            guard elapsed<motion.duration,canAnimate else {finishFold();return}
+            let t=elapsed/motion.duration
+            // Ease in briefly, then settle gently. Closing is shorter and more symmetric.
+            let travel=motion.open ? t*t*(6-8*t+3*t*t) : t*t*(3-2*t)
+            let progress=motion.initial+((motion.open ? 1 : 0)-motion.initial)*travel
             foldMotion?.progress=progress;drawFold(progress);return
         }
         guard let resize else {return}
@@ -1118,12 +1180,13 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         let display=display ?? screen,frame=display.visibleFrame
         let page=recallIndex != nil && !recallCollapsed ? historyView : showingAnswer ? formula : nil
         let width=min(page?.preferredWidth ?? barWidth,frame.width-16)
-        let folded=bubble.isVisible;bubble.orderOut(nil)
+        let folded=bubble.isVisible
         if folded {
             let rect=CGRect(x:bubble.frame.minX-6,y:bubble.frame.maxY+6-bar.frame.height,width:width,height:bar.frame.height)
             let bounds=frame.contains(bubble.frame) ? frame : display.readerBounds
-            placing=true;bar.setFrame(fitted(rect,in:bounds),display:true);placing=false
+            placing=true;bar.setFrame(fitted(rect,in:bounds),display:false);placing=false
             animateFold(open:true)
+            bar.displayIfNeeded()
         }else if (!manuallyPlaced && !bar.isVisible) || !display.readerBounds.contains(bar.frame) || width != destination.width {
             finishResize()
             bar.setFrame(CGRect(x:frame.midX-width/2,y:frame.maxY-bar.frame.height-10,width:width,height:bar.frame.height),display:true)
@@ -1133,6 +1196,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
             if let editor=field.currentEditor(),editor.selectedRange.length>0 {editor.selectedRange=NSRange(location:editor.string.utf16.count,length:0)}
         }
         else {bar.orderFrontRegardless()}
+        if folded {bubble.orderOut(nil)}
         canvas.toolbar=bar.frame
         syncOverlay()
     }

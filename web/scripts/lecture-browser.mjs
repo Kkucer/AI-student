@@ -114,6 +114,14 @@ const capture=async(name,width=1366,height=858)=>{
 };
 const draft=page.locator("textarea#wd-draft");
 const chat=page.locator("#cx-question");
+const askTool=page.locator(".wl-toolbar .cx-launch");
+async function checkAskTool(){
+  assert.ok(await askTool.evaluate(el=>{
+    const style=getComputedStyle(el);
+    return style.backgroundColor==="rgba(0, 0, 0, 0)" && style.backgroundImage==="none" &&
+      style.borderWidth==="0px" && style.boxShadow==="none" && el.clientHeight>=44;
+  }),"问 AI keeps a transparent, borderless 44px target");
+}
 const quizRequests=()=>requests.filter(r=>r.action==="prepare" && r.stage==="guide");
 try {
   await page.addInitScript(()=>{localStorage.setItem("whyboard:theme","light");});
@@ -147,6 +155,10 @@ try {
   assert.deepEqual(await equations.evaluateAll(els=>els.map(el=>el.dataset.number)),["1","2","3"]);
   assert.equal(quizRequests().length,0);
   await capture("lecture-reading");
+  await checkAskTool();
+  await askTool.hover();
+  await checkAskTool();
+  await page.mouse.move(0,0);
   await chooseTheme(page,"新年");
   await page.locator('.ny-snow').waitFor();
   await capture("lecture-newyear");
@@ -155,6 +167,7 @@ try {
   await capture("lecture-dark",1180,800);
   await chooseTheme(page,"暖纸");
   await capture("lecture-reading-mobile",390,844);
+  await checkAskTool();
   await page.locator(".wl-prerequisites summary").first().click();
   await page.locator(".wl-prerequisites details[open] .katex").waitFor();
   await page.locator(".wl-prerequisites summary").first().click();
@@ -178,6 +191,7 @@ try {
   await page.locator(".cx-chat-compose .wb-math-preview .katex").waitFor();
   assert.ok(await page.locator(".cx-quote-preview .katex").first().evaluate(el=>el.offsetHeight<90));
   await capture("lecture-chat");
+  await checkAskTool();
   await button("发送追问").click();
   await page.locator(".cx-turn[data-role=assistant]").waitFor();
   assert.equal(requests.find(r=>r.action==="ask").quote,answer.slice(answer.indexOf(first),answer.indexOf(second)+second.length));
@@ -242,11 +256,33 @@ try {
   assert.equal(requests.filter(r=>r.action==="ask").length,asksBeforeSwitch);
   await button("自主推导").click();
   await draft.waitFor();
+  await capture("paper-empty");
+  const sheet=page.locator(".wl-paper");
+  const originalWidth=(await sheet.boundingBox()).width;
+  const originalScroll=await page.evaluate(()=>scrollY);
+  const blank=sheet.locator(".wb-md-document");
+  await blank.click({position:{x:60,y:220}});
+  assert.ok(await draft.evaluate(el=>el===document.activeElement));
+  assert.ok(await draft.evaluate(el=>getComputedStyle(el).borderTopWidth==="0px"));
   const work="固定 $q$ 和 $\\dot q$ 的区别\n\n$$p=\\frac{\\partial L}{\\partial\\dot q}$$";
   await draft.fill(work);
   await page.locator(".wb-md-compiled .katex").waitFor();
   assert.equal(await page.getByRole("switch",{name:"换行自动识别"}).isChecked(),false);
   await capture("lecture-paper");
+  await button("收起讲解").click();
+  await article.waitFor({state:"hidden"});
+  assert.ok((await sheet.boundingBox()).width>originalWidth);
+  await capture("paper-focused");
+  const expand=button("展开讲解");
+  assert.equal(await expand.getAttribute("aria-expanded"),"false");
+  assert.ok(await expand.evaluate(el=>{
+    const rect=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  }),"展开讲解 must remain reachable below the sticky toolbar");
+  assert.ok(await draft.evaluate(el=>el===document.activeElement && el.selectionStart===el.value.length));
+  await button("展开讲解").click();
+  await article.waitFor();
+  assert.ok(Math.abs((await page.evaluate(()=>scrollY))-originalScroll)<3);
   await page.locator(".wl-paper-heading h2").click();
   await page.locator(".wd-editor .wb-md-rest .katex").nth(2).waitFor();
   assert.equal(await page.locator(".wd-editor .wb-md-rest .katex").count(),3);
@@ -258,6 +294,9 @@ try {
   assert.equal(await page.locator(".wb-md-compiled .katex").count(),2);
   assert.equal(await page.locator(".wb-md-compiled annotation").nth(1).textContent(),"\\dot q_i");
   await capture("lecture-formula-edit",390,844);
+  await button("收起讲解").click();
+  await capture("paper-focused-phone",390,844);
+  await button("展开讲解").click();
   await button("编辑整段").click();
   assert.ok((await draft.inputValue()).includes("固定 $q$ 和 $\\dot q_i$ 的区别"));
   await draft.press("Control+z");
@@ -314,6 +353,32 @@ try {
   assert.equal(calls.filter(r=>r.name==="whyboard_integrate").length,1);
   await button("自主推导").click();
   await page.locator(".wd-editor .wb-md-rest .katex").first().waitFor();
+  await chooseTheme(page,"夜雨");
+  await capture("paper-rain",1180,800);
+  assert.ok(await sheet.evaluate(el=>el.scrollHeight<=el.clientHeight+1),"a short review fits above the actions");
+  await capture("paper-tablet",768,900);
+  await capture("paper-phone",320,680);
+  await chooseTheme(page,"暖纸");
+  await page.setViewportSize({width:1366,height:858});
+  await button("源码模式").click();
+  const longLine="按定义代入广义动量，再比较等号两边。".repeat(36);
+  await draft.fill(longLine);
+  const narrowHeight=await draft.evaluate(el=>el.clientHeight);
+  await button("收起讲解").click();
+  await page.waitForFunction(h=>document.querySelector("#wd-draft").clientHeight<h,narrowHeight);
+  await expand.click();
+  await page.waitForFunction(h=>document.querySelector("#wd-draft").clientHeight===h,narrowHeight);
+  assert.ok((await draft.boundingBox()).height<(await blank.boundingBox()).height);
+  assert.equal(await draft.inputValue(),longLine);
+  await draft.fill(work);
+  await button("实时阅览").click();
+  await button("收起讲解").click();
+  await button("带上推导问 AI").click();
+  await chat.waitFor();
+  assert.ok(await sheet.isVisible() && !await article.isVisible());
+  await expand.click();
+  await chat.waitFor({state:"hidden"});
+  assert.ok(await sheet.isVisible() && await article.isVisible());
   await button("收起推导").click();
   await link("返回提问").click();
   await input.fill("解释循环坐标的概念");

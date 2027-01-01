@@ -2,10 +2,10 @@
 
 import { InlineMath } from "@/components/inline-math";
 import { generationSummary } from "@/components/why/generation";
-import { useMemo, useState, type ReactNode, type SyntheticEvent } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { ArrowLeft, PencilLine, X } from "lucide-react";
+import { ArrowLeft, PanelLeftClose, PanelLeftOpen, PencilLine, X } from "lucide-react";
 import type { StudyMaterial } from "@/lib/whyboard/attachments";
 import { useLessonDiscussion } from "@/components/concept/discussion";
 import { ReadingDepth } from "@/components/concept/inquiry";
@@ -31,6 +31,7 @@ function retainReadingPosition(event:SyntheticEvent<HTMLDivElement>){
   const target=event.target;
   if(!(target instanceof Element) || !target.closest(".wl-toolbar,.cx-launch,.wl-paper-heading button,.cx-chat-close,.cx-cite,.cx-selection-action,[data-equation-start]"))return;
   const root=event.currentTarget;
+  if(root.dataset.focused==="true" || target.closest(".wl-fold-lesson"))return;
   const top=(root.querySelector(".wl-toolbar")?.getBoundingClientRect().bottom ?? 100)+10;
   const selection=window.getSelection();
   const mark=target.closest<HTMLElement>("[data-equation-start]") ??
@@ -62,6 +63,19 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
     sections:sections ?? lessonSections(plan),nodeLesson:!!sections,
   }),[plan,sections]);
   const [writing,setWriting]=useState(false);
+  const [folded,setFolded]=useState(false);
+  const lessonId=useId();
+  const readingPosition=useRef<number|null>(null);
+  const focused=writing && folded;
+  useLayoutEffect(()=>{
+    if(focused){
+      // The draft scrolls independently; don't carry the lesson's page offset over.
+      window.scrollTo({top:0,behavior:"instant"});
+    }else if(readingPosition.current!==null){
+      window.scrollTo({top:readingPosition.current,behavior:"instant"});
+      readingPosition.current=null;
+    }
+  },[focused]);
   const [work,setWork]=useState<{draft:string;materials:StudyMaterial[]}>({draft:"",materials:[]});
   const {openChat,closeChat,chat,panel,trigger,display,revisionHistory,citation,inquiry}=useLessonDiscussion(reading,lessonBase(plan,sessionId),
     steps && !writing ? {page:"nodes",focus:steps.focus} : {page:embedded && !writing && !mode ? "concept" : "guide",...(writing && work)});
@@ -69,11 +83,13 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
     plan.prerequisiteNotes.filter(note=>note && typeof note.title==="string" && typeof note.body==="string") : [];
   const terms=notes.length ? notes :
     "prerequisites" in plan ? plan.prerequisites.map(title=>({title,body:""})) : [];
+  function closePaper(){setWriting(false);setFolded(false);}
   function togglePaper(){
     if(chat){closeChat(false);setWriting(true);}
-    else setWriting(!writing);
+    else if(writing)closePaper();
+    else setWriting(true);
   }
-  return <div className="cx-workspace wg-reading" data-chat={chat||writing} data-paper={writing && !chat}
+  return <div className="cx-workspace wg-reading" data-chat={chat||writing} data-paper={writing && !chat} data-focused={focused}
     onClickCapture={retainReadingPosition} onKeyDownCapture={e=>{if(e.key==="Enter" || e.key===" ")retainReadingPosition(e);}}>
     {hasToolbar && <div className="wg-bar wl-toolbar">
       {!embedded && <Link href="/learn" className="wg-link"><ArrowLeft size={16}/><span>返回提问</span></Link>}
@@ -89,7 +105,7 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
     </div>}
     {notice}
     <div className="wg-reading-layout">
-      <div className="wg-body">
+      <div className="wg-body" id={lessonId} hidden={focused}>
         <header className="wg-reader-heading">
           <div className="cx-topic-bar"><h1><InlineMath text={plan.title}/></h1>{!hasToolbar && trigger}</div>
           <div className="wg-references">
@@ -117,9 +133,17 @@ export function LessonReading({plan,sessionId,children,toolbar,notice,suspended=
       <ConceptReading plan={display} inquiry={plan.source==="model" ? inquiry : undefined} citation={citation}
         label={steps ? "关键节点讲解" : mode?.kind==="reference" ? "参考推导" : embedded ? "概念介绍" : "完整讲解"} onAsk={openChat} footer={children}/>
       </div>
-      {writing && <aside className="wl-paper" aria-label="自主推导" hidden={chat}>
+      {writing && <aside className="wl-paper" aria-label="自主推导" hidden={chat && !focused}>
         <div className="wl-paper-heading"><h2>自主推导</h2>
-          <button type="button" aria-label="收起推导" className="cx-icon cx-chat-close" onClick={()=>setWriting(false)}><X size={17}/></button>
+          <button type="button" className="cx-quiet wl-fold-lesson" aria-expanded={!focused} aria-controls={lessonId}
+            onMouseDown={event=>event.preventDefault()} onClick={()=>{
+              if(!focused)readingPosition.current=window.scrollY;
+              else if(chat)closeChat(false);
+              setFolded(!focused);
+            }}>
+            {focused ? <><PanelLeftOpen size={16}/>展开讲解</> : <><PanelLeftClose size={16}/>收起讲解</>}
+          </button>
+          <button type="button" aria-label="收起推导" className="cx-icon cx-chat-close" onClick={closePaper}><X size={17}/></button>
         </div>
         <Paper plan={plan} sessionId={sessionId} onContext={setWork} onAsk={()=>openChat()}/>
       </aside>}

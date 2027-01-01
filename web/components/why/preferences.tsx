@@ -66,7 +66,7 @@ function Updates(){
   </section>;
 }
 
-const bubbleMark="M6.46 11.4 11.4 26.6 18.43 13.68 23.75 26.6 31.54 11.4";
+const bubbleMark="M9.76 13.4 13.4 24.6 18.58 15.08 22.5 24.6 28.24 13.4";
 function BubbleTransparency({initial}:{initial:number}) {
   const [percent,setPercent]=useState(initial);
   const [error,setError]=useState(false);
@@ -80,18 +80,19 @@ function BubbleTransparency({initial}:{initial:number}) {
     } catch {if(request===revision.current)setError(true);}
   }
   const opacity=1-percent/100;
-  const reflection=Math.min(opacity,1-opacity)*0.35;
-  const rim=Math.min(1,opacity*3);
+  const depth=Math.min(opacity,1-opacity);
+  const white=(alpha:number)=>`rgba(255,255,255,${alpha})`;
   return <div className="wb-bubble-setting">
     <label htmlFor="bubble-transparency">悬浮球背景透明度<small>数值越高，白色圆底越透明，W 保持清晰。</small></label>
     <div className="wb-bubble-control">
       <span className="wb-bubble-preview" aria-hidden="true">
         <svg width="38" height="38" viewBox="0 0 38 38" strokeLinejoin="round" strokeLinecap="round" fill="none" style={{
-          background:`linear-gradient(160deg,rgba(255,255,255,${opacity+reflection}),rgba(255,255,255,${opacity}),rgba(255,255,255,${opacity-reflection*0.6}),rgba(255,255,255,${opacity+reflection*0.4}))`,
-          boxShadow:`inset 0 0 0 1px rgba(0,0,0,${0.2*rim}),inset 0 0 0 2px rgba(255,255,255,${0.42*rim})`,
+          background:`radial-gradient(ellipse 31% 12.5% at 28% 15.5%,${white(1.36*depth)},${white(0)}),
+            radial-gradient(ellipse 32% 16% at 77% 84%,${white(0.84*depth)},${white(0)}),
+            linear-gradient(${white(opacity+0.16*depth)},${white(opacity-0.20*depth)} 42%,${white(opacity-0.36*depth)} 72%,${white(opacity+0.18*depth)})`,
         }}>
-          <path d={bubbleMark} stroke="var(--bubble-outline)" strokeOpacity="0.9" strokeWidth="5.84"/>
-          <path d={bubbleMark} stroke="var(--bubble-ink,var(--scene-accent))" strokeWidth="3.34"/>
+          <path d={bubbleMark} stroke="var(--bubble-outline)" strokeOpacity="0.9" strokeWidth="4.464"/>
+          <path d={bubbleMark} stroke="var(--bubble-ink,var(--scene-accent))" strokeWidth="2.464"/>
         </svg>
       </span>
       <input type="range" id="bubble-transparency" min="0" max="100" step="1" value={percent}

@@ -154,7 +154,13 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
                 check(background.alphaComponent>0 && background.alphaComponent<0.02,"clear disc retains drag area")
             } else {
                 check(min(background.redComponent,background.greenComponent,background.blueComponent)>0.98,"floating disc stays white in every theme: \(name)")
-                if transparency==50 {check(background.alphaComponent>lower+0.035,"glass highlight above W: \(name)")}
+                if transparency==50 {
+                    check(background.alphaComponent>lower+0.035,"glass highlight above W: \(name)")
+                    func alpha(_ x:Int,_ y:Int)->CGFloat {bitmap.colorAt(x:w*x/100,y:h*y/100)!.alphaComponent}
+                    check(alpha(28,15)>alpha(72,15)+0.15 && alpha(72,84)>alpha(28,84)+0.08,"two soft glass reflections: \(name)")
+                    let edge=(0..<max(2,h/16)).map{bitmap.colorAt(x:w/2,y:$0)!.usingColorSpace(.sRGB)!}
+                    check(edge.allSatisfy{$0.redComponent>0.98 && $0.alphaComponent<0.7},"borderless glass edge: \(name)")
+                }
             }
         } else {
             check(bitmap.colorAt(x:w/2,y:h/2)!.alphaComponent==1,"opaque center: \(name)")
@@ -251,20 +257,50 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
         try snapshot("glass-\(percent)",transparency:percent)
     }
     bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
+    // Measure just the red ink, independent of the glass and its contrast outline.
+    func inkWidth(_ view:NSView)->CGFloat {
+        let image=view.bitmapImageRepForCachingDisplay(in:view.bounds)!
+        view.cacheDisplay(in:view.bounds,to:image)
+        let columns=(0..<image.pixelsWide).filter{x in
+            (0..<image.pixelsHigh).contains{y in
+                let c=image.colorAt(x:x,y:y)!.usingColorSpace(.sRGB)!
+                return (c.redComponent-c.greenComponent)*c.alphaComponent>0.18
+            }
+        }
+        return CGFloat(columns.count)*view.bounds.width/CGFloat(image.pixelsWide)
+    }
+    let floating=bar.bubble.contentView as! NSButton
+    let handle=buttons.first{$0.accessibilityLabel()?.contains("收起为悬浮")==true}!
+    let smallInk=inkWidth(floating)
+    check((20...22).contains(smallInk) && floating.bounds.width==38,"compact W leaves space inside the 38 point glass")
+    hover(floating,true)
+    check(inkWidth(floating)==smallInk,"hover keeps the floating W at its resting size")
+    hover(floating,false)
+    let draftWidth=bar.field.frame.width
     bar.toggleBubble()
     if motion {
         func revealWidth()->CGFloat {(root.layer?.mask as? CAShapeLayer)?.path?.boundingBox.width ?? root.bounds.width}
         check(bar.animating && revealWidth()==38,"open from the visible bounds of the floating W")
+        check(inkWidth(handle)==smallInk,"first frame matches the floating W")
         until{revealWidth()>130}
         let partial=revealWidth()
-        check(partial<500 && bar.field.frame.width>130 && selectButton.alphaValue<1,"live editor has room for a full prompt while the W expands")
+        check(partial<500 && bar.field.frame.width==draftWidth && selectButton.alphaValue<1,"the editor keeps its full line width while the W expands")
+        let mark=handle.convert(handle.bounds,to:root)
+        check(mark.width==38 && mark.midX==25 && mark.midY==root.bounds.maxY-25,"the W stays centered on its original screen point")
+        let partialInk=inkWidth(handle)
         bar.toggleBubble()
-        check(revealWidth()==partial,"reverse an unfinished reveal without jumping")
+        check(revealWidth()==partial && inkWidth(handle)==partialInk,"reverse an unfinished reveal without jumping")
         until{!bar.animating}
         check(bar.bubble.isVisible && !bar.bar.isVisible,"reversed reveal returns to the floating mark")
         bar.toggleBubble()
+        until{revealWidth()>380}
+        let sendButton=buttons.first{$0.action == #selector(ReadingBar.ask)}!
+        let trailing=sendButton.convert(sendButton.bounds,to:root).maxX
+        check(sendButton.alphaValue==0 || trailing<=revealWidth()+1,"send button never appears sliced at the moving edge")
     }
     until{!bar.animating}
+    let largeInk=inkWidth(handle)
+    check((24...26).contains(largeInk) && largeInk>smallInk && handle.bounds.size==floating.bounds.size,"the W grows in place while its drag target stays fixed")
     check(bar.bar.frame==idleFrame && root.layer?.mask==nil && bar.field.alphaValue==1 && selectButton.alphaValue==1 && bar.field.currentEditor() != nil,"opening restores the full bar, focus and actions")
     bar.apply(WorkspaceAppearance("appearance:light:1")!)
     bar.toggleBubble();check(!bar.animating && bar.bubble.isVisible,"paused motion folds immediately")
@@ -504,7 +540,6 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     check(bar.bar.frame.minY==display.frame.minY && bar.showingAnswer,"resizing at the bottom stays anchored")
     moveOrb(bar.bar,dx:0,dy:0);until{!bar.animating};moveOrb(bar.bubble,dx:display.frame.width,dy:-display.frame.height)
     check(bar.bubble.frame.minY==display.frame.minY && bar.bubble.frame.maxX==display.frame.maxX && display.frame.contains(bar.bubble.frame),"floating W reaches the lower corner without going off screen")
-    let floating=bar.bubble.contentView as! NSButton
     hover(floating,true);until{hintWindow("展开伴读") != nil}
     check(hintWindow("展开伴读").map{display.frame.contains($0.frame) && $0.frame.minY>=bar.bubble.frame.maxY}==true,"floating W shows help above the bottom corner")
     moveOrb(bar.bubble,dx:0,dy:0)

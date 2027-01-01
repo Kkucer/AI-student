@@ -103,7 +103,6 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
                 onClick={()=>setView(view==="preview"?"write":"preview")}>
                 {view==="preview" ? <><PencilLine size={17}/>继续书写</> : <><Eye size={17}/>预览</>}
               </button>}
-              {"onAsk" in props && <button type="button" className="wd-tool" onClick={props.onAsk}>带上推导问 AI</button>}
             </div>
           </div>
           <input ref={fileInput} type="file" accept={attachmentAccept} multiple hidden onChange={event=>{
@@ -114,9 +113,11 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
               void files.add(selected).then(imported=>{if (imported) reader.changeFiles(files.materials);});
             }
           }}/>
-          <div hidden={view!=="write"} className="wd-editor">
+          <div hidden={view!=="write"} className="wd-editor" onClick={event=>{
+            if(onContext && event.target instanceof Element && event.target.matches(".wb-md-document"))editor.current?.select(text.length);
+          }}>
             <MarkdownEditor id="wd-draft" ref={editor} value={text} label="我的推导" maxLength={proofLimit}
-              placeholder="写下算式或思路，行内用 $…$，独立公式用 $$…$$"
+              placeholder={onContext ? "从第一步开始写…" : "写下算式或思路，行内用 $…$，独立公式用 $$…$$"}
               onChange={(value,change)=>reader.edit(value,change.caret,change.inputType,change.composing)}
               onSubmit={reader.review}/>
           </div>
@@ -137,6 +138,7 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
                   reader.status==="empty" && !conclusions.length ? "暂未发现关键结论" :
                   files.hasImages ? "图片仅本次使用" : storageFailed ? null : <><CheckCheck size={15}/>已保存</>}
               </div>
+              {"onAsk" in props && <button type="button" className="wd-tool wd-ask" onClick={props.onAsk}>带上推导问 AI</button>}
               {online && <div className="wd-review-actions">
                 <select aria-label="推导反馈方式" value={style} disabled={reader.reviewing}
                   onChange={event=>setStyle(event.target.value as ReviewStyle)}>
@@ -153,7 +155,7 @@ function DeskSession(props:WorkspaceProps|InlineProps) {
         </section>
       </div>
       {storageFailed && <p className="wd-notice" role="alert">无法写入浏览器存储，请在离开前复制演算。</p>}
-      {online && <p className="wd-note">{paper.auto ?
+      {online && (!onContext || paper.auto) && <p className="wd-note">{paper.auto ?
         "换行后会把演算和文字附件发给已连接的模型，可能产生费用。" :
         "自动识别已关闭。点击「检查推导」可更新结论并查看反馈。"}</p>}
   </>;

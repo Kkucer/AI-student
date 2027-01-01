@@ -50,6 +50,11 @@ const initialMode = (): MarkdownEditorMode => "live";
 type Selection = { start: number; end: number };
 type Revision = { value: string; caret: number };
 
+function fitText(element:HTMLTextAreaElement){
+  element.style.height="auto";
+  element.style.height=`${element.scrollHeight + element.offsetHeight-element.clientHeight}px`;
+}
+
 export function MarkdownEditor({ ref, value, onChange, label, id, placeholder = "在这里书写…", disabled = false, maxLength, onSubmit, mode, onModeChange }: MarkdownEditorProps) {
   const generatedId = useId();
   const fieldId = id ?? `wb-editor-${generatedId}`;
@@ -112,8 +117,7 @@ export function MarkdownEditor({ ref, value, onChange, label, id, placeholder = 
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    element.style.height = `${element.scrollHeight + 2}px`;
+    fitText(element);
     const target = pending.current;
     if (target) {
       pending.current = null;
@@ -123,6 +127,21 @@ export function MarkdownEditor({ ref, value, onChange, label, id, placeholder = 
       if(target.start!==target.end)revealSelection(element,Math.max(0,target.start-scope.start));
     }
   }, [anchor, live, scope.start, scope.end, visibleSource, selectionTicket]);
+
+  // Reflow long lines when the adjacent lesson opens or closes, even if the
+  // text and viewport have not changed. Ignore our own height adjustments.
+  useLayoutEffect(()=>{
+    const element=field.current;
+    if(!element || !editing)return;
+    let width=element.clientWidth;
+    const observer=new ResizeObserver(()=>{
+      if(element.clientWidth===width)return;
+      width=element.clientWidth;
+      if(width)fitText(element);
+    });
+    observer.observe(element);
+    return ()=>observer.disconnect();
+  },[editing]);
 
   const selectAt = (position: number, end = position) => {
     pending.current = { start: position, end };
