@@ -41,7 +41,8 @@ struct UpdatePackage {
 
     // Use only fixed executables and arguments, never a command supplied by the page or feed.
     @discardableResult private static func run(_ path: String, _ args: [String], _ failure: String,
-                                               timeout: Double = 45, output: URL? = nil) throws -> String {
+                                               timeout: Double = 45, output: URL? = nil,
+                                               receive: ((FileHandle) throws -> Void)? = nil) throws -> String {
         let task = Process(), pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: path)
         task.arguments = args
@@ -62,7 +63,12 @@ struct UpdatePackage {
         let limit = DispatchWorkItem { if task.isRunning { task.terminate() } }
         DispatchQueue.global().asyncAfter(deadline:.now()+timeout,execute:limit)
         defer { limit.cancel() }
-        let data = output == nil ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
+        let data: Data
+        if let receive {
+            do { try receive(pipe.fileHandleForReading) }
+            catch { try? pipe.fileHandleForReading.close(); if task.isRunning { task.terminate() }; throw error }
+            data = Data()
+        } else { data = output == nil ? pipe.fileHandleForReading.readDataToEndOfFile() : Data() }
         task.waitUntilExit()
         guard task.terminationStatus == 0 else { throw UpdateFailure(failure) }
         return String(decoding:data, as:UTF8.self)
@@ -71,15 +77,67 @@ struct UpdatePackage {
     static func check() throws -> String {
         try latest(run("/usr/bin/git", ["ls-remote","--heads",repository,"refs/heads/"+prefix+"*"],networkError))
     }
-    static func download(_ version: String, current: String, host: URL = Bundle.main.bundleURL) throws -> UpdatePackage {
+    static func fetch(_ version:String, _ name:String, limit:Int, progress:@escaping (Int)->Void = {_ in}) throws -> Data {
+        guard valid(version), name.wholeMatch(of:#/[a-zA-Z0-9.\-]+/#) != nil else { throw Delta.invalid }
+        let branch = name.hasSuffix(".dmg") ? prefix : "delta-\(architecture)-"
+        let url = "https://raw.githubusercontent.com/Kkucer/AI-student/\(branch)\(version)/\(name)"
+        var data = Data()
+        let timeout = name == "index.json" ? 15 : 600
+        try run("/usr/bin/curl",["-q","-fsSL","--proto","=https","--connect-timeout","10","--max-time",String(timeout),
+                                  "--max-filesize",String(limit),url],networkError,timeout:Double(timeout+5)) { pipe in
+            while let block = try pipe.read(upToCount:65536), !block.isEmpty {
+                guard block.count <= limit-data.count else { throw Delta.invalid }
+                data.append(block); progress(data.count)
+            }
+        }
+        return data
+    }
+
+    typealias Transfer = (String, String, Int, @escaping (Int)->Void) throws -> Data
+    static func download(_ version: String, current: String, host: URL = Bundle.main.bundleURL,
+                         active: URL? = nil, index: DeltaIndex? = nil,
+                         transfer: Transfer = fetch,
+                         progress: @escaping (String)->Void = {_ in}) throws -> UpdatePackage {
         guard newer(version, than:current) else { throw UpdateFailure("版本号无效。") }
+        func load(_ asset:DeltaIndex.Asset, _ file:String, _ label:String) throws -> Data {
+            var last = -1
+            let data = try transfer(version,file,asset.bytes) { received in
+                let percent = received*100/asset.bytes
+                if percent != last {
+                    last = percent
+                    progress(String(format:"%@ · %.2f / %@（%d%%）",label,Double(received)/1e6,asset.size,percent))
+                }
+            }
+            guard data.count == asset.bytes, Delta.digest(data) == asset.sha256 else { throw Delta.invalid }
+            return data
+        }
+        let feed = index
+        var fallback = false
+        if let feed, feed.version == version, let patch = feed.patch(from:current) {
+            do {
+                progress("正在下载增量包 · \(patch.asset.size)")
+                let data = try load(patch.asset,"from-\(current).delta","下载增量包")
+                progress("正在复用本机文件，重建并验证 \(version)…")
+                return try Delta.rebuild(data,patch:patch,base:active ?? host,host:host,current:current,version:version)
+            } catch { fallback = true }
+        }
         let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:dir,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
         defer { try? fm.removeItem(at:dir) }
+        let name = "Whyboard-\(version)-\(architecture).dmg", image = dir.appendingPathComponent(name)
+        let label = fallback ? "增量更新失败，正在下载完整包" : "正在下载完整包"
+        if let feed, feed.version == version, feed.full.valid {
+            progress("\(label) · \(feed.full.size)")
+            if let data = try? load(feed.full,name,label) {
+                progress("正在验证完整安装包和签名…")
+                try data.write(to:image,options:.withoutOverwriting)
+                return try stage(image,current:current,expected:version,host:host)
+            }
+        }
+        progress("正在通过 Git 下载完整安装包…")
         // A shallow bare clone fetches only this package; no checkout, filters or repository scripts.
         let repo = dir.appendingPathComponent("package.git")
         try run("/usr/bin/git",["clone","--bare","--single-branch","--no-tags","--depth=1","--branch",prefix+version,repository,repo.path],networkError,timeout:600)
-        let name = "Whyboard-\(version)-\(architecture).dmg", image = dir.appendingPathComponent(name)
         let git = ["--git-dir",repo.path,"show"]
         let invalid = "安装包不完整，请重新下载。"
         let checksum = try run("/usr/bin/git",git+["HEAD:SHA256SUMS"],invalid)

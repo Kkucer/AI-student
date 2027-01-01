@@ -26,13 +26,21 @@ bash desktop/workbench/install.sh
 
 ```sh
 bash desktop/workbench/package.sh
-xcrun swiftc -swift-version 5 desktop/workbench/UpdatePackage.swift desktop/tests/UpdatesTest.swift -o desktop/build/update-test
+python3 desktop/workbench/make-deltas.py
+xcrun swiftc -swift-version 5 desktop/workbench/{Delta,UpdatePackage}.swift desktop/tests/UpdatesTest.swift -o desktop/build/update-test
 v=$(plutil -extract CFBundleShortVersionString raw desktop/workbench/Info.plist)
 desktop/build/update-test desktop/build/Whyboard.app "$v" "desktop/build/release/Whyboard-$v-arm64.dmg"
 bash desktop/workbench/publish.sh
 ```
 
-涉及原生伴读或工作台改动时，还要用上一版签名应用的隔离副本验证安装。将上面的 `update-test` 第一个参数替换为旧版副本路径，在 DMG 路径后加 `--restart`，确认更新器要求重启并能保留备份。
+发布前，还要用上一版签名应用的隔离副本验证安装。将上面的 `update-test` 第一个参数替换为旧版副本路径，涉及原生改动时在 DMG 路径后加 `--restart`。增量测试运行以下命令，纯网页更新在末尾加 `--hot`：
+
+```sh
+xcrun swiftc -swift-version 5 desktop/workbench/{Delta,UpdatePackage}.swift desktop/tests/DeltaTest.swift -o desktop/build/delta-test
+desktop/build/delta-test "$previous" desktop/build/Whyboard.app "desktop/build/release/delta-arm64-$v" --fallback
+```
+
+`make-deltas.py` 从最近六个 `delta-arm64-版本号` 分支读取文件散列，分别制作直达新版的增量包。首次引入时可显式传入旧版 `.app` 路径代替线上清单。每个包使用原始 DEFLATE 压缩，包含完整文件目录和本机缺少的文件内容；解压超过 96 MiB 或压缩后不比 DMG 小则跳过。客户端在新目录重建，校验内容、权限和链接，最后按安装版签名身份验证。`publish.sh` 原子推送增量、完整包两个分支，旧客户端仍然只拉取完整包分支。发布后使用上一版副本运行 `update-test "$previous" "$v" --remote --delta`（原生更新加 `--restart`），确认只下载了补丁。
 
 `publish.sh` 将 DMG、SHA-256 校验值、源码提交号、可选的 `desktop/releases/版本号.md` 更新说明和发布工作流推到独立的版本分支。GitHub Actions 以源码提交为目标创建 `v版本号` Release，并附上安装包和校验值。确认 Release 后可用 `desktop/build/update-test desktop/build/Whyboard.app "$v" --remote` 测试在线检查、下载、签名验证和临时目录中的替换。发布脚本拒绝覆盖既有版本。
 

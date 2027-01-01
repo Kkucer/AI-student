@@ -14,7 +14,16 @@ import Foundation
         if args[3] == "--remote" {
             let remote = try UpdatePackage.check()
             precondition(remote == version)
-            package = try UpdatePackage.download(version,current:"1.0.0",host:source)
+            let metadata = try PropertyListSerialization.propertyList(from:Data(contentsOf:source.appendingPathComponent("Contents/Info.plist")),format:nil) as! [String:Any]
+            let installed = metadata["CFBundleShortVersionString"] as! String
+            let index = try DeltaIndex.load(version)
+            var usedDelta = false, usedFull = false
+            package = try UpdatePackage.download(version,current:installed == version ? "1.0.0" : installed,host:source,index:index,progress:{ text in
+                if text.contains("重建") { usedDelta = true }
+                if text.contains("完整") { usedFull = true }
+                if !text.contains("%") || text.contains("100%") { print(text) }
+            })
+            if args.contains("--delta") { precondition(usedDelta && !usedFull) }
             print("PASS GitHub version, download and SHA-256")
         } else {
             package = try UpdatePackage.stage(URL(fileURLWithPath:args[3]),current:"1.0.0",expected:version,host:source)

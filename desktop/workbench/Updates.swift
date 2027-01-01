@@ -9,6 +9,7 @@ final class Updates {
     private var checked: Double = 0
     private var message = "", latest = ""
     private var staged: UpdatePackage?
+    private var feed: DeltaIndex?
     private(set) var active: UpdatePackage?
     var changed: () -> Void = {}
     var canInstall: () -> Bool = { false }
@@ -115,7 +116,12 @@ final class Updates {
     }
     private func check(auto:Bool) {
         report("正在检查 GitHub 上的新版本…",working:true)
-        background(UpdatePackage.check) { version in
+        let from = current
+        background({ () -> (String,DeltaIndex?) in
+            let version = try UpdatePackage.check()
+            return (version, UpdatePackage.newer(version,than:from) ? try? DeltaIndex.load(version) : nil)
+        }) { version, index in
+            self.feed = index
             self.checked = Date().timeIntervalSince1970
             self.defaults?.set(self.checked,forKey:"lastUpdateCheck")
             if let package = self.staged, !UpdatePackage.newer(version,than:package.version) {
@@ -126,13 +132,22 @@ final class Updates {
             }
             self.discardStaged(); self.latest = version
             if auto && self.automatic { self.download(auto:true) }
-            else { self.report("发现新版本 \(version)。") }
+            else {
+                let size = index.map { feed in
+                    feed.patch(from:from).map { "增量包 \($0.asset.size)（完整包 \(feed.full.size)）" } ?? "完整包 \(feed.full.size)"
+                }
+                self.report("发现新版本 \(version)。" + (size ?? ""))
+            }
         }
     }
     private func download(auto:Bool) {
-        let version = latest, from = current
+        let version = latest, from = current, base = active?.app, index = feed
         report("正在下载并验证 \(version)…",working:true)
-        background({ try UpdatePackage.download(version,current:from) }) { self.accept($0,auto:auto) }
+        background({
+            try UpdatePackage.download(version,current:from,active:base,index:index,progress:{ text in
+                DispatchQueue.main.async { self.report(text,working:true) }
+            })
+        }) { self.accept($0,auto:auto) }
     }
     private func discardStaged() {
         defaults?.removeObject(forKey:"pendingUpdate")
