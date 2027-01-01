@@ -96,6 +96,22 @@
 .wb-preference input:checked { background:var(--scene-accent); }
 .wb-preference input:checked::before { transform:translateX(18px); }
 .wb-preference input:disabled { opacity:.55; cursor:wait; }
+.wb-bubble-setting { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; border-top:1px solid var(--line); padding:16px 0; }
+.wb-bubble-setting label { font-weight:520; cursor:pointer; }
+.wb-bubble-setting small { display:block; margin-top:3px; font-size:14px; font-weight:400; color:var(--muted); }
+.wb-bubble-control { display:flex; align-items:center; gap:12px; flex:1 1 320px; max-width:390px; min-width:0; }
+.wb-bubble-preview { --bubble-outline:white; display:grid; place-items:center; flex:none; width:58px; height:48px; border-radius:12px; background:linear-gradient(135deg,#a2bcc7,#375061); }
+[data-theme=dark] .wb-bubble-preview { --bubble-outline:black; }
+[data-palette=dark] .wb-bubble-preview { --bubble-ink:#c2e7fa; }
+[data-palette=light] .wb-bubble-preview { --bubble-ink:#183370; }
+[data-palette=pine] .wb-bubble-preview { --bubble-ink:#c3f3d7; }
+[data-palette=ember] .wb-bubble-preview { --bubble-ink:#ffd5ad; }
+[data-palette=rain] .wb-bubble-preview { --bubble-ink:#d8ebff; }
+.wb-bubble-preview svg { border-radius:50%; }
+.wb-bubble-control input { flex:1; min-width:48px; margin:0; height:32px; accent-color:var(--scene-accent); cursor:pointer; }
+.wb-bubble-control output { min-width:4.5ch; text-align:right; font-variant-numeric:tabular-nums; }
+.wb-bubble-control button { white-space:nowrap; font-size:14px; }
+.wb-bubble-control button:disabled { color:var(--muted); cursor:default; }
 .wb-updates { margin-top:16px; border-block:1px solid var(--line); padding:22px 0; }
 .wb-update-head,.wb-update-actions { display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap; }
 .wb-update-head { margin-bottom:16px; }

@@ -1,5 +1,16 @@
 import AppKit
 
+enum BubbleTransparency {
+    static let key = "readerBubbleTransparency"
+    static let changed = Notification.Name("app.whyboard.workbench.bubbleTransparency")
+    static let initial = 50
+
+    static func read(_ stored: Any?) -> Int {
+        guard let value = stored as? Int, (0...100).contains(value) else { return initial }
+        return value
+    }
+}
+
 struct WorkspaceAppearance {
     static let key = "workspaceAppearance"
     static let changed = Notification.Name("app.whyboard.workbench.appearance")

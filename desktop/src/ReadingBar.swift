@@ -180,8 +180,9 @@ private final class BarButton:NSButton {
     var accent:NSColor? {didSet{needsDisplay=true}}
     var primary=false
     var orb=false
-    var markInk:NSColor? {didSet{needsDisplay=true}}
-    var floatingMark=false
+    var markTheme:WorkspaceAppearance? {didSet{needsDisplay=true}}
+    var floatingAmount:CGFloat=0 {didSet{needsDisplay=true}}
+    var glassOpacity:CGFloat=0.5 {didSet{needsDisplay=true}}
     var onDrag:((NSWindow,CGPoint,CGPoint)->Void)?
     private var press:(screen:CGPoint,origin:CGPoint)?
     private var dragging=false
@@ -217,22 +218,33 @@ private final class BarButton:NSButton {
     }
     override func mouseEntered(with event:NSEvent){hovered=true;if press==nil {hints?.enter(self)}}
     override func mouseExited(with event:NSEvent){hovered=false;hints?.dismiss(self)}
+    private func drawGlass(){
+        // Keep the space between strokes draggable even when the disc is hidden.
+        let disc=NSBezierPath(ovalIn:bounds.insetBy(dx:0.5,dy:0.5))
+        let base=max(0.01,glassOpacity)*floatingAmount
+        let reflection=min(glassOpacity,1-glassOpacity)*0.35*floatingAmount
+        let white=NSColor.white
+        // A broad reflection and a fine inner rim keep the glass untinted.
+        NSGradient(colors:[white.withAlphaComponent(base+reflection),white.withAlphaComponent(base),
+                           white.withAlphaComponent(base-reflection*0.6),white.withAlphaComponent(base+reflection*0.4)])?.draw(in:disc,angle:isFlipped ? 70 : -70)
+        let strength=min(1,glassOpacity*3)*floatingAmount
+        NSColor.black.withAlphaComponent(0.2*strength).setStroke();disc.stroke()
+        let rim=NSBezierPath(ovalIn:bounds.insetBy(dx:1.5,dy:1.5))
+        white.withAlphaComponent(0.42*strength).setStroke();rim.stroke()
+    }
     override func draw(_ dirtyRect:NSRect){
         let dark=effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
         let action=accent ?? (dark ? WorkspaceAppearance.color("a6dcea") : WorkspaceAppearance.color("ffd335"))
         if orb {
-            let ink=markInk ?? .labelColor
+            let ink=markTheme.map{WorkspaceAppearance.color($0.ink)} ?? .labelColor
             let w=NSBezierPath();w.lineWidth=bounds.width*(hovered ? 0.10 : 0.088);w.lineJoinStyle = .round;w.lineCapStyle = .round
             for (i,p) in [CGPoint(x:0.17,y:0.30),CGPoint(x:0.30,y:0.70),CGPoint(x:0.485,y:0.36),CGPoint(x:0.625,y:0.70),CGPoint(x:0.83,y:0.30)].enumerated(){
                 let pt=CGPoint(x:p.x*bounds.width,y:p.y*bounds.height)
                 if i==0 {w.move(to:pt)}else{w.line(to:pt)}
             }
-            if floatingMark {
-                // Fully clear pixels pass clicks through a borderless panel. Keep
-                // the space between strokes draggable and outline only the letter.
-                NSColor.black.withAlphaComponent(0.01).setFill()
-                NSBezierPath(ovalIn:bounds).fill()
-                (dark ? NSColor.black : .white).withAlphaComponent(0.9).setStroke()
+            if floatingAmount>0 {
+                drawGlass()
+                ((markTheme?.dark ?? dark) ? NSColor.black : .white).withAlphaComponent(0.9*floatingAmount).setStroke()
                 w.lineWidth+=2.5;w.stroke();w.lineWidth-=2.5
             }
             ink.withAlphaComponent(isHighlighted ? 0.65 : 1).setStroke();w.stroke()
@@ -311,6 +323,10 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
     private(set) var generating=false {didSet{refreshAction()}}
     private let spinner=NSProgressIndicator()
     private var theme:WorkspaceAppearance?
+    func setBubbleTransparency(_ percent:Int){
+        let opacity=1-CGFloat(BubbleTransparency.read(percent))/100
+        for button in [fold,unfold] {button.glassOpacity=opacity}
+    }
     func apply(_ theme:WorkspaceAppearance){
         self.theme=theme
         hints.theme=theme
@@ -318,7 +334,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         caption.layer?.backgroundColor=WorkspaceAppearance.color(theme.paper).cgColor
         caption.textColor=WorkspaceAppearance.color(theme.ink)
         for button in [submit,unfold] {button.accent=WorkspaceAppearance.color(theme.action)}
-        for button in [fold,unfold] {button.markInk=WorkspaceAppearance.color(theme.ink)}
+        for button in [fold,unfold] {button.markTheme=theme}
         formula?.theme=theme
         historyView?.theme=theme
         quotePreview?.theme=theme
@@ -389,7 +405,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         caption.alignment = .center;caption.lineBreakMode = .byTruncatingTail
         let backing=NSView(frame:notice.contentView!.bounds);backing.wantsLayer=true;backing.layer?.cornerRadius=15
         notice.contentView=backing;backing.addSubview(caption)
-        unfold.orb=true;unfold.floatingMark=true;unfold.isBordered=false;unfold.title="";unfold.frame=bubble.contentView!.bounds
+        unfold.orb=true;unfold.floatingAmount=1;unfold.isBordered=false;unfold.title="";unfold.frame=bubble.contentView!.bounds
         for b in [unfold,fold,recentButton,pickButton,submit,lesson,disclosure,placement,review,removeSelection,note,cite,removeQuote] {b.hints=hints}
         unfold.target=self;unfold.action=#selector(toggleBubble);unfold.hint="展开伴读  ⌥⇧W";unfold.setAccessibilityLabel("展开伴读")
         bubble.contentView=unfold
@@ -693,7 +709,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         row.frame=CGRect(x:round(left),y:round(top)-row.frame.height,width:max(min(372,full.width),round(width)),height:row.frame.height)
         let size=38-4*p
         fold.frame=CGRect(x:8*p,y:row.bounds.height-8*p-size,width:size,height:size).integral
-        fold.floatingMark=progress<0.23;fold.processing=unfold.processing && progress<0.5;fold.needsDisplay=true
+        fold.floatingAmount=1-root.opacity;fold.processing=unfold.processing && progress<0.5
         let text=min(1,max(0,(progress-0.38)/0.42)),details=min(1,max(0,(progress-0.65)/0.35))
         for item in row.subviews where item !== fold {item.alphaValue=item === field ? text : details}
         for item in root.subviews where item !== row {item.alphaValue=details*details}
@@ -709,7 +725,7 @@ final class ReadingBar:NSObject,NSTextFieldDelegate,NSWindowDelegate {
         root?.layer?.mask=nil;root?.opacity=1;root?.reveal=nil
         row.frame=CGRect(x:0,y:bar.frame.height-row.frame.height,width:bar.frame.width,height:row.frame.height)
         fold.frame=CGRect(x:8,y:row.bounds.height-42,width:34,height:34)
-        fold.floatingMark=false;fold.processing=false
+        fold.floatingAmount=0;fold.processing=false
         for item in row.subviews {item.alphaValue=1}
         for item in root?.subviews ?? [] {item.alphaValue=1}
         bar.invalidateShadow()

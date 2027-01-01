@@ -1,9 +1,9 @@
 "use client";
 
 import { ArrowUp, Check, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useHydrated } from "./library";
-import { changeAppearance, desktopPreferences, useAppearance, useReducedMotion, type UpdateState } from "./appearance";
+import { changeAppearance, desktopPreferences, useAppearance, useReducedMotion, type ReaderState, type UpdateState } from "./appearance";
 import { motionKey, themeKey, themes } from "./themes";
 
 function Switch({label,hint,checked,disabled,onChange}:{
@@ -66,8 +66,45 @@ function Updates(){
   </section>;
 }
 
+const bubbleMark="M6.46 11.4 11.4 26.6 18.43 13.68 23.75 26.6 31.54 11.4";
+function BubbleTransparency({initial}:{initial:number}) {
+  const [percent,setPercent]=useState(initial);
+  const [error,setError]=useState(false);
+  const revision=useRef(0);
+  async function change(value:number){
+    const request=++revision.current;
+    setPercent(value);setError(false);
+    try {
+      const saved=await desktopPreferences()!.postMessage(`bubble:${value}`);
+      if(request===revision.current && saved.bubbleTransparency!==value)setError(true);
+    } catch {if(request===revision.current)setError(true);}
+  }
+  const opacity=1-percent/100;
+  const reflection=Math.min(opacity,1-opacity)*0.35;
+  const rim=Math.min(1,opacity*3);
+  return <div className="wb-bubble-setting">
+    <label htmlFor="bubble-transparency">悬浮球背景透明度<small>数值越高，白色圆底越透明，W 保持清晰。</small></label>
+    <div className="wb-bubble-control">
+      <span className="wb-bubble-preview" aria-hidden="true">
+        <svg width="38" height="38" viewBox="0 0 38 38" strokeLinejoin="round" strokeLinecap="round" fill="none" style={{
+          background:`linear-gradient(160deg,rgba(255,255,255,${opacity+reflection}),rgba(255,255,255,${opacity}),rgba(255,255,255,${opacity-reflection*0.6}),rgba(255,255,255,${opacity+reflection*0.4}))`,
+          boxShadow:`inset 0 0 0 1px rgba(0,0,0,${0.2*rim}),inset 0 0 0 2px rgba(255,255,255,${0.42*rim})`,
+        }}>
+          <path d={bubbleMark} stroke="var(--bubble-outline)" strokeOpacity="0.9" strokeWidth="5.84"/>
+          <path d={bubbleMark} stroke="var(--bubble-ink,var(--scene-accent))" strokeWidth="3.34"/>
+        </svg>
+      </span>
+      <input type="range" id="bubble-transparency" min="0" max="100" step="1" value={percent}
+        aria-valuetext={`${percent}%`} onChange={event=>void change(event.currentTarget.valueAsNumber)}/>
+      <output htmlFor="bubble-transparency">{percent}%</output>
+      <button type="button" className="wb-inline-action" disabled={percent===50 && !error} onClick={()=>void change(50)}>恢复默认</button>
+    </div>
+    {error && <p role="alert">未能保存透明度，请重新调整。</p>}
+  </div>;
+}
+
 function ReaderControls() {
-  const [state,setState]=useState<{running:boolean;startup:boolean}>();
+  const [state,setState]=useState<ReaderState>();
   const [pending,setPending]=useState(false);
   const [error,setError]=useState("");
   useEffect(()=>{
@@ -98,6 +135,7 @@ function ReaderControls() {
       checked={!!state?.running} disabled={!state || pending} onChange={()=>void update(state?.running ? "close" : "open")}/>
     <Switch label="启动 Whyboard 时自动打开伴读" checked={!!state?.startup} disabled={!state || pending}
       onChange={()=>void update(state?.startup ? "startup:0" : "startup:1")}/>
+    {typeof state?.bubbleTransparency==="number" && <BubbleTransparency initial={state.bubbleTransparency}/>}
     {error && <p role="alert">{error}</p>}
     <Updates/>
   </>;

@@ -45,10 +45,11 @@ export function useAppearance() {
 }
 
 export type UpdateState={current:string;latest:string;checked:number;automatic:boolean;busy:boolean;message:string;ready:boolean;hot:boolean;autoApply:boolean;error:boolean};
+export type ReaderState={running:boolean;startup:boolean;bubbleTransparency?:number};
 export function desktopPreferences() {
   type Handler = {
     postMessage(command:"update:status"):Promise<UpdateState>;
-    postMessage(command:string):Promise<{running:boolean;startup:boolean}>;
+    postMessage(command:string):Promise<ReaderState>;
   };
   return (window as Window & {webkit?:{messageHandlers?:{whyboardPreferences?:Handler}}}).webkit?.messageHandlers?.whyboardPreferences;
 }

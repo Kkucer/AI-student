@@ -42,9 +42,11 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
                 return .closing
             }) {NSLog("Whyboard: update channel unavailable")}
             DistributedNotificationCenter.default().addObserver(self,selector:#selector(applyAppearance),name:WorkspaceAppearance.changed,object:nil,suspensionBehavior:.deliverImmediately)
+            DistributedNotificationCenter.default().addObserver(self,selector:#selector(applyBubbleTransparency),name:BubbleTransparency.changed,object:nil,suspensionBehavior:.deliverImmediately)
             DistributedNotificationCenter.default().addObserver(self,selector:#selector(workspaceChanged(_:)),name:ReaderChannel.visibility,object:nil,suspensionBehavior:.deliverImmediately)
             requestVisibility()
             applyAppearance()
+            applyBubbleTransparency()
         }
         configureBar();connectEmbedded()
         guard !testing else {return}
@@ -101,6 +103,10 @@ final class Reader:NSObject,NSApplicationDelegate,NSMenuDelegate {
         }
     }
     // Notifications only invalidate the local preference. Never accept a command or data from the sender.
+    @objc private func applyBubbleTransparency(){
+        let saved=UserDefaults.standard.persistentDomain(forName:"app.whyboard.workbench")?[BubbleTransparency.key]
+        inline.setBubbleTransparency(BubbleTransparency.read(saved))
+    }
     @objc private func applyAppearance(){
         guard let saved=UserDefaults.standard.persistentDomain(forName:"app.whyboard.workbench")?[WorkspaceAppearance.key] as? String,
               let theme=WorkspaceAppearance(saved) else {return}

@@ -37,7 +37,25 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
         }
     }
     private var runningReader: NSRunningApplication? { readers.first }
-    private var readerState: [String: Bool] { ["startup": readerStartup, "running": runningReader != nil] }
+    private lazy var bubbleTransparency = testing ? BubbleTransparency.initial : BubbleTransparency.read(UserDefaults.standard.object(forKey: BubbleTransparency.key))
+    private var notifyingBubble = false
+    private var readerState: [String: Any] {
+        ["startup": readerStartup, "running": runningReader != nil, "bubbleTransparency": bubbleTransparency]
+    }
+    private func setBubbleTransparency(_ value: Int) {
+        guard value != bubbleTransparency else { return }
+        bubbleTransparency = value
+        guard !testing else { return }
+        UserDefaults.standard.set(value, forKey: BubbleTransparency.key)
+        // Coalesce drag events. The reader always reads the latest saved value.
+        guard !notifyingBubble else { return }
+        notifyingBubble = true
+        DispatchQueue.main.asyncAfter(deadline: .now()+0.05) {
+            self.notifyingBubble = false
+            UserDefaults.standard.synchronize()
+            DistributedNotificationCenter.default().postNotificationName(BubbleTransparency.changed, object: nil, userInfo: nil, deliverImmediately: true)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
@@ -353,6 +371,11 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 reply(readerState, nil); return
             }
             guard url.path == "/settings" else { reply(nil, "Settings only"); return }
+            if command.hasPrefix("bubble:") {
+                guard let value = Int(command.dropFirst(7)), (0...100).contains(value) else { reply(nil, "Invalid transparency"); return }
+                setBubbleTransparency(value)
+                reply(readerState, nil); return
+            }
             if command.hasPrefix("update:") {
                 guard updates.command(String(command.dropFirst(7)),window:main) else { reply(nil,"Update unavailable"); return }
                 reply(updates.state,nil); return
@@ -522,6 +545,25 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                 await waitFor(()=>document.querySelector('.wb-settings-form option[value=chatgpt]'));
                 if (settings.basic?.site !== 'https://whyboard-api.3946156470.workers.dev' || settings.shared || !document.querySelector('.wb-settings-form option[value=basic]') || !document.querySelector('.wb-settings-form option[value=api]')) throw Error('Unexpected desktop model choices');
                 const [motion,reader,startup,automatic] = document.querySelectorAll('[role=switch]');
+                const slider = document.querySelector('#bubble-transparency');
+                if (slider?.value !== (refreshed ? '73' : '50')) throw Error('Transparency not restored');
+                const adjust = value => {
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,String(value));
+                    slider.dispatchEvent(new Event('input',{bubbles:true}));
+                };
+                for (const value of [0,100,73]) {
+                    adjust(value);
+                    await waitFor(()=>document.querySelector('.wb-bubble-setting output').textContent===value+'%');
+                    if ((await command('status')).bubbleTransparency !== value) throw Error('Transparency not saved');
+                }
+                for (const invalid of ['bubble:101','bubble:-1','bubble:x']) {
+                    if (await command(invalid).then(()=>true,()=>false)) throw Error('Invalid transparency accepted');
+                }
+                if (refreshed) {
+                    document.querySelector('.wb-bubble-control button').click();
+                    await waitFor(()=>slider.value==='50');
+                    if ((await command('status')).bubbleTransparency !== 50) throw Error('Transparency not reset');
+                }
                 if (automatic.checked || !(await command('update:status')).current || !document.querySelector('.wb-updates')?.innerText.includes('检查更新')) throw Error('Missing update controls');
                 automatic.click(); await waitFor(()=>automatic.checked);
                 if (!(await command('update:status')).automatic) throw Error('Automatic updates unavailable');

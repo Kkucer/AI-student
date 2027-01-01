@@ -136,7 +136,7 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
             window.sendEvent(event)
         }
     }
-    func snapshot(_ name:String)throws {
+    func snapshot(_ name:String,transparency:Int=50)throws {
         until{!bar.animating}
         let root=bar.bubble.isVisible ? bar.bubble.contentView! : root
         root.layoutSubtreeIfNeeded();root.displayIfNeeded()
@@ -146,7 +146,16 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
         let corners=[(1,1),(w-2,1),(1,h-2),(w-2,h-2)]
         check(corners.allSatisfy{bitmap.colorAt(x:$0.0,y:$0.1)!.alphaComponent==0},"transparent four corners: \(name)")
         if bar.bubble.isVisible {
-            check(bitmap.colorAt(x:w/2,y:h/8)!.alphaComponent<0.02 && bitmap.colorAt(x:w/2,y:h*3/8)!.alphaComponent>0.95,"floating W without a visible disc: \(name)")
+            let background=bitmap.colorAt(x:w/2,y:h/8)!.usingColorSpace(.sRGB)!
+            let lower=bitmap.colorAt(x:w/2,y:7*h/8)!.alphaComponent
+            let opacity=1-CGFloat(transparency)/100
+            check(abs(background.alphaComponent-opacity)<0.18 && abs(lower-opacity)<0.18 && bitmap.colorAt(x:w/2,y:h*3/8)!.alphaComponent>0.95,"adjustable disc with opaque W: \(name)")
+            if transparency==100 {
+                check(background.alphaComponent>0 && background.alphaComponent<0.02,"clear disc retains drag area")
+            } else {
+                check(min(background.redComponent,background.greenComponent,background.blueComponent)>0.98,"floating disc stays white in every theme: \(name)")
+                if transparency==50 {check(background.alphaComponent>lower+0.035,"glass highlight above W: \(name)")}
+            }
         } else {
             check(bitmap.colorAt(x:w/2,y:h/2)!.alphaComponent==1,"opaque center: \(name)")
         }
@@ -230,7 +239,19 @@ func testAnnotations(page:PDFPage,image:NSImage)throws {
     var selecting=false;bar.selectRegion={selecting=true};selectButton.performClick(nil)
     check(selecting,"the selection icon starts the picker")
     let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    bar.toggleBubble();try snapshot("newyear-floating");bar.toggleBubble()
+    bar.toggleBubble()
+    for palette in ["light","dark","pine","sky","ember","mint","rain","newyear"] {
+        bar.apply(WorkspaceAppearance("appearance:\(palette):0")!)
+        try snapshot("\(palette)-floating")
+    }
+    check([nil,-1,101,"80"].allSatisfy{BubbleTransparency.read($0)==50},"invalid transparency falls back to 50 percent")
+    for percent in [0,20,80,100,50] {
+        bar.setBubbleTransparency(percent)
+        bar.apply(WorkspaceAppearance("appearance:rain:0")!)
+        try snapshot("glass-\(percent)",transparency:percent)
+    }
+    bar.apply(WorkspaceAppearance("appearance:newyear:0")!)
+    bar.toggleBubble()
     if motion {
         func revealWidth()->CGFloat {(root.layer?.mask as? CAShapeLayer)?.path?.boundingBox.width ?? root.bounds.width}
         check(bar.animating && revealWidth()==38,"open from the visible bounds of the floating W")
