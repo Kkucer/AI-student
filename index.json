@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "architecture": "arm64",
+  "version": "1.1.18",
+  "full": {
+    "bytes": 62778488,
+    "sha256": "f8c86e15b1105c8f098454e18f6d3c2050e17149710b494b2e1fb9748554619d"
+  },
+  "patches": {
+    "1.1.17": {
+      "asset": {
+        "bytes": 2474648,
+        "sha256": "5ceacb40fb485f06c0704c84dc44203458cd6a9ef6806cb8a07372d3a54e1806"
+      },
+      "expanded": 10166086
+    }
+  }
+}
