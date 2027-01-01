@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "architecture": "arm64",
+  "version": "1.1.17",
+  "full": {
+    "bytes": 62754814,
+    "sha256": "55e1ada0460a924c11e577196c8e3fd54fa10dabe8dd7fcca773023b7297386a"
+  },
+  "patches": {
+    "1.1.16": {
+      "asset": {
+        "bytes": 904667,
+        "sha256": "121c1d0b697a8e0b840c457f121fef0d1cf988e5e59db91e39ca97eeb63d9247"
+      },
+      "expanded": 3050297
+    },
+    "1.1.15": {
+      "asset": {
+        "bytes": 2401368,
+        "sha256": "727b073732f5e755df579b354ab8da94948f1ef8ebafd577c0f4055a7a2424c9"
+      },
+      "expanded": 9946678
+    }
+  }
+}
