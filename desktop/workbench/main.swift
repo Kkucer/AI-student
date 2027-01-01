@@ -565,6 +565,7 @@ final class Workbench: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavi
                     if ((await command('status')).bubbleTransparency !== 50) throw Error('Transparency not reset');
                 }
                 if (automatic.checked || !(await command('update:status')).current || !document.querySelector('.wb-updates')?.innerText.includes('检查更新')) throw Error('Missing update controls');
+                if (!document.querySelector('.wb-update-actions')?.innerText.includes('验证安装包和应用签名')) throw Error('Missing public update instructions');
                 automatic.click(); await waitFor(()=>automatic.checked);
                 if (!(await command('update:status')).automatic) throw Error('Automatic updates unavailable');
                 automatic.click(); await waitFor(()=>!automatic.checked);

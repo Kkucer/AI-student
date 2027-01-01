@@ -119,7 +119,7 @@ final class Updates {
         let from = current
         background({ () -> (String,DeltaIndex?) in
             let version = try UpdatePackage.check()
-            return (version, UpdatePackage.newer(version,than:from) ? try? DeltaIndex.load(version) : nil)
+            return (version, UpdatePackage.newer(version,than:from) ? try? UpdatePackage.index(version) : nil)
         }) { version, index in
             self.feed = index
             self.checked = Date().timeIntervalSince1970

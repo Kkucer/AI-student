@@ -26,8 +26,7 @@ struct DeltaIndex: Decodable {
               (1...96*1024*1024).contains(patch.expanded) else { return nil }
         return patch
     }
-    static func load(_ version: String) throws -> Self {
-        let data = try UpdatePackage.fetch(version,"index.json",limit:32768)
+    static func decode(_ data:Data,version:String) throws -> Self {
         let index = try JSONDecoder().decode(Self.self,from:data)
         guard index.format == 1, index.version == version, index.architecture == UpdatePackage.architecture,
               index.full.valid else { throw Delta.invalid }

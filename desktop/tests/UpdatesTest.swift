@@ -6,7 +6,7 @@ import Foundation
         let fm = FileManager.default
         let source = URL(fileURLWithPath:args[1]).standardizedFileURL
         let version = args[2]
-        let refs = ["1.2.3","1.11.0","2.0.0-beta","2.00.0","4.1","1.3.2"].map { "abc\trefs/heads/\(UpdatePackage.prefix)\($0)" }.joined(separator:"\n")
+        let refs = ["1.2.3","1.11.0","2.0.0-beta","2.00.0","4.1","1.3.2"].map { "refs/heads/\(UpdatePackage.prefix)\($0)" }
         let selected = try UpdatePackage.latest(refs)
         precondition(selected == "1.11.0" && !UpdatePackage.newer(version,than:version))
         print("PASS numeric version ordering and release filtering")
@@ -16,7 +16,7 @@ import Foundation
             precondition(remote == version)
             let metadata = try PropertyListSerialization.propertyList(from:Data(contentsOf:source.appendingPathComponent("Contents/Info.plist")),format:nil) as! [String:Any]
             let installed = metadata["CFBundleShortVersionString"] as! String
-            let index = try DeltaIndex.load(version)
+            let index = try UpdatePackage.index(version)
             var usedDelta = false, usedFull = false
             package = try UpdatePackage.download(version,current:installed == version ? "1.0.0" : installed,host:source,index:index,progress:{ text in
                 if text.contains("重建") { usedDelta = true }

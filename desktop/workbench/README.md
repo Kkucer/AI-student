@@ -27,11 +27,15 @@ bash desktop/workbench/install.sh
 ```sh
 bash desktop/workbench/package.sh
 python3 desktop/workbench/make-deltas.py
+xcrun swiftc -swift-version 5 desktop/workbench/{Delta,UpdatePackage}.swift desktop/tests/UpdateNetworkTest.swift -o desktop/build/update-network-test
+desktop/build/update-network-test --live
 xcrun swiftc -swift-version 5 desktop/workbench/{Delta,UpdatePackage}.swift desktop/tests/UpdatesTest.swift -o desktop/build/update-test
 v=$(plutil -extract CFBundleShortVersionString raw desktop/workbench/Info.plist)
 desktop/build/update-test desktop/build/Whyboard.app "$v" "desktop/build/release/Whyboard-$v-arm64.dmg"
 bash desktop/workbench/publish.sh
 ```
+
+`update-network-test` 默认离线模拟超时、切换下载地址、无效响应和校验失败。加 `--live` 后还会通过 HTTPS 核对当前已发布的版本、增量清单与完整包校验值。发布脚本仍需要维护者的 Git 权限。
 
 发布前，还要用上一版签名应用的隔离副本验证安装。将上面的 `update-test` 第一个参数替换为旧版副本路径，涉及原生改动时在 DMG 路径后加 `--restart`。增量测试运行以下命令，纯网页更新在末尾加 `--hot`：
 

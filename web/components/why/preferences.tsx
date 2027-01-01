@@ -58,7 +58,7 @@ function Updates(){
     <Switch label="自动热更新" hint="每天检查并下载新版本。设置页空闲 30 秒后，自动退出空闲的伴读并应用网页更新。重启前会先询问你。"
       checked={!!state?.automatic} disabled={!state} onChange={()=>void send(state?.automatic ? "off" : "on")}/>
     <div className="wb-update-actions">
-      <p role={error || state?.error ? "alert" : "status"}>{error ? "无法读取更新状态，请重新打开设置。" : state?.message || "从 GitHub 私有仓库检查更新，需要本机 Git 和 SSH 访问权限。"}</p>
+      <p role={error || state?.error ? "alert" : "status"}>{error ? "无法读取更新状态，请重新打开设置。" : state?.message || "从 GitHub 检查更新。下载后会自动验证安装包和应用签名。"}</p>
       {state?.latest && <button className="wb-button" type="button" disabled={busy} onClick={()=>void send(state.ready ? "install" : "download")}>
         {state.ready ? state.hot ? "立即热更新" : "安装并重启" : `下载 ${state.latest}`}</button>}
       <button className="wb-inline-action" type="button" disabled={busy} onClick={()=>void send("local")}>选择本地安装包…</button>

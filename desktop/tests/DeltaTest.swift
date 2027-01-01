@@ -78,5 +78,14 @@ import Foundation
         defer { try? fm.removeItem(at:recovered.app.deletingLastPathComponent()) }
         precondition(requests == [filename,image] && recovered.version == version)
         print("PASS missing active resource → verified full image")
+        let noIndex = try UpdatePackage.download(version,current:from,host:base,transfer:{ requested,name,limit,_ in
+            precondition(requested == version && ["SHA256SUMS",image].contains(name))
+            let data = try Data(contentsOf:feed.deletingLastPathComponent().appendingPathComponent(name))
+            precondition(data.count <= limit)
+            return data
+        },progress:{_ in})
+        defer { try? fm.removeItem(at:noIndex.app.deletingLastPathComponent()) }
+        precondition(noIndex.version == version && noIndex.hot == result.hot)
+        print("PASS no index → checksum and signed full image without Git")
     }
 }
