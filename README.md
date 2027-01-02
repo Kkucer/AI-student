@@ -32,13 +32,13 @@ pnpm dev --hostname 127.0.0.1
 
 ### macOS 桌面版
 
-[下载最新版本](https://github.com/Kkucer/AI-student/releases/latest) · [Whyboard 1.1.5 安装包及校验值](https://github.com/Kkucer/AI-student/tree/macos-arm64-1.1.5)
+适用于 **Apple Silicon（M 系列）及 macOS 13.5 以上**。从[最新发布页](https://github.com/Kkucer/AI-student/releases/latest)直接下载 `.dmg`，无需登录 GitHub。
 
-适用于 **Apple Silicon（M 系列）及 macOS 13.5 以上**。登录有仓库访问权限的 GitHub 账号，下载 `.dmg`，打开后将 `Whyboard.app` 拖到「应用程序」。安装包使用固定的本机代码签名，未经 Apple 公证。请核对 `SHA256SUMS` 和下载来源，按 macOS 的提示确认。如果已有旧版，请先保存草稿、退出应用，再替换原位置上的副本。
+- **首次安装**：安装包使用固定的本机代码签名，未经 Apple 公证。请核对下载来源和发布页上的 `SHA256SUMS`，再打开 DMG，将 `Whyboard.app` 拖到「应用程序」，按 macOS 的提示确认。
+- **在线更新**：从 1.2.1 起，按 `⌘,` 打开「设置 → 软件更新」，即可通过 HTTPS 检查和下载更新，无需安装 Git 或配置 SSH。启用「自动热更新」后，兼容的网页更新可直接刷新生效，原生应用的更改需确认重启。详见[桌面更新说明](desktop/README.md#软件更新)。
+- **旧版提示 SSH 连接失败**：下载最新 DMG，在旧版 Whyboard 的「设置 → 软件更新」中点击「选择本地安装包…」，选中下载的 DMG。验证通过后，保存草稿并点击「安装并重启」。
 
-已有 `Whyboard.app` 时，直接打开应用，按 `⌘B` 启动内置伴读。桌面版自带本机服务，无需同时运行网页启动脚本。
-
-按 `⌘,` 进入「设置 → 软件更新」，可以检查新版本、手动下载安装，或选择本地 DMG。启用「自动热更新」后，兼容的网页更新可直接刷新生效；原生应用的更改需确认重启。在线更新需要 Git 和当前仓库的 SSH 访问权限，详见[桌面更新说明](desktop/README.md#软件更新)。
+打开 `Whyboard.app`，按 `⌘B` 启动内置伴读。桌面版自带本机服务，无需同时运行网页启动脚本。
 
 从源码构建需要 macOS 13.5 或更高版本、Xcode 命令行工具和独立版 Node.js 24。先安装上面的网页依赖，再从**仓库根目录**运行：
 
